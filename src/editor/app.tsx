@@ -5,7 +5,8 @@ import { addDays, code, dayKey, monday, range } from '../shared/util.ts'
 import { type Anchor, Icon, rectOf, surfaceOpen } from './base.tsx'
 import { Archive, Drawer, type Tab, useDetail } from './drawer.tsx'
 import { agentOf, type Api, db, env } from './env.ts'
-import { ChatModal, Confirm, CONFIRM, type ConfirmType, type Draft, Policy, Reject, RunModal, TaskForm, TermModal } from './forms.tsx'
+import { bindImages } from './images.tsx'
+import { About, ChatModal, Confirm, CONFIRM, type ConfirmType, type Draft, Policy, Reject, RunModal, TaskForm, TermModal } from './forms.tsx'
 import { AgentPop, FilterPop, PrioPop, ProjectPop, QuickPop, TaskMenu } from './menus.tsx'
 import { Board, EMPTY, type Filter, List, matches, Timeline } from './views.tsx'
 
@@ -14,7 +15,7 @@ export type ModalState =
   | { type: 'edit'; id: string; init?: Partial<Draft> }
   | { type: 'reject'; id: string; text?: string }
   | { type: 'run' | 'terminal' | ConfirmType; id: string }
-  | { type: 'policy' }
+  | { type: 'policy' | 'about' }
 export interface PopState {
   type: 'project' | 'agent' | 'filter' | 'quick' | 'menu' | 'priority'
   anchor: Anchor
@@ -41,6 +42,8 @@ export interface Actions {
   canDrop(t: TaskView, s: Status): boolean
   drop(t: TaskView, s: Status): void
   draft(v: unknown): void
+  /** 提示一条问题，不影响当前操作 */
+  warn(text: string): void
   patch(t: TaskView, p: Partial<Pick<Task, 'priority' | 'accept'>>): void
   save(v: TaskInput): void
   run(t: TaskView, mode: 'here' | 'new', focus: boolean): void
@@ -104,6 +107,7 @@ const messageOf = (e: unknown) => {
 }
 
 export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
+  bindImages(api)
   const [phase, setPhase] = useState<'loading' | 'slow' | 'ready' | 'broken'>('loading')
   const [tasks, setTasks] = useState<TaskView[]>([])
   const [, repaint] = useState(0)
@@ -279,6 +283,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
       draft.current = v
       saveUi()
     },
+    warn: (text) => fail({ message: text }),
     patch: (t, p) => {
       put({ ...t, ...p })
       api.request('task.patch', { id: t.id, ...p }).then(put, (e) => {
@@ -522,6 +527,9 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
               )}
             </div>
           </div>
+          <button class="ib" aria-label="关于" title="关于" onClick={() => openModal({ type: 'about' })}>
+            <Icon n="info" />
+          </button>
           <button class="btn ghost" onClick={() => setDrawer('archive')}>
             <Icon n="archive" s />
             <span>归档</span>
@@ -541,6 +549,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
       {t && confirmType && <Confirm type={confirmType} t={t} x={x} />}
       {t && modal?.type === 'reject' && <Reject t={t} text={modal.text} x={x} />}
       {t && modal?.type === 'terminal' && (t.run?.chat ? <ChatModal t={t} d={detail} x={x} /> : <TermModal t={t} d={detail} x={x} />)}
+      {modal?.type === 'about' && <About x={x} />}
       {modal?.type === 'policy' && <Policy x={x} />}
       {pop?.type === 'project' && <ProjectPop f={f} setF={setF} p={pop} all={live} x={x} />}
       {pop?.type === 'agent' && <AgentPop f={f} setF={setF} p={pop} x={x} />}

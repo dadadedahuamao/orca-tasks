@@ -4,7 +4,7 @@ const { html, render, useState, useEffect, useLayoutEffect, useRef } = htmPreact
 const D = window.DEMO
 const {
   params, FROZEN, now, DAY, STATUS, STATUS_IDS, PRIORITY, REASON, FEED_ICON, pad, code, dayKey, keyDay, addDays, monday, md, range, hm, span, ago,
-  Icon, Status, Chip, Prio, AgentMark, Spark, Elapsed, Check, Hit, useSurface, Modal, Pop, MI, Portal, Picker, rectOf
+  Icon, Status, Chip, Prio, AgentMark, Spark, Elapsed, Check, Hit, useSurface, Modal, Pop, MI, Portal, Picker, rectOf, PIC_MAX, pasted, upload, Pics, PicButton
 } = window.OT
 
 /* ---------- 业务查询 ---------- */
@@ -219,9 +219,9 @@ function Activity({ t, x }) {
 }
 function Description({ t, x }) {
   const flip = (i) => x.update(t.id, { accept: t.accept.map((v, k) => (k === i ? { ...v, done: !v.done } : v)) })
-  return html`<div class="sec"><div class="sec-h">任务描述</div><p class="prose">${t.desc || '没有填写描述。'}</p></div>
+  return html`<div class="sec"><div class="sec-h">任务描述</div>${(t.desc || !t.images?.length) && html`<p class="prose">${t.desc || '没有填写描述。'}</p>`}<${Pics} list=${t.images} /></div>
     <div class="sec"><div class="sec-h">验收标准${t.accept.length ? html`<span class="num dim">${t.accept.filter((c) => c.done).length} / ${t.accept.length}</span>` : ''}</div>
-      ${t.accept.length ? html`<ul class="checks">${t.accept.map((c, i) => html`<li><${Check} on=${c.done} label=${c.text} onClick=${() => flip(i)} /><span>${c.text}</span></li>`)}</ul>` : html`<p class="dim">没有填写验收标准。</p>`}</div>`
+      ${t.accept.length ? html`<ul class="checks">${t.accept.map((c, i) => html`<li><${Check} on=${c.done} label=${c.text} onClick=${() => flip(i)} /><div class="grow">${c.text}<${Pics} list=${c.images} cls="sm" /></div></li>`)}</ul>` : html`<p class="dim">没有填写验收标准。</p>`}</div>`
 }
 function DrawerFoot({ t, x }) {
   const term = (cls, text, out) => html`<button class=${'btn ' + cls} onClick=${() => (out ? x.terminal(t) : x.modal({ type: 'terminal', id: t.id }))}><${Icon} n="message-square" s />${text}</button>`
@@ -238,6 +238,7 @@ function DrawerFoot({ t, x }) {
   if (t.reason === 'question' && t.run.interactive) return html`${halt}${term('primary', '打开会话')}`
   if (t.reason === 'question') return html`${term('ghost', '打开会话')}${back}<button class="btn primary" onClick=${() => x.confirm(t)}><${Icon} n="check" s />确认方案</button>`
   if (t.reason === 'review') return html`${term('ghost', '打开会话')}${back}<button class="btn primary" onClick=${() => x.accept(t)}><${Icon} n="check" s />验收通过</button>`
+  if (t.reason === 'paused') return html`${term('ghost', '打开会话')}<button class="btn" onClick=${() => x.accept(t)}>标记完成</button><button class="btn primary" onClick=${() => x.resume(t)}><${Icon} n="play" s />继续执行</button>`
   if (t.reason === 'permission') return html`${halt}${term('primary', '去 Orca 处理', true)}`
   if (t.reason === 'start') return html`${halt}${term('primary', '打开会话')}`
   if (t.run.sessionId) return html`${ghostDone}<button class="btn" onClick=${() => x.modal({ type: 'run', id: t.id })}>重新执行</button><button class="btn primary" onClick=${() => x.resume(t)}><${Icon} n="play" s />继续会话</button>`
@@ -301,45 +302,93 @@ const grow = (el) => {
   el.style.height = 'auto'
   el.style.height = el.scrollHeight + 'px'
 }
+let lastKey = 0
+const newLine = () => ({ k: ++lastKey, text: '', done: false })
+/** 一条验收标准，文字可以直接修改，图片跟在文字下面。最后一行用来添加 */
+function AcceptRow({ c, busy, last, onText, onFiles, onPics, onEnter, onRemove }) {
+  return html`<li onPaste=${(e) => {
+    const files = pasted(e)
+    if (files.length) onFiles(files)
+  }}><${Icon} n=${last ? 'plus' : 'circle-check'} s />
+    <div class="grow"><textarea class="bare" rows="1" maxlength="300" placeholder=${last ? '添加一条，按回车确认' : '验收内容'} aria-label=${last ? '添加验收标准' : '验收标准'} value=${c.text}
+        onInput=${(e) => onText(e.target.value.replace(/\n/g, ' '))} onKeyDown=${(e) => {
+        if (e.key !== 'Enter' || e.isComposing) return
+        e.preventDefault()
+        onEnter(e)
+      }}></textarea>
+      <${Pics} list=${c.images} cls="sm" busy=${busy} onRemove=${(id) => onPics((l) => l.filter((o) => o !== id))} /></div>
+    <${PicButton} cls="ib sm" label="添加图片" onFiles=${onFiles} />
+    ${!last && html`<button type="button" class="ib sm" aria-label=${'删除：' + c.text} title="删除" onClick=${onRemove}><${Icon} n="x" /></button>`}</li>`
+}
 function TaskForm({ t, init, scene, x }) {
   const edit = !!t
   const [v, set] = useState(() => (t ? { ...t } : { title: '', desc: '', accept: [], projectId: 'platform', workspaceId: 'w1', agent: 'codex', priority: 'normal', worktree: false, ...init }))
-  const [line, setLine] = useState('')
+  const [busy, setBusy] = useState({})
   const [bad, setBad] = useState(false)
   const [cal, setCal] = useState(null)
   const title = useRef()
   const desc = useRef()
   const calBtn = useRef()
   const up = (p) => set((o) => ({ ...o, ...p }))
+  useState(() => {
+    v.accept = v.accept.map((c) => ({ ...c, k: ++lastKey }))
+    v.line = newLine()
+  })
+  /** 修改一条验收标准。图片处理期间这一条可能已经从输入行移进列表，所以按编号找 */
+  const row = (k, fn) => set((o) => ({ ...o, line: o.line.k === k ? fn(o.line) : o.line, accept: o.accept.map((c) => (c.k === k ? fn(c) : c)) }))
+  const pics = (k, fn) => (k === 'desc' ? set((o) => ({ ...o, images: fn(o.images || []) })) : row(k, (c) => ({ ...c, images: fn(c.images || []) })))
+  const attach = async (k, files, list = []) => {
+    const max = k === 'desc' ? PIC_MAX.desc : PIC_MAX.check
+    const room = max - list.length - (busy[k] || 0)
+    if (files.length > room) x.warn(k === 'desc' ? `任务描述最多放 ${max} 张图片` : `每条验收标准最多放 ${max} 张图片`)
+    const todo = files.slice(0, Math.max(0, room))
+    const count = (n) => setBusy((o) => ({ ...o, [k]: (o[k] || 0) + n }))
+    count(todo.length)
+    for (const f of todo) {
+      const id = await upload(f).catch(() => x.warn('这张图片无法读取，请换一张'))
+      if (id) pics(k, (l) => [...l, id])
+      count(-1)
+    }
+  }
   useLayoutEffect(() => grow(desc.current), [])
   useEffect(() => {
     if (scene === 'schedule') setCal(calBtn.current.getBoundingClientRect())
   }, [])
   const locked = edit && t.status !== 'todo'
-  const withLine = () => (line.trim() ? [...v.accept, { text: line.trim(), done: false }] : v.accept)
+  const waiting = Object.values(busy).some(Boolean)
+  const withLine = () => (v.line.text.trim() || v.line.images?.length ? [...v.accept, v.line] : v.accept)
   const submit = (run) => {
     if (!v.title.trim()) {
       setBad(true)
       title.current.focus()
       return
     }
-    x.save({ ...v, title: v.title.trim(), accept: withLine() }, edit, run)
+    const { line: _, ...rest } = v
+    const accept = withLine().filter((c) => c.text.trim() || c.images?.length).map(({ k: _, ...c }) => ({ ...c, text: c.text.trim() || '与图片一致' }))
+    x.save({ ...rest, title: v.title.trim(), accept }, edit, run)
   }
   const foot = edit
-    ? html`<span class="grow"></span><button class="btn" onClick=${x.closeModal}>取消</button><button class="btn primary" onClick=${() => submit(false)}>保存修改</button>`
+    ? html`<span class="grow"></span><button class="btn" onClick=${x.closeModal}>取消</button><button class="btn primary" disabled=${waiting} onClick=${() => submit(false)}>保存修改</button>`
     : html`<${Check} on=${v.worktree} onClick=${() => up({ worktree: !v.worktree })}>在独立工作树中执行<//><span class="grow"></span>
-        <button class="btn" onClick=${() => submit(false)}>仅创建</button><button class="btn primary" onClick=${() => submit(true)}><${Icon} n="play" s />创建并执行</button>`
+        <button class="btn" disabled=${waiting} onClick=${() => submit(false)}>仅创建</button><button class="btn primary" disabled=${waiting} onClick=${() => submit(true)}><${Icon} n="play" s />创建并执行</button>`
   const wsOpts = D.workspaces.filter((w) => w.projectId === v.projectId).map((w) => ({ id: w.id, name: wsLabel(w), icon: 'git-branch' }))
-  return html`<${Modal} title=${edit ? '编辑任务' : '新建任务'} width=${600} onClose=${x.closeModal} foot=${foot}>
-    <input class="bare t" ref=${title} placeholder="要完成什么？" aria-label="任务名称" maxlength="120" value=${v.title} onInput=${(e) => {
+  return html`<${Modal} title=${edit ? '编辑任务' : '新建任务'} width=${600} onClose=${x.closeModal} foot=${foot} onPaste=${(e) => {
+    const files = e.defaultPrevented ? [] : pasted(e)
+    if (files.length) attach('desc', files, v.images)
+  }}>
+    <label class="fld"><span class="lb">任务名称</span><input class=${'inp' + (bad ? ' bad' : '')} ref=${title} placeholder="用一句话写清要完成什么" maxlength="120" value=${v.title} onInput=${(e) => {
       setBad(false)
       up({ title: e.target.value })
-    }} />
+    }} /></label>
     ${bad && html`<p class="err" role="alert">请填写任务名称</p>`}
-    <textarea class="bare d" ref=${desc} rows="1" placeholder="补充背景、范围和限制，这些内容会一起发给 Agent" aria-label="任务描述" value=${v.desc} onInput=${(e) => {
+    <div class="fld"><label class="lb" for="ot-desc">任务描述</label><div class="inp box"><textarea id="ot-desc" class="bare" ref=${desc} rows="3" placeholder="补充背景、范围和限制，这些内容会一起发给 Agent" value=${v.desc} onInput=${(e) => {
       grow(e.target)
       up({ desc: e.target.value })
     }}></textarea>
+      <${Pics} list=${v.images} busy=${busy.desc} onRemove=${(id) => pics('desc', (l) => l.filter((o) => o !== id))}>
+        ${v.images?.length || busy.desc
+          ? (v.images?.length || 0) + (busy.desc || 0) < PIC_MAX.desc && html`<${PicButton} cls="pic add" label="添加图片" onFiles=${(l) => attach('desc', l, v.images)} />`
+          : html`<${PicButton} cls="btn ghost sm" label="添加图片" onFiles=${(l) => attach('desc', l, v.images)}>添加图片<//><span class="dim">截图可以直接粘贴</span>`}<//></div></div>
     <div class="g2">
       <div class="fld"><span class="lb">项目</span><${Picker} label="项目" disabled=${locked} value=${v.projectId} onChange=${(id) => up({ projectId: id, workspaceId: wsIn(id) })} options=${D.projects.map((p) => ({ ...p, icon: 'folder' }))} /></div>
       <div class="fld"><span class="lb">工作区</span><${Picker} label="工作区" disabled=${locked} value=${v.workspaceId} onChange=${(id) => up({ workspaceId: id })} options=${wsOpts} /></div>
@@ -348,14 +397,16 @@ function TaskForm({ t, init, scene, x }) {
     </div>
     <div class="acc"><div class="sec-h"><span class="grow">验收标准</span>
         <button type="button" class="btn ghost sm" ref=${calBtn} onClick=${(e) => setCal(rectOf(e))}><${Icon} n="calendar" />${v.start ? range(v.start, v.due || v.start) : '设置排期'}</button></div>
-      <ul>${v.accept.map((c, i) => html`<li><${Icon} n="circle-check" s /><span class="grow">${c.text}</span>
-          <button type="button" class="ib sm" aria-label=${'删除：' + c.text} onClick=${() => up({ accept: v.accept.filter((_, k) => k !== i) })}><${Icon} n="x" /></button></li>`)}
-        <li><${Icon} n="plus" s /><input class="bare" placeholder="添加一条，按回车确认" aria-label="添加验收标准" value=${line} onInput=${(e) => setLine(e.target.value)} onKeyDown=${(e) => {
-          if (e.key !== 'Enter' || e.isComposing) return
-          e.preventDefault()
-          up({ accept: withLine() })
-          setLine('')
-        }} /></li></ul></div>
+      <ul class="inp">${[...v.accept, v.line].map((c) => {
+        const last = c === v.line
+        return html`<${AcceptRow} key=${last ? 'line' : c.k} c=${c} last=${last} busy=${busy[c.k]} onText=${(text) => row(c.k, (o) => ({ ...o, text }))}
+          onFiles=${(l) => attach(c.k, l, c.images)} onPics=${(fn) => pics(c.k, fn)} onRemove=${() => up({ accept: v.accept.filter((o) => o !== c) })}
+          onEnter=${(e) => {
+            const list = withLine()
+            if (!last) e.target.closest('ul').lastElementChild.querySelector('textarea').focus()
+            else if (list !== v.accept) up({ accept: list, line: newLine() })
+          }} />`
+      })}</ul></div>
     ${cal && html`<${Portal}><${Pop} anchor=${cal} align="end" label="设置排期" onClose=${() => setCal(null)}>
       <${Calendar} start=${v.start} due=${v.due} onChange=${(start, due) => up({ start, due })} onClear=${() => {
         up({ start: null, due: null })
@@ -540,6 +591,13 @@ const Illustration = () => html`<svg width="176" height="108" viewBox="0 0 176 1
 
 /* ---------- 应用 ---------- */
 let uid = 35
+const ABOUT = [['版本', '0.1.0'], ['开发者', '程小虎'], ['运行环境', 'Orca 1.4.310 或更高版本'], ['数据存放', '任务数据保存在本机'], ['开源组件', 'Preact、Lucide、Geist 字体']]
+function About({ x }) {
+  return html`<${Modal} title="关于" width=${400} onClose=${x.closeModal}>
+    <div class="about"><div class="logo" aria-hidden="true"><i></i><i></i><i></i></div><div><b>任务看板</b><span>把多个项目的任务交给 Agent 执行，在一块看板上跟进和验收。</span></div></div>
+    <dl class="facts">${ABOUT.map(([k, v]) => html`<dt>${k}</dt><dd>${v}</dd>`)}</dl>
+    <p class="copy">版权所有 © 2026 程小虎。保留所有权利。</p><//>`
+}
 function App({ scene }) {
   const [tasks, setTasks] = useState(['29', '31', '34'].includes(scene) ? [] : D.tasks)
   const [view, setView] = useState('board')
@@ -594,6 +652,7 @@ function App({ scene }) {
       else if (s === 'done') x.accept(t)
       else x.reopen(t)
     },
+    warn: say,
     save: (v, edit, run) => {
       setModal(null)
       setPop(null)
@@ -710,6 +769,7 @@ function App({ scene }) {
     <header class="top"><div class="grow"><h1>任务看板</h1><div class="sum">
         <span>${broken ? '后台未连接' : !live.length ? '还没有任务' : nRun ? `${nRun} 项正在执行` : '当前没有任务在执行'}</span>
         ${waits.length ? html`<span>·</span><button onClick=${() => (waits.length === 1 ? x.open(waits[0].id) : setF({ status: ['pending'] }))}>${waits.length} 项等你处理</button>` : ''}</div></div>
+      <button class="ib" aria-label="关于" title="关于" onClick=${() => setModal({ type: 'about' })}><${Icon} n="info" /></button>
       <button class="btn ghost" onClick=${() => setDrawer('archive')}><${Icon} n="archive" s /><span>归档</span></button>
       <button class="btn primary" disabled=${noProject || broken} onClick=${() => setModal({ type: 'new' })}><${Icon} n="plus" s />新建任务</button></header>
     ${broken
@@ -741,6 +801,7 @@ function App({ scene }) {
     ${t && CONFIRM[modal.type] && html`<${Confirm} type=${modal.type} t=${t} x=${x} />`}
     ${t && modal.type === 'reject' && html`<${Reject} t=${t} text=${modal.text} x=${x} />`}
     ${t && modal.type === 'terminal' && html`<${ChatModal} t=${t} x=${x} />`}
+    ${modal && modal.type === 'about' && html`<${About} x=${x} />`}
     ${modal && modal.type === 'policy' && html`<${Policy} days=${days} x=${x} />`}
     ${pop && pop.type === 'project' && html`<${ProjectPop} f=${f} setF=${setF} p=${pop} all=${live} x=${x} />`}
     ${pop && pop.type === 'agent' && html`<${AgentPop} f=${f} setF=${setF} p=${pop} x=${x} />`}
@@ -762,7 +823,7 @@ function playScene(s, c) {
   const draft = { title: '补充智能体日志导出功能', desc: '支持按时间范围和智能体筛选运行日志，并将筛选结果导出为 CSV 文件。', projectId: 'ops', workspaceId: 'w3' }
   const fail = { status: 'pending', reason: 'failed' }
   const go = {
-    '01': () => c.setModal({ type: 'new', init: { ...draft, accept: [{ text: '导出行数与筛选结果一致' }, { text: '中文内容无乱码' }] } }),
+    '01': () => c.setModal({ type: 'new', init: { ...draft, images: ['log-list.png', 'export-dialog.png'], accept: [{ text: '导出行数与筛选结果一致', images: ['csv-result.png'] }, { text: '中文内容无乱码' }] } }),
     '02': () => c.setPop({ type: 'quick', anchor: at('.col-h .ib') }),
     '03': () => c.setModal({ type: 'run', id: 't31' }),
     '04': () => c.setDrawer('t28'),
@@ -830,6 +891,12 @@ function playScene(s, c) {
       D.agents.find((a) => a.id === 'codex').installed = false
       c.setModal({ type: 'run', id: 't31' })
     },
+    '35': () => {
+      c.setDrawer('t28')
+      c.setTab('desc')
+      setTimeout(() => c.root.querySelector('.drawer .pic button').click(), 60)
+    },
+    '36': () => c.setModal({ type: 'about' }),
     '33': () => c.x.accept(D.tasks.find((t) => t.id === 't30')),
     '27': () => c.setModal({ type: 'new', scene: 'schedule', init: { ...draft, start: '2026-01-15', due: '2026-01-18' } })
   }

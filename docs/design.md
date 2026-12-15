@@ -10,7 +10,7 @@
 
 | 位置 | 设计决定 | 使用理由 |
 | --- | --- | --- |
-| 左下角状态栏 | 始终显示「任务中心」，有任务时后面跟着「3 进行中」「1 待处理」，点击都打开看板 | 位置固定，不随项目折叠，用户在聊天时也能看到需要关注的变化。早期设计是侧栏最下方单独一行，但 Orca 不允许插件占用侧栏，因此放到紧邻的状态栏 |
+| 左下角状态栏 | 始终显示「任务中心」，有任务时后面跟着「3 进行中」「1 待处理」，点击都打开看板。「进行中」为绿色并带转动图形，Orca 的状态栏只提供绿、橙、红几种颜色，因此与看板内的蓝色不同 | 位置固定，不随项目折叠，用户在聊天时也能看到需要关注的变化。早期设计是侧栏最下方单独一行，但 Orca 不允许插件占用侧栏，因此放到紧邻的状态栏 |
 | 中间标签页 | 复用一个「任务看板」标签页，默认显示四列，支持列表与时间线 | 保留项目树和已打开的会话，给跨项目比较留出足够宽度 |
 | 右侧详情 | 点击卡片后展开，关闭后返回原来的上下文 | 只在排查、审阅或确认时占用横向空间 |
 | 归档 | 已完成任务可手动归档，默认完成 7 天后自动归档 | 限制已完成列的长度，同时保留查找历史记录的入口。天数可以调整或关闭 |
@@ -46,7 +46,14 @@
 
 启动后没有响应时标为「启动未响应」，重启后找不到会话时标为「会话已断开」，两者都保留最后的记录，不会推断任务已完成。筛选条件只影响显示范围。
 
-## 35 个界面与入口
+### 图片
+
+- 描述最多 9 张，每条验收标准最多 4 张。按 Ctrl+V 粘贴，或用图片按钮选择文件。没有点进输入框时粘贴的图片归到描述。
+- 图片留在它所说明的文字旁边：描述的图片排在输入框内底部，验收标准的图片更小，跟在该条文字下面。详情里位置相同。
+- 剪贴板同时有文字和图片时（例如从表格复制）粘贴文字。
+- 处理中先显示同样大小的占位，这时不能提交。悬停缩略图出现移除按钮，点击查看大图，左右方向键翻页，Esc 返回表单。
+
+## 37 个界面与入口
 
 下表可在 GitHub 上逐张打开。编号对应 `prototype/screens/` 中的文件名。
 
@@ -55,13 +62,14 @@
 | 左下角「任务中心」、顶部视图切换 | [00 看板](prototype/screens/00.webp) · [16 列表](prototype/screens/16.webp) · [17 时间线](prototype/screens/17.webp) |
 | 右上角新建、列标题加号、表单内排期 | [01 新建任务](prototype/screens/01.webp) · [02 快速新建](prototype/screens/02.webp) · [27 设置排期](prototype/screens/27.webp) |
 | 未开始卡片、执行按钮 | [18 未开始详情](prototype/screens/18.webp) · [03 执行确认](prototype/screens/03.webp) |
-| 进行中卡片、详情页签与底部操作 | [04 执行动态](prototype/screens/04.webp) · [19 任务说明](prototype/screens/19.webp) · [26 文件变更](prototype/screens/26.webp) · [20 会话窗口](prototype/screens/20.webp) · [21 停止执行](prototype/screens/21.webp) |
+| 进行中卡片、详情页签与底部操作 | [04 执行动态](prototype/screens/04.webp) · [19 任务说明](prototype/screens/19.webp) · [35 查看图片](prototype/screens/35.webp) · [26 文件变更](prototype/screens/26.webp) · [20 会话窗口](prototype/screens/20.webp) · [21 停止执行](prototype/screens/21.webp) |
 | 待处理卡片、退回修改 | [05 等待确认](prototype/screens/05.webp) · [22 退回修改](prototype/screens/22.webp) |
 | 已完成卡片、归档与恢复 | [06 完成记录](prototype/screens/06.webp) · [23 移入归档](prototype/screens/23.webp) · [07 归档列表](prototype/screens/07.webp) · [08 归档设置](prototype/screens/08.webp) · [24 恢复任务](prototype/screens/24.webp) |
 | 看板筛选工具栏 | [09 项目](prototype/screens/09.webp) · [10 Agent](prototype/screens/10.webp) · [11 搜索](prototype/screens/11.webp) · [12 高级筛选](prototype/screens/12.webp) |
 | 卡片右上角省略号、优先级标记 | [13 更多操作](prototype/screens/13.webp) · [14 优先级](prototype/screens/14.webp) · [15 编辑](prototype/screens/15.webp) · [25 删除确认](prototype/screens/25.webp) |
 | 异常与边界情况 | [28 执行失败](prototype/screens/28.webp) · [30 等你授权](prototype/screens/30.webp) · [32 Agent 未安装](prototype/screens/32.webp) · [34 后台未连接](prototype/screens/34.webp) |
 | 首次使用与撤销 | [29 首次使用](prototype/screens/29.webp) · [31 还没有项目](prototype/screens/31.webp) · [33 完成后可撤销](prototype/screens/33.webp) |
+| 右上角「关于」 | [36 关于](prototype/screens/36.webp) |
 | 深色主题 | [00 看板](prototype/screens/00-dark.webp) · [04 执行动态](prototype/screens/04-dark.webp) · [16 列表](prototype/screens/16-dark.webp) |
 
 ## 原型与插件的关系

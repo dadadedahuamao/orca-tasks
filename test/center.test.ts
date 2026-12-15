@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
@@ -65,6 +65,18 @@ test('从早期版本升级时隐藏项目并清掉名称里的数量', async ()
   assert.ok(x.names().includes('project.setHidden'))
   assert.equal(x.rows[0].name, '任务看板')
   assert.ok(!x.names().includes('cli'))
+})
+test('占位文件始终是二进制内容，旧版留下的文字会被替换', async () => {
+  const x = await make()
+  x.rows.push({ id: 'c1', name: '任务看板', path: x.dir, hostId: 'local', projectId: 'p1' })
+  const file = path.join(x.dir, '任务看板')
+  await mkdir(x.dir, { recursive: true })
+  await writeFile(file, '这个文件用于在 Orca 中打开任务看板，任务数据不保存在这里。\n')
+  await x.c.init()
+  assert.equal((await readFile(file))[0], 0)
+  await writeFile(file, '')
+  await x.c.open()
+  assert.equal((await readFile(file))[0], 0)
 })
 test('用户自己改的名字和显示状态不被覆盖', async () => {
   const x = await make()

@@ -54,6 +54,8 @@ export function chatApi(cli: Cli): ChatApi {
 }
 
 const cut = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
+/** 提问和完成标记都在末尾，太长时省略中间 */
+const ends = (s: string) => (s.length > 4000 ? s.slice(0, 2500) + '\n\n…\n\n' + s.slice(-1400) : s)
 const UNIT: Record<string, [verb: string, unit: string]> = { read: ['读取', '个文件'], search: ['搜索', '次'], edit: ['修改', '次文件'], run: ['运行', '条命令'], web: ['查阅', '个网页'] }
 const steps = (kind: string, n: number) => (UNIT[kind] ? `${UNIT[kind][0]} ${n} ${UNIT[kind][1]}` : `执行 ${n} 步操作`)
 
@@ -70,7 +72,7 @@ export function toMessages(entries: Entry[]): Msg[] {
     } else if (e.kind === 'error' && e.text) out.push({ role: 'error', text: cut(e.text.trim(), 1000) })
     else if (e.kind === 'message' && e.text?.trim()) {
       if (i === 0 && e.role === 'user' && entries.length < LIMIT) continue
-      out.push({ role: e.role === 'user' ? 'user' : 'agent', text: cut(e.text.trim(), 4000) })
+      out.push({ role: e.role === 'user' ? 'user' : 'agent', text: e.role === 'user' ? cut(e.text.trim(), 4000) : ends(e.text.trim()) })
     }
   }
   let size = 0

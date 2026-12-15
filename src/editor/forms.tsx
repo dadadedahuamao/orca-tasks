@@ -1,15 +1,18 @@
 // 任务表单与对话框
 import type { ComponentChildren } from 'preact'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
-import type { TaskDetail, TaskInput, TaskView } from '../shared/types.ts'
+import type { Check as Criterion, TaskDetail, TaskInput, TaskView } from '../shared/types.ts'
 import { addDays, code, dayKey, md, monday, pad, range } from '../shared/util.ts'
 import type { Actions } from './app.tsx'
 import { agentChoices, type Anchor, AgentMark, Check, choiceOf, choose, Icon, Modal, Picker, Pop, Portal, Prio, PRIORITIES, projectOptions, rectOf } from './base.tsx'
 import { Talk, Term } from './drawer.tsx'
+import { PIC_MAX, PicButton, Pics, pasted, upload } from './images.tsx'
 import { agentLabel, agentOf, db, defaultAgent, defaultModel, defaultProject, env, placeOf, projectName, wsIn, wsLabel, wsOf } from './env.ts'
 
 /** 表单内容，line 是还没有按回车确认的验收标准 */
-export type Draft = TaskInput & { line?: string }
+export type Draft = TaskInput & { line?: Criterion }
+/** 编辑中的验收标准，k 只用来区分各行 */
+type Line = Criterion & { k: number }
 
 /* ---------- 日历 ---------- */
 function Calendar({ start, due, onChange, onClear }: { start?: string | null; due?: string | null; onChange: (a: string, b: string) => void; onClear: () => void }) {
@@ -73,19 +76,93 @@ export const blank = (): Draft => {
   return { title: '', desc: '', accept: [], projectId, workspaceId: wsIn(projectId), agent, model: defaultModel(agent), priority: 'normal', worktree: false }
 }
 export const inputOf = (t: TaskView): Draft => ({
-  id: t.id, title: t.title, desc: t.desc, accept: t.accept, projectId: t.projectId, workspaceId: t.workspaceId, agent: t.agent, model: t.model, priority: t.priority, worktree: t.worktree, start: t.start, due: t.due
+  id: t.id, title: t.title, desc: t.desc, images: t.images, accept: t.accept, projectId: t.projectId, workspaceId: t.workspaceId, agent: t.agent, model: t.model, priority: t.priority, worktree: t.worktree, start: t.start, due: t.due
 })
+
+let lastKey = 0
+const line = (c: Criterion = { text: '', done: false }): Line => ({ ...c, k: ++lastKey })
+interface RowProps {
+  c: Line
+  busy?: number
+  last: boolean
+  onText: (v: string) => void
+  onFiles: (l: File[]) => void
+  onDrop: (id: string) => void
+  onEnter: (e: { currentTarget: HTMLElement }) => void
+  onRemove: () => void
+}
+/** 一条验收标准，文字可以直接修改，图片跟在文字下面。最后一行用来添加 */
+const AcceptRow = ({ c, busy, last, onText, onFiles, onDrop, onEnter, onRemove }: RowProps) => (
+  <li
+    onPaste={(e) => {
+      const files = pasted(e)
+      if (files.length) onFiles(files)
+    }}
+  >
+    <Icon n={last ? 'plus' : 'circle-check'} s />
+    <div class="grow">
+      <textarea
+        class="bare"
+        rows={1}
+        maxLength={300}
+        placeholder={last ? '添加一条，按回车确认' : '验收内容'}
+        aria-label={last ? '添加验收标准' : '验收标准'}
+        value={c.text}
+        onInput={(e) => onText(e.currentTarget.value.replace(/\n/g, ' '))}
+        onKeyDown={(e) => {
+          if (e.key !== 'Enter' || e.isComposing) return
+          e.preventDefault()
+          onEnter(e)
+        }}
+      />
+      <Pics list={c.images} cls="sm" busy={busy} onRemove={onDrop} />
+    </div>
+    <PicButton cls="ib sm" label="添加图片" onFiles={onFiles} />
+    {!last && (
+      <button type="button" class="ib sm" aria-label={'删除：' + c.text} title="删除" onClick={onRemove}>
+        <Icon n="x" />
+      </button>
+    )}
+  </li>
+)
 
 export function TaskForm({ t, init, schedule, x }: { t?: TaskView; init?: Partial<Draft>; schedule?: boolean; x: Actions }) {
   const edit = !!t
-  const [v, set] = useState<Draft>(() => ({ ...(t ? inputOf(t) : blank()), ...init }))
+  const [v, set] = useState(() => {
+    const d: Draft = { ...(t ? inputOf(t) : blank()), ...init }
+    return { ...d, accept: d.accept.map(line), line: line(d.line) }
+  })
+  /** 各处正在处理的图片张数 */
+  const [busy, setBusy] = useState<Record<string, number>>({})
   const [bad, setBad] = useState(false)
   const [cal, setCal] = useState<Anchor | null>(null)
   const title = useRef<HTMLInputElement>(null)
   const desc = useRef<HTMLTextAreaElement>(null)
   const calBtn = useRef<HTMLButtonElement>(null)
-  const line = v.line ?? ''
-  const up = (p: Partial<Draft>) => set((o) => ({ ...o, ...p }))
+  const up = (p: Partial<typeof v>) => set((o) => ({ ...o, ...p }))
+  /** 修改一条验收标准。图片处理期间这一条可能已经从输入行移进列表，所以按编号找 */
+  const row = (k: number, fn: (c: Line) => Partial<Line>) => {
+    const edit = (c: Line) => (c.k === k ? { ...c, ...fn(c) } : c)
+    set((o) => ({ ...o, line: edit(o.line), accept: o.accept.map(edit) }))
+  }
+  const pics = (k: number | 'desc', fn: (l: string[]) => string[]) =>
+    k === 'desc' ? set((o) => ({ ...o, images: fn(o.images ?? []) })) : row(k, (c) => ({ images: fn(c.images ?? []) }))
+  const attach = async (k: number | 'desc', files: File[], list: string[] = []) => {
+    const max = k === 'desc' ? PIC_MAX.desc : PIC_MAX.check
+    const room = Math.max(0, max - list.length - (busy[k] ?? 0))
+    if (files.length > room) x.warn(k === 'desc' ? `任务描述最多放 ${max} 张图片` : `每条验收标准最多放 ${max} 张图片`)
+    const count = (n: number) => setBusy((o) => ({ ...o, [k]: (o[k] ?? 0) + n }))
+    count(Math.min(files.length, room))
+    for (const f of files.slice(0, room)) {
+      try {
+        const id = await upload(f)
+        pics(k, (l) => [...l, id])
+      } catch {
+        x.warn('这张图片没有添加成功，请重试或换一张')
+      }
+      count(-1)
+    }
+  }
   useLayoutEffect(() => grow(desc.current!), [])
   useEffect(() => {
     if (schedule) setCal(calBtn.current!.getBoundingClientRect())
@@ -94,7 +171,11 @@ export function TaskForm({ t, init, schedule, x }: { t?: TaskView; init?: Partia
   useEffect(() => x.draft(v), [v])
   const locked = edit && t.status !== 'todo'
   const git = db.projects.find((p) => p.id === v.projectId)?.git ?? true
-  const withLine = () => (line.trim() ? [...v.accept, { text: line.trim(), done: false }] : v.accept)
+  const waiting = x.busy || Object.values(busy).some(Boolean)
+  const withLine = () => (v.line.text.trim() || v.line.images?.length ? [...v.accept, v.line] : v.accept)
+  const descPics = (v.images?.length ?? 0) + (busy.desc ?? 0)
+  const hasPics = descPics > 0 || withLine().some((c) => c.images?.length)
+  const remote = db.workspaces.find((w) => w.id === v.workspaceId)?.local === false
   const submit = (run: boolean) => {
     if (!v.title.trim()) {
       setBad(true)
@@ -102,7 +183,7 @@ export function TaskForm({ t, init, schedule, x }: { t?: TaskView; init?: Partia
       return
     }
     const { line: _, ...rest } = v
-    x.save({ ...rest, title: v.title.trim(), accept: withLine(), worktree: v.worktree && git, run })
+    x.save({ ...rest, title: v.title.trim(), accept: withLine().map(({ k: _, ...c }) => c), worktree: v.worktree && git, run })
   }
   const foot = edit ? (
     <>
@@ -110,7 +191,7 @@ export function TaskForm({ t, init, schedule, x }: { t?: TaskView; init?: Partia
       <button class="btn" onClick={x.closeModal}>
         取消
       </button>
-      <button class="btn primary" disabled={x.busy} onClick={() => submit(false)}>
+      <button class="btn primary" disabled={waiting} onClick={() => submit(false)}>
         保存修改
       </button>
     </>
@@ -122,10 +203,10 @@ export function TaskForm({ t, init, schedule, x }: { t?: TaskView; init?: Partia
         </Check>
       )}
       <span class="grow" />
-      <button class="btn" disabled={x.busy} onClick={() => submit(false)}>
+      <button class="btn" disabled={waiting} onClick={() => submit(false)}>
         仅创建
       </button>
-      <button class="btn primary" disabled={x.busy} onClick={() => submit(true)}>
+      <button class="btn primary" disabled={waiting} onClick={() => submit(true)}>
         <Icon n="play" s />
         {x.busy ? '正在启动' : '创建并执行'}
       </button>
@@ -137,36 +218,68 @@ export function TaskForm({ t, init, schedule, x }: { t?: TaskView; init?: Partia
   const projects = t ? keep(projectOptions(), v.projectId, { id: t.projectId, name: t.projectName, icon: 'folder' }) : projectOptions()
   const workspaces = t ? keep(spaces, v.workspaceId, { id: t.workspaceId, name: placeOf(t), icon: 'git-branch' }) : spaces
   return (
-    <Modal title={edit ? '编辑任务' : '新建任务'} width={600} onClose={x.closeModal} foot={foot}>
-      <input
-        class="bare t"
-        ref={title}
-        placeholder="要完成什么？"
-        aria-label="任务名称"
-        maxLength={120}
-        value={v.title}
-        onInput={(e) => {
-          setBad(false)
-          up({ title: e.currentTarget.value })
-        }}
-      />
+    <Modal
+      title={edit ? '编辑任务' : '新建任务'}
+      width={600}
+      onClose={x.closeModal}
+      foot={foot}
+      onPaste={(e) => {
+        // 不在验收标准里粘贴的图片都归到描述
+        const files = e.defaultPrevented ? [] : pasted(e)
+        if (files.length) void attach('desc', files, v.images)
+      }}
+    >
+      <label class="fld">
+        <span class="lb">任务名称</span>
+        <input
+          class={'inp' + (bad ? ' bad' : '')}
+          ref={title}
+          placeholder="用一句话写清要完成什么"
+          maxLength={120}
+          value={v.title}
+          onInput={(e) => {
+            setBad(false)
+            up({ title: e.currentTarget.value })
+          }}
+        />
+      </label>
       {bad && (
         <p class="err" role="alert">
           请填写任务名称
         </p>
       )}
-      <textarea
-        class="bare d"
-        ref={desc}
-        rows={1}
-        placeholder="补充背景、范围和限制，这些内容会一起发给 Agent"
-        aria-label="任务描述"
-        value={v.desc}
-        onInput={(e) => {
-          grow(e.currentTarget)
-          up({ desc: e.currentTarget.value })
-        }}
-      />
+      <div class="fld">
+        <label class="lb" for="ot-desc">
+          任务描述
+        </label>
+        <div class="inp box">
+          <textarea
+            id="ot-desc"
+            class="bare"
+            ref={desc}
+            rows={3}
+            placeholder="补充背景、范围和限制，这些内容会一起发给 Agent"
+            value={v.desc}
+            onInput={(e) => {
+              grow(e.currentTarget)
+              up({ desc: e.currentTarget.value })
+            }}
+          />
+          <Pics list={v.images} busy={busy.desc} onRemove={(id) => pics('desc', (l) => l.filter((o) => o !== id))}>
+            {descPics ? (
+              descPics < PIC_MAX.desc && <PicButton cls="pic add" label="添加图片" onFiles={(l) => void attach('desc', l, v.images)} />
+            ) : (
+              <>
+                <PicButton cls="btn ghost sm" label="添加图片" onFiles={(l) => void attach('desc', l, v.images)}>
+                  添加图片
+                </PicButton>
+                <span class="dim">截图可以直接粘贴</span>
+              </>
+            )}
+          </Pics>
+        </div>
+        {remote && hasPics && <p class="hint">这个工作区不在本机，Agent 看不到图片，请把关键信息写成文字。</p>}
+      </div>
       <div class="g2">
         <div class="fld">
           <span class="lb">项目</span>
@@ -193,31 +306,27 @@ export function TaskForm({ t, init, schedule, x }: { t?: TaskView; init?: Partia
             {v.start ? range(v.start, v.due ?? v.start) : '设置排期'}
           </button>
         </div>
-        <ul>
-          {v.accept.map((c, i) => (
-            <li>
-              <Icon n="circle-check" s />
-              <span class="grow">{c.text}</span>
-              <button type="button" class="ib sm" aria-label={'删除：' + c.text} onClick={() => up({ accept: v.accept.filter((_, k) => k !== i) })}>
-                <Icon n="x" />
-              </button>
-            </li>
-          ))}
-          <li>
-            <Icon n="plus" s />
-            <input
-              class="bare"
-              placeholder="添加一条，按回车确认"
-              aria-label="添加验收标准"
-              value={line}
-              onInput={(e) => up({ line: e.currentTarget.value })}
-              onKeyDown={(e) => {
-                if (e.key !== 'Enter' || e.isComposing) return
-                e.preventDefault()
-                up({ accept: withLine(), line: '' })
-              }}
-            />
-          </li>
+        <ul class="inp">
+          {[...v.accept, v.line].map((c) => {
+            const last = c === v.line
+            return (
+              <AcceptRow
+                key={last ? 'line' : c.k}
+                c={c}
+                last={last}
+                busy={busy[c.k]}
+                onText={(text) => row(c.k, () => ({ text }))}
+                onFiles={(l) => void attach(c.k, l, c.images)}
+                onDrop={(id) => pics(c.k, (l) => l.filter((o) => o !== id))}
+                onRemove={() => up({ accept: v.accept.filter((o) => o !== c) })}
+                onEnter={(e) => {
+                  const list = withLine()
+                  if (!last) e.currentTarget.closest('ul')!.lastElementChild!.querySelector('textarea')!.focus()
+                  else if (list !== v.accept) up({ accept: list, line: line() })
+                }}
+              />
+            )
+          })}
         </ul>
       </div>
       {cal && (
@@ -502,6 +611,42 @@ export function Policy({ x }: { x: Actions }) {
         <Picker label="自动归档" value={v} onChange={set} options={DAYS} />
       </div>
       <p style={{ marginTop: '12px' }}>归档后从看板隐藏，任务详情和会话关联都会保留，随时可以恢复。</p>
+    </Modal>
+  )
+}
+
+/** 构建时从 package.json 写入 */
+declare const VERSION: string
+const ABOUT = [
+  ['版本', VERSION],
+  ['开发者', '程小虎'],
+  ['运行环境', 'Orca 1.4.310 或更高版本'],
+  ['数据存放', '任务数据保存在本机'],
+  ['开源组件', 'Preact、Lucide、Geist 字体']
+]
+export function About({ x }: { x: Actions }) {
+  return (
+    <Modal title="关于" width={400} onClose={x.closeModal}>
+      <div class="about">
+        <div class="logo" aria-hidden="true">
+          <i />
+          <i />
+          <i />
+        </div>
+        <div>
+          <b>任务看板</b>
+          <span>把多个项目的任务交给 Agent 执行，在一块看板上跟进和验收。</span>
+        </div>
+      </div>
+      <dl class="facts">
+        {ABOUT.map(([k, v]) => (
+          <>
+            <dt>{k}</dt>
+            <dd>{v}</dd>
+          </>
+        ))}
+      </dl>
+      <p class="copy">版权所有 © 2026 程小虎。保留所有权利。</p>
     </Modal>
   )
 }

@@ -6,11 +6,21 @@ import type { KV } from './store.ts'
 import type { Host } from './service.ts'
 
 const NAME = '任务中心'
-const BOARD = '任务看板'
+export const BOARD = '任务看板'
 export const CENTER_DIR = path.join(os.homedir(), '.orca', NAME)
 /** 早期版本把数量写在名称里，升级后改回「任务看板」。用户自己改的名字不动 */
 const OURS = /^(任务中心|任务看板|(任务看板 · )?(\d+ 进行中|\d+ 待处理|\d+ 进行中 · \d+ 待处理))$/
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+/** 开头的空字节让 Orca 把占位文件当作二进制，标签上就不会出现对看板没有意义的「更改」按钮 */
+const TEXT = '\0这个文件用于在 Orca 中打开任务看板，任务数据不保存在这里。\n'
+/** 内容不对时 Orca 会按文本打开，看不到看板，所以每次打开前都核对 */
+export async function placeBoard(dir: string) {
+  const file = path.join(dir, BOARD)
+  if ((await readFile(file, 'utf8').catch(() => null)) === TEXT) return
+  await mkdir(dir, { recursive: true })
+  await writeFile(file, TEXT)
+}
 
 export function samePath(a: string, b: string) {
   const n = (p: string) => {
@@ -58,10 +68,7 @@ export class Center {
       this.id = undefined
       // 用户移除过，不擅自加回
       if (!force && (await this.d.kv.get('center'))) return undefined
-      await mkdir(this.dir, { recursive: true })
-      const file = path.join(this.dir, BOARD)
-      const text = '这个文件用于在 Orca 中打开任务看板，任务数据不保存在这里。\n'
-      if ((await readFile(file, 'utf8').catch(() => null)) !== text) await writeFile(file, text)
+      await placeBoard(this.dir)
       await this.d.cli(['repo', 'add', '--path', this.dir, '--kind', 'folder'])
       await this.d.kv.set('center', { added: true })
       for (let i = 0; i < 10 && !(row = await this.row()); i++) await wait(300 * (this.d.pace ?? 1))
@@ -86,7 +93,8 @@ export class Center {
       this.d.log('隐藏任务中心失败：' + (e as Error).message)
     }
   }
-  private show() {
+  private async show() {
+    await placeBoard(this.dir)
     return this.d.host.call('editor.open', { workspaceId: this.id, path: BOARD })
   }
   async open() {
@@ -119,6 +127,7 @@ export class Center {
   async init() {
     await this.ensure()
     if (!this.id) return
+    await placeBoard(this.dir)
     const { terminals } = (await this.d.host.call('terminal.list', { workspaceId: this.id })) as { terminals: { id: string }[] }
     this.terms = new Set(terminals.map((t) => t.id))
   }

@@ -8,7 +8,7 @@ import { ago, clock, range, spark } from '../src/shared/util.ts'
 import type { Run } from '../src/shared/types.ts'
 import { addActivity, describe, editedFiles } from '../src/worker/activity.ts'
 import * as git from '../src/worker/git.ts'
-import { asksQuestion, cleanScreen, lastMessage } from '../src/worker/screen.ts'
+import { asksQuestion, cleanScreen, lastMessage, splitMark } from '../src/worker/screen.ts'
 
 test('终端文本去掉启动命令和边框', () => {
   const w = 40
@@ -73,4 +73,21 @@ test('识别末段里的提问', () => {
   assert.ok(asksQuestion('要不要继续？'))
   assert.ok(!asksQuestion('为什么慢？因为扫描过多。\n\n已经改好，测试通过。'))
   assert.ok(!asksQuestion('已修复 `a?.b` 的判断，见 [说明](http://x/?a=1)。'))
+})
+test('没有问号但在等用户表态，也算提问', () => {
+  for (const s of [
+    '已重构原型。\n\n请打开最新原型确认效果，拍板后我立刻开始开发正式的 Codex 插件并做实机验证。',
+    '请先打开原型确认视觉风格、布局与交互是否符合预期；如果确认无误（或需要调整任何细节），回复我即可，我将立即进入正式插件开发与真机验证。',
+    '方案写好了，等你批准。',
+    'The plan is ready. Let me know which one you prefer.'
+  ])
+    assert.ok(asksQuestion(s), s)
+  for (const s of ['已修复选择后列表不刷新的问题，测试通过。', '修正了请求超时后的重试逻辑。', '改好了，共 3 个文件。'])
+    assert.ok(!asksQuestion(s), s)
+})
+test('识别回复末尾的完成标记', () => {
+  assert.deepEqual(splitMark('改了两处。\n\n**任务已完成**'), { text: '改了两处。', done: true })
+  assert.ok(splitMark('改了两处。\n「任务已完成」。').done)
+  assert.ok(!splitMark('任务已完成一半，还差测试。').done)
+  assert.ok(!splitMark('任务已完成\n\na\nb\nc').done)
 })

@@ -22,6 +22,15 @@
     { id: 'claude', name: 'Claude Code', installed: true },
     { id: 'antigravity', name: 'Antigravity', installed: true }
   ]
+  // 示例截图，用矢量图代替真实图片
+  const shot = (body, w = 640, h = 400) => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" font-family="sans-serif">${body}</svg>`)
+  const rows = (n, fn) => Array.from({ length: n }, (_, i) => fn(i)).join('')
+  const images = {
+    'log-list.png': shot(`<rect width="640" height="400" fill="#fff"/><rect width="640" height="52" fill="#f3f5fb"/><rect x="24" y="18" width="120" height="16" rx="4" fill="#3355d1"/><rect x="452" y="14" width="164" height="24" rx="6" fill="#fff" stroke="#cdd8f8"/>${rows(7, (i) => `<circle cx="36" cy="${84 + i * 44}" r="6" fill="${['#35a06f', '#35a06f', '#e0921b', '#35a06f', '#c0392f', '#35a06f', '#35a06f'][i]}"/><rect x="56" y="${78 + i * 44}" width="${[210, 260, 180, 240, 300, 200, 230][i]}" height="12" rx="4" fill="#c9ccd6"/><rect x="520" y="${78 + i * 44}" width="92" height="12" rx="4" fill="#e4e6ec"/><path d="M24 ${106 + i * 44}h592" stroke="#eef0f4"/>`)}`),
+    'export-dialog.png': shot(`<rect width="640" height="400" fill="#dfe3ea"/><rect x="130" y="60" width="380" height="280" rx="16" fill="#fff"/><rect x="158" y="88" width="130" height="16" rx="4" fill="#33363d"/><rect x="158" y="128" width="324" height="36" rx="8" fill="#f5f6f8" stroke="#d9dce3"/><rect x="158" y="178" width="324" height="36" rx="8" fill="#f5f6f8" stroke="#d9dce3"/><rect x="172" y="140" width="140" height="11" rx="4" fill="#b9bdc8"/><rect x="172" y="190" width="100" height="11" rx="4" fill="#b9bdc8"/><rect x="390" y="280" width="92" height="34" rx="8" fill="#1d7a50"/>`),
+    'csv-result.png': shot(`<rect width="640" height="400" fill="#fff"/><rect width="640" height="40" fill="#1d7a50"/><rect y="40" width="640" height="36" fill="#ebf6f0"/>${rows(9, (i) => `<path d="M0 ${76 + i * 36}h640" stroke="#d5e6dc"/><rect x="20" y="${52 + i * 36}" width="${90 + (i * 37) % 60}" height="11" rx="3" fill="#9fb5a9"/><rect x="236" y="${52 + i * 36}" width="${110 + (i * 53) % 70}" height="11" rx="3" fill="#c3d2ca"/><rect x="468" y="${52 + i * 36}" width="${70 + (i * 29) % 60}" height="11" rx="3" fill="#c3d2ca"/>`)}<path d="M216 40v360M448 40v360" stroke="#d5e6dc"/>`),
+    'mobile.png': shot('<rect width="300" height="520" fill="#f3efe8"/><rect x="24" y="36" width="140" height="18" rx="5" fill="#4b4740"/><rect x="24" y="76" width="252" height="120" rx="14" fill="#e0921b" opacity=".75"/><rect x="24" y="212" width="252" height="76" rx="14" fill="#fff"/><rect x="24" y="302" width="252" height="76" rx="14" fill="#fff"/><rect x="24" y="392" width="252" height="76" rx="14" fill="#fff"/>', 300, 520)
+  }
   const ac = (...a) => a.map((text) => ({ text, done: false }))
   const ok = (...a) => a.map((text) => ({ text, done: true }))
   const tasks = [
@@ -39,8 +48,8 @@
     },
     {
       id: 't28', no: 28, title: '优化智能体日志查询', status: 'running', projectId: 'ops', workspaceId: 'w3', agent: 'codex', priority: 'high',
-      desc: '检查日志查询链路，优化分页性能并补充回归测试。',
-      accept: ac('万级日志分页响应在 300 毫秒内', '补充按时间范围筛选的回归测试'),
+      desc: '检查日志查询链路，优化分页性能并补充回归测试。', images: ['log-list.png', 'mobile.png'],
+      accept: [{ text: '万级日志分页响应在 300 毫秒内', done: false, images: ['log-list.png'] }, { text: '补充按时间范围筛选的回归测试', done: false }],
       createdAt: at(13, 10, 5), updatedAt: at(16, 16, 17, 20), start: day(13), due: day(16),
       run: {
         startedAt: at(16, 16, 5, 23), now: '运行 pnpm test agent-log', spark: [1, 4, 6, 3, 5, 7, 4, 2, 6, 5, 3, 4],
@@ -181,5 +190,5 @@
     old(22, '修复工作区路径识别', 'pipeline', 'w2', 'codex', 9, 11, 5),
     old(21, '梳理发布说明', 'ops', 'w4', 'claude', 8, 16, 48)
   ]
-  window.DEMO = { now: at(16, 16, 18), projects, workspaces, agents, tasks: [...tasks, ...archive], settings: { autoArchiveDays: 7 } }
+  window.DEMO = { now: at(16, 16, 18), projects, workspaces, agents, images, tasks: [...tasks, ...archive], settings: { autoArchiveDays: 7 } }
 })()

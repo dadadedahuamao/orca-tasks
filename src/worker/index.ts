@@ -4,14 +4,15 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { TaskInput } from '../shared/types.ts'
 import { detectAgents } from './agents.ts'
-import { Center } from './center.ts'
+import { BOARD, Center, placeBoard } from './center.ts'
 import { chatApi } from './chat.ts'
 import { orcaCli } from './cli.ts'
+import type { ImagePart } from './images.ts'
 import { withModels } from './models.ts'
 import { Service, UserError, type StatusEvent, type ToolEvent } from './service.ts'
 import { Store, type KV } from './store.ts'
 
-const BOARD = '任务看板'
+let service: Service | undefined
 let timers: NodeJS.Timeout[] = []
 let store: Store | undefined
 
@@ -37,7 +38,7 @@ export default async function activate(orca: OrcaWorkerApi) {
     post('notice', m)
   })
   const center = new Center({ host, kv, log, cli: orcaCli })
-  const s = new Service({
+  const s = (service = new Service({
     host,
     store,
     log,
@@ -45,7 +46,7 @@ export default async function activate(orca: OrcaWorkerApi) {
     chat: chatApi(orcaCli),
     detect: async () => withModels(await detectAgents(() => orcaCli(['agent', 'installed'])), (id) => orcaCli(['agent', 'models', '--agent', id])),
     hides: center.owns
-  })
+  }))
 
   // 先注册再读取数据，启动期间到达的请求等待初始化完成
   const ready = center
@@ -80,6 +81,9 @@ export default async function activate(orca: OrcaWorkerApi) {
   on('task.delete', (v: Id) => s.delete(v.id))
   on('task.undo', (v: { token: string }) => s.undo(v.token))
   on('settings.save', (v: { autoArchiveDays: number }) => s.saveSettings(v.autoArchiveDays))
+  on('image.put', (v: ImagePart) => s.images.put(v))
+  on('image.thumb', (v: Id) => s.images.thumb(v.id))
+  on('image.read', (v: Id & { i: number }) => s.images.read(v.id, v.i))
   on('ui.save', (v: unknown) => {
     s.ui = v
   })
@@ -135,7 +139,7 @@ export default async function activate(orca: OrcaWorkerApi) {
         const dir = path.join(w.path, '.orca', 'tasks')
         await mkdir(dir, { recursive: true })
         await keep(path.join(dir, '.gitignore'), '*\n')
-        await keep(path.join(dir, BOARD), '这个文件用于在 Orca 中打开任务看板，任务数据不保存在这里。\n')
+        await placeBoard(dir)
         if (w !== cur) await orca.host.call('workspace.open', { workspaceId: w.id })
         await orca.host.call('editor.open', { workspaceId: w.id, path: `.orca/tasks/${BOARD}` })
         return undefined
@@ -147,7 +151,10 @@ export default async function activate(orca: OrcaWorkerApi) {
   }
 
   await ready
-  timers = [setInterval(() => void s.tick(), 5e3), setInterval(() => s.sweep(), 36e5)]
+  timers = [setInterval(() => void s.tick(), 5e3), setInterval(() => {
+    s.sweep()
+    void s.cleanImages()
+  }, 36e5)]
 }
 async function keep(file: string, text: string) {
   const old = await readFile(file, 'utf8').catch(() => null)
@@ -155,5 +162,6 @@ async function keep(file: string, text: string) {
 }
 export async function deactivate() {
   timers.forEach(clearInterval)
+  service?.dispose()
   await store?.flush()
 }

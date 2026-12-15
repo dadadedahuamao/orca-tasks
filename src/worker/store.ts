@@ -19,6 +19,8 @@ export class Store {
   readOnly = false
   /** 最近一次写入失败的原因 */
   lastError = ''
+  /** 图片目录名，每份任务数据各用一个 */
+  scope = ''
   private nextNo = 1
   private chunks = new Map<string, string[]>()
   private queue: Promise<unknown> = Promise.resolve()
@@ -33,7 +35,7 @@ export class Store {
   }
 
   async load() {
-    const meta = ((await this.kv.get('meta')) ?? {}) as { version?: number; nextNo?: number; settings?: Settings }
+    const meta = ((await this.kv.get('meta')) ?? {}) as { version?: number; nextNo?: number; settings?: Settings; scope?: string }
     if ((meta.version ?? VERSION) > VERSION) this.readOnly = true
     if (meta.settings) this.settings = { ...this.settings, ...meta.settings }
     const keys = await this.kv.keys()
@@ -57,6 +59,11 @@ export class Store {
     }
     this.nextNo = Math.max(meta.nextNo ?? 1, 1 + Math.max(0, ...[...this.tasks.values()].map((t) => t.no)))
     if (!this.readOnly) for (const fn of stale) this.enqueue(fn)
+    this.scope = meta.scope ?? ''
+    if (!this.scope) {
+      this.scope = Math.random().toString(36).slice(2, 10)
+      this.saveMeta()
+    }
   }
 
   takeNo() {
@@ -65,7 +72,7 @@ export class Store {
     return n
   }
   saveMeta() {
-    this.enqueue(() => this.kv.set('meta', { version: VERSION, nextNo: this.nextNo, settings: this.settings }))
+    this.enqueue(() => this.kv.set('meta', { version: VERSION, nextNo: this.nextNo, settings: this.settings, scope: this.scope }))
   }
 
   /** lazy 用于动态等高频变化，合并后写入 */
