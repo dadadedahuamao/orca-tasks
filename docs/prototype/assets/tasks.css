@@ -691,6 +691,15 @@
 .dark .ot .ag.codex {
   background: #43464d;
 }
+.ot .ag.antigravity {
+  background: #fff;
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.1);
+}
+.ot .ag.codex svg,
+.ot .ag.antigravity svg {
+  width: 14px;
+  height: 14px;
+}
 
 /* 状态标签 */
 .ot .chip {

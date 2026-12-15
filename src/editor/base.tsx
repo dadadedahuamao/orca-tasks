@@ -76,11 +76,8 @@ const GLYPH: Record<string, JSX.Element> = {
       <path d="M6 1.2v9.6M1.2 6h9.6M2.6 2.6l6.8 6.8M9.4 2.6 2.6 9.4" />
     </svg>
   ),
-  codex: (
-    <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
-      <path d="m2.6 3.6 2.4 2.4-2.4 2.4M6.6 8.6h2.8" />
-    </svg>
-  )
+  codex: <svg viewBox="0 0 24 24" dangerouslySetInnerHTML={{ __html: ICONS['agent-codex']! }} />,
+  antigravity: <svg viewBox="0 0 24 24" dangerouslySetInnerHTML={{ __html: ICONS['agent-antigravity']! }} />
 }
 export const AgentMark = ({ id, name }: { id: string; name: string }) => (
   <span class={'ag ' + id} aria-hidden="true">

@@ -19,7 +19,8 @@
   ]
   const agents = [
     { id: 'codex', name: 'Codex', installed: true, models: [{ id: 'gpt-6-luna', name: 'GPT-6-Luna' }] },
-    { id: 'claude', name: 'Claude Code', installed: true }
+    { id: 'claude', name: 'Claude Code', installed: true },
+    { id: 'antigravity', name: 'Antigravity', installed: true }
   ]
   const ac = (...a) => a.map((text) => ({ text, done: false }))
   const ok = (...a) => a.map((text) => ({ text, done: true }))
