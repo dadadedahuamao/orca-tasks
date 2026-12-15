@@ -1069,66 +1069,145 @@
   box-shadow: none;
 }
 
-/* 关于 */
-.ot .about {
+/* 标题旁的版本号，点击打开「关于」 */
+.ot .ttl {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 9px;
 }
-.ot .about .logo {
-  flex: none;
-  width: 48px;
-  height: 48px;
-  border-radius: 12px;
-  background: #1c1c1f;
-  display: flex;
-  justify-content: center;
-  gap: 4px;
-  padding-top: 14px;
-}
-.ot .about .logo i {
-  width: 6px;
-  height: 20px;
-  border-radius: 2px;
-  background: #fff;
-}
-.ot .about .logo i:nth-child(2) {
-  height: 12px;
-  background: #8ea2ff;
-}
-.ot .about .logo i:nth-child(3) {
-  height: 16px;
-  opacity: 0.6;
-}
-.ot .about b {
-  display: block;
-  font-size: 15px;
-  font-weight: 600;
-}
-.ot .about span {
-  display: block;
+.ot .ver {
   margin-top: 3px;
+  padding: 0 7px;
+  border-radius: 6px;
   color: var(--ink-3);
-  line-height: 1.6;
+  font: 500 11px/19px var(--mono);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  transition: background 0.15s, color 0.15s;
+}
+.ot .ver:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+/* 关于：上半部分是放大的应用图标，竖条从顶边垂下 */
+.ot .modal.about {
+  position: relative;
+}
+.ot .modal.about .m-h {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  right: 0;
+  padding: 12px 12px 0 0;
+}
+.ot .modal.about .m-h h2 {
+  display: none;
+}
+.ot .modal.about .m-h .ib {
+  color: rgba(255, 255, 255, 0.62);
+}
+.ot .modal.about .m-h .ib:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+.ot .modal.about .m-b {
+  padding: 0;
+}
+.ot .cover {
+  position: relative;
+  height: 232px;
+  overflow: hidden;
+  background: #1f1e1c;
+  color: #fff;
+}
+.ot .cover .bars {
+  position: absolute;
+  top: 0;
+  right: 64px;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.ot .cover .bars i {
+  width: 46px;
+  border-radius: 0 0 13px 13px;
+  animation: ot-drop 0.7s var(--ease) backwards;
+}
+.ot .cover .bars i:nth-child(1) {
+  height: 174px;
+  background: #5c5a56;
+}
+.ot .cover .bars i:nth-child(2) {
+  height: 98px;
+  background: #8ea2ff;
+  animation-delay: 0.07s;
+}
+.ot .cover .bars i:nth-child(3) {
+  height: 134px;
+  background: #ecebe9;
+  color: #1d7a50;
+  display: grid;
+  place-items: end center;
+  padding-bottom: 14px;
+  animation-delay: 0.14s;
+}
+.ot .cover .bars svg {
+  width: 24px;
+  height: 24px;
+  stroke-width: 3;
+}
+@keyframes ot-drop {
+  from {
+    transform: translateY(-100%);
+  }
+}
+.ot .cover .name {
+  position: absolute;
+  left: 28px;
+  bottom: 24px;
+}
+.ot .cover b {
+  display: block;
+  font-size: 30px;
+  line-height: 38px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.ot .cover span {
+  display: block;
+  margin-top: 4px;
+  color: rgba(255, 255, 255, 0.6);
+  font: 12px/18px var(--mono);
+}
+.ot .about-b {
+  padding: 22px 28px 24px;
+}
+.ot .about-b > p {
+  font-size: 14px;
+  line-height: 1.75;
 }
 .ot .facts {
   display: grid;
-  grid-template-columns: 64px 1fr;
-  gap: 9px 12px;
-  margin: 18px 0 0;
-  padding: 16px 0;
-  border-top: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
-  line-height: 1.6;
+  grid-template-columns: auto auto auto;
+  justify-content: space-between;
+  gap: 14px 20px;
+  margin: 22px 0 24px;
 }
 .ot .facts dt {
   color: var(--ink-3);
+  font-size: 12px;
 }
 .ot .facts dd {
-  margin: 0;
+  margin: 3px 0 0;
+  font-weight: 500;
 }
-.ot .m-b > p.copy {
-  margin-top: 14px;
+.ot .copy {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 16px;
+  padding-top: 15px;
+  border-top: 1px solid var(--line);
   color: var(--ink-3);
   font-size: 12px;
 }
@@ -2163,6 +2242,14 @@
 .ot.w-s .tl {
   min-width: 600px;
   grid-template-columns: 176px repeat(7, minmax(56px, 1fr));
+}
+.ot.w-xs .cover .bars {
+  right: 52px;
+  gap: 8px;
+}
+.ot.w-xs .cover .bars i {
+  width: 34px;
+  border-radius: 0 0 10px 10px;
 }
 .ot.w-xs .seg button span,
 .ot.w-xs .top .btn:not(.primary) span {

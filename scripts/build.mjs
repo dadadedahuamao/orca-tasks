@@ -24,7 +24,7 @@ const { version } = JSON.parse(await readFile(at('package.json'), 'utf8'))
 const editor = (entry, out) =>
   build({
     entryPoints: [at('src/editor', entry)], outfile: out, bundle: true, format: 'iife', target: 'chrome120', minify: true, charset: 'utf8',
-    jsx: 'automatic', jsxImportSource: 'preact', plugins: [icons], define: { VERSION: JSON.stringify(version) }, legalComments: 'none', logLevel: 'warning'
+    jsx: 'automatic', jsxImportSource: 'preact', plugins: [icons], define: { APP_VERSION: JSON.stringify(version) }, legalComments: 'none', logLevel: 'warning'
   })
 const copyAssets = async (dir) => {
   await mkdir(dir, { recursive: true })

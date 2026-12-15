@@ -591,12 +591,15 @@ const Illustration = () => html`<svg width="176" height="108" viewBox="0 0 176 1
 
 /* ---------- 应用 ---------- */
 let uid = 35
-const ABOUT = [['版本', '0.1.0'], ['开发者', '程小虎'], ['运行环境', 'Orca 1.4.310 或更高版本'], ['数据存放', '任务数据保存在本机'], ['开源组件', 'Preact、Lucide、Geist 字体']]
+const VERSION = '0.1.0'
+const ABOUT = [['开发者', '程小虎'], ['运行环境', 'Orca 1.4.310 及以上'], ['任务数据', '保存在本机']]
 function About({ x }) {
-  return html`<${Modal} title="关于" width=${400} onClose=${x.closeModal}>
-    <div class="about"><div class="logo" aria-hidden="true"><i></i><i></i><i></i></div><div><b>任务看板</b><span>把多个项目的任务交给 Agent 执行，在一块看板上跟进和验收。</span></div></div>
-    <dl class="facts">${ABOUT.map(([k, v]) => html`<dt>${k}</dt><dd>${v}</dd>`)}</dl>
-    <p class="copy">版权所有 © 2026 程小虎。保留所有权利。</p><//>`
+  return html`<${Modal} title="关于任务看板" cls="about" width=${480} onClose=${x.closeModal}>
+    <div class="cover"><div class="bars" aria-hidden="true"><i></i><i></i><i><${Icon} n="check" /></i></div>
+      <div class="name"><b>任务看板</b><span>v${VERSION}</span></div></div>
+    <div class="about-b"><p>把多个项目的任务交给 Agent 执行，<br />在一块看板上查看进度、处理提问并验收结果。</p>
+      <dl class="facts">${ABOUT.map(([k, v]) => html`<div><dt>${k}</dt><dd>${v}</dd></div>`)}</dl>
+      <div class="copy"><span>版权所有 © 2026 程小虎</span><span>保留所有权利</span></div></div><//>`
 }
 function App({ scene }) {
   const [tasks, setTasks] = useState(['29', '31', '34'].includes(scene) ? [] : D.tasks)
@@ -766,10 +769,9 @@ function App({ scene }) {
   const drop = (type, icon, name, on) => html`<button class=${'btn ghost' + (on ? ' on' : '')} data-k=${type} aria-haspopup="menu" title=${name} onClick=${(e) => setPop({ type, anchor: rectOf(e) })}>
     <${Icon} n=${icon} s /><span class="tx trunc" style="max-width:130px">${name}</span>${type === 'filter' ? (extra ? html`<span class="num">${extra}</span>` : '') : html`<${Icon} n="chevron-down" s />`}</button>`
   return html`<div class="ot" ref=${root}><div class="main">
-    <header class="top"><div class="grow"><h1>任务看板</h1><div class="sum">
+    <header class="top"><div class="grow"><div class="ttl"><h1>任务看板</h1><button class="ver" aria-label="关于任务看板" title="关于任务看板" onClick=${() => setModal({ type: 'about' })}>v${VERSION}</button></div><div class="sum">
         <span>${broken ? '后台未连接' : !live.length ? '还没有任务' : nRun ? `${nRun} 项正在执行` : '当前没有任务在执行'}</span>
         ${waits.length ? html`<span>·</span><button onClick=${() => (waits.length === 1 ? x.open(waits[0].id) : setF({ status: ['pending'] }))}>${waits.length} 项等你处理</button>` : ''}</div></div>
-      <button class="ib" aria-label="关于" title="关于" onClick=${() => setModal({ type: 'about' })}><${Icon} n="info" /></button>
       <button class="btn ghost" onClick=${() => setDrawer('archive')}><${Icon} n="archive" s /><span>归档</span></button>
       <button class="btn primary" disabled=${noProject || broken} onClick=${() => setModal({ type: 'new' })}><${Icon} n="plus" s />新建任务</button></header>
     ${broken

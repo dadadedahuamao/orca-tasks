@@ -616,37 +616,44 @@ export function Policy({ x }: { x: Actions }) {
 }
 
 /** 构建时从 package.json 写入 */
-declare const VERSION: string
+declare const APP_VERSION: string
+export const VERSION = APP_VERSION
 const ABOUT = [
-  ['版本', VERSION],
   ['开发者', '程小虎'],
-  ['运行环境', 'Orca 1.4.310 或更高版本'],
-  ['数据存放', '任务数据保存在本机'],
-  ['开源组件', 'Preact、Lucide、Geist 字体']
+  ['运行环境', 'Orca 1.4.310 及以上'],
+  ['任务数据', '保存在本机']
 ]
 export function About({ x }: { x: Actions }) {
   return (
-    <Modal title="关于" width={400} onClose={x.closeModal}>
-      <div class="about">
-        <div class="logo" aria-hidden="true">
+    <Modal title="关于任务看板" cls="about" width={480} onClose={x.closeModal}>
+      <div class="cover">
+        <div class="bars" aria-hidden="true">
           <i />
           <i />
-          <i />
+          <i>
+            <Icon n="check" />
+          </i>
         </div>
-        <div>
+        <div class="name">
           <b>任务看板</b>
-          <span>把多个项目的任务交给 Agent 执行，在一块看板上跟进和验收。</span>
+          <span>v{VERSION}</span>
         </div>
       </div>
-      <dl class="facts">
-        {ABOUT.map(([k, v]) => (
-          <>
-            <dt>{k}</dt>
-            <dd>{v}</dd>
-          </>
-        ))}
-      </dl>
-      <p class="copy">版权所有 © 2026 程小虎。保留所有权利。</p>
+      <div class="about-b">
+        <p>把多个项目的任务交给 Agent 执行，<br />在一块看板上查看进度、处理提问并验收结果。</p>
+        <dl class="facts">
+          {ABOUT.map(([k, v]) => (
+            <div key={k}>
+              <dt>{k}</dt>
+              <dd>{v}</dd>
+            </div>
+          ))}
+        </dl>
+        <div class="copy">
+          <span>版权所有 © 2026 程小虎</span>
+          <span>保留所有权利</span>
+        </div>
+      </div>
     </Modal>
   )
 }

@@ -6,7 +6,7 @@ import { type Anchor, Icon, rectOf, surfaceOpen } from './base.tsx'
 import { Archive, Drawer, type Tab, useDetail } from './drawer.tsx'
 import { agentOf, type Api, db, env } from './env.ts'
 import { bindImages } from './images.tsx'
-import { About, ChatModal, Confirm, CONFIRM, type ConfirmType, type Draft, Policy, Reject, RunModal, TaskForm, TermModal } from './forms.tsx'
+import { About, ChatModal, Confirm, CONFIRM, type ConfirmType, type Draft, Policy, Reject, RunModal, TaskForm, TermModal, VERSION } from './forms.tsx'
 import { AgentPop, FilterPop, PrioPop, ProjectPop, QuickPop, TaskMenu } from './menus.tsx'
 import { Board, EMPTY, type Filter, List, matches, Timeline } from './views.tsx'
 
@@ -514,7 +514,12 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
       <div class="main">
         <header class="top">
           <div class="grow">
-            <h1>任务看板</h1>
+            <div class="ttl">
+              <h1>任务看板</h1>
+              <button class="ver" aria-label="关于任务看板" title="关于任务看板" onClick={() => openModal({ type: 'about' })}>
+                v{VERSION}
+              </button>
+            </div>
             <div class="sum">
               <span>{summary}</span>
               {waits.length ? (
@@ -527,9 +532,6 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
               )}
             </div>
           </div>
-          <button class="ib" aria-label="关于" title="关于" onClick={() => openModal({ type: 'about' })}>
-            <Icon n="info" />
-          </button>
           <button class="btn ghost" onClick={() => setDrawer('archive')}>
             <Icon n="archive" s />
             <span>归档</span>

@@ -69,7 +69,7 @@
 | 卡片右上角省略号、优先级标记 | [13 更多操作](prototype/screens/13.webp) · [14 优先级](prototype/screens/14.webp) · [15 编辑](prototype/screens/15.webp) · [25 删除确认](prototype/screens/25.webp) |
 | 异常与边界情况 | [28 执行失败](prototype/screens/28.webp) · [30 等你授权](prototype/screens/30.webp) · [32 Agent 未安装](prototype/screens/32.webp) · [34 后台未连接](prototype/screens/34.webp) |
 | 首次使用与撤销 | [29 首次使用](prototype/screens/29.webp) · [31 还没有项目](prototype/screens/31.webp) · [33 完成后可撤销](prototype/screens/33.webp) |
-| 右上角「关于」 | [36 关于](prototype/screens/36.webp) |
+| 标题旁的版本号 | [36 关于](prototype/screens/36.webp) |
 | 深色主题 | [00 看板](prototype/screens/00-dark.webp) · [04 执行动态](prototype/screens/04-dark.webp) · [16 列表](prototype/screens/16-dark.webp) |
 
 ## 原型与插件的关系
