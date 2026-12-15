@@ -1,0 +1,23 @@
+{
+  "name": "orca-task-center",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Orca 桌面端的跨项目任务看板",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "pack": "node scripts/build.mjs --pack",
+    "demo": "node scripts/build.mjs --demo",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --experimental-strip-types \"test/*.test.ts\"",
+    "check": "npm run typecheck && npm test && npm run pack"
+  },
+  "dependencies": {
+    "preact": "^10.27.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.9.0"
+  }
+}

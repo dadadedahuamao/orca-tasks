@@ -1,0 +1,252 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { DAY } from '../src/shared/util.ts'
+import { memory, setup, wait } from './helpers.ts'
+
+test('启动时的空闲信号不算完成，工作后结束进入待验收', async () => {
+  const x = await setup()
+  const { task: t } = await x.s.save(x.input({ run: true }))
+  assert.equal(t.status, 'running')
+  x.status('term1', 'done')
+  await wait()
+  assert.equal(x.task(t.id).status, 'running')
+  x.status('term1', 'working')
+  x.tool('term1', 'Edit', { file_path: 'D:\\work\\app\\src\\a.ts' })
+  assert.equal(x.task(t.id).run!.now, '修改 src/a.ts')
+  x.status('term1', 'done')
+  await wait(30)
+  const d = x.task(t.id)
+  assert.deepEqual([d.status, d.reason, d.run!.ask], ['pending', 'review', '已完成：改好了。'])
+  assert.equal(d.run!.files[0]!.path, 'src/a.ts')
+})
+
+test('提示词包含说明和验收标准', async () => {
+  const x = await setup()
+  await x.s.save(x.input({ run: true }))
+  const p = x.calls.find((c) => c[0] === 'agent.launch')![1].prompt
+  for (const s of ['修复分页', '第二页重复', '1. 翻页不重复']) assert.ok(p.includes(s))
+})
+
+test('启动请求返回前到达的信号会补放', async () => {
+  const x = await setup()
+  x.world.onLaunch = (id) => x.status(id, 'working')
+  const { task: t } = await x.s.save(x.input({ run: true }))
+  assert.equal(x.task(t.id).run!.seenWorking, true)
+  assert.equal(x.task(t.id).run!.sessionId, 'sess')
+})
+
+test('以问号结尾的回复需要确认，回复后继续执行', async () => {
+  const x = await setup()
+  const { id, term } = await x.working()
+  x.world.screen = ['● 要保留旧接口吗？']
+  x.status(term, 'done')
+  await wait()
+  assert.equal(x.task(id).reason, 'question')
+  await x.s.reply(id, '保留')
+  assert.equal(x.task(id).status, 'running')
+  assert.equal(x.calls.find((c) => c[0] === 'terminal.sendText')![1].text, '保留')
+  x.clock.t += 1000
+  x.status(term, 'working')
+  x.clock.t += 1000
+  x.world.screen = ['● 已保留。']
+  x.status(term, 'done')
+  await wait()
+  assert.equal(x.task(id).reason, 'review')
+})
+
+test('终端选择题只能到终端回答', async () => {
+  const x = await setup()
+  const { id, term } = await x.working()
+  x.tool(term, 'AskUserQuestion', { questions: [{ question: '用哪种方案？', options: [{ label: 'A' }, { label: 'B' }] }] })
+  x.status(term, 'waiting')
+  const t = x.task(id)
+  assert.deepEqual([t.reason, t.run!.interactive, t.run!.ask], ['question', true, '用哪种方案？\n可选：A、B'])
+  await assert.rejects(x.s.reply(id, 'A'), /终端/)
+  x.status(term, 'working')
+  assert.equal(x.task(id).status, 'running')
+})
+
+test('请求授权时说明要执行的命令', async () => {
+  const x = await setup()
+  const { id, term } = await x.working()
+  x.tool(term, 'Bash', { command: 'git push' })
+  x.status(term, 'waiting')
+  assert.equal(x.task(id).reason, 'permission')
+  assert.match(x.task(id).run!.ask!, /运行 git push/)
+})
+
+test('失败与中断结果', async () => {
+  for (const [outcome, reason] of [['failure', 'failed'], ['interruption', 'stopped']] as const) {
+    const x = await setup()
+    const { id, term } = await x.working()
+    x.status(term, 'done', 'sess', outcome)
+    await wait()
+    assert.equal(x.task(id).reason, reason)
+  }
+})
+
+test('Agent 崩溃与终端关闭由对账发现', async () => {
+  for (const [close, reason] of [[false, 'failed'], [true, 'stopped']] as const) {
+    const x = await setup()
+    const { id } = await x.working()
+    x.world.agents = []
+    if (close) x.world.terminals = []
+    await x.s.tick()
+    assert.equal(x.task(id).status, 'running', '一次未找到不下结论')
+    await x.s.tick()
+    assert.equal(x.task(id).reason, reason)
+  }
+})
+
+test('启动后一直没有信号时提示，之后响应则恢复执行', async () => {
+  const x = await setup()
+  const { task: t } = await x.s.save(x.input({ run: true }))
+  x.clock.t += 46e3
+  await x.s.tick()
+  assert.equal(x.task(t.id).reason, 'start')
+  x.status('term1', 'done')
+  assert.equal(x.task(t.id).status, 'running')
+})
+
+test('重启后会话断开，可以恢复会话继续', async () => {
+  const x = await setup()
+  const { id } = await x.working()
+  await x.store.flush()
+  const y = await setup({ kv: x.kv, now: x.clock.t + 6e4 })
+  await y.s.tick()
+  await y.s.tick()
+  assert.equal(y.task(id).status, 'running', '启动初期先等待')
+  y.clock.t += 21e3
+  await y.s.tick()
+  await y.s.tick()
+  assert.equal(y.task(id).reason, 'lost')
+  await y.s.reply(id, '继续')
+  assert.equal(y.task(id).status, 'running')
+  assert.ok(y.calls.some((c) => c[0] === 'agent.resume'))
+  assert.equal(y.calls.find((c) => c[0] === 'terminal.sendText')![1].terminalId, y.task(id).run!.terminalId)
+})
+
+test('新建工作树，终端稍后才出现时按工作区归属', async () => {
+  const x = await setup()
+  x.world.instant = false
+  const { task: t } = await x.s.save(x.input({ worktree: true, run: true }))
+  const r = x.task(t.id).run!
+  assert.deepEqual([r.branch, r.terminalId], ['orc-001', undefined])
+  x.s.onStatus({ terminalId: 'late', sessionId: 's9', workspaceListId: 'wn', state: 'working' })
+  assert.deepEqual([r.terminalId, r.sessionId, r.seenWorking], ['late', 's9', true])
+  assert.equal(x.task(t.id).branch, 'main', '任务自身的工作区不变')
+})
+
+test('同工作区里用户自己的会话不影响任务', async () => {
+  const x = await setup()
+  const { id } = await x.working()
+  x.s.onStatus({ terminalId: 'mine', sessionId: 'mine', workspaceListId: 'w1', state: 'waiting' })
+  assert.equal(x.task(id).status, 'running')
+})
+
+test('已完成的任务不会被旧终端拉回进行中', async () => {
+  const x = await setup()
+  const { id, term } = await x.working()
+  x.status(term, 'done')
+  await wait()
+  x.s.accept(id)
+  x.status(term, 'working')
+  assert.equal(x.task(id).status, 'done')
+})
+
+test('启动失败时任务保留在未开始并返回原因', async () => {
+  const x = await setup()
+  x.world.fail['agent.launch'] = 'no such agent'
+  const r = await x.s.save(x.input({ run: true }))
+  assert.equal(r.task.status, 'todo')
+  assert.match(r.error!, /启动失败/)
+})
+
+test('非 Git 项目不能新建工作树', async () => {
+  const x = await setup()
+  const { task: t } = await x.s.save(x.input({ projectId: 'p2', workspaceId: 'w2' }))
+  await assert.rejects(x.s.run(t.id, 'new', false), /不是 Git/)
+})
+
+test('停止、验收、归档、撤销与自动归档', async () => {
+  const x = await setup()
+  const { id, term } = await x.working()
+  assert.throws(() => x.s.accept(id), /正在执行/)
+  await x.s.stop(id)
+  assert.ok(!x.world.terminals.includes(term))
+  assert.equal(x.task(id).reason, 'stopped')
+  const { undo } = x.s.accept(id)
+  assert.equal(x.task(id).status, 'done')
+  x.s.undo(undo)
+  assert.equal(x.task(id).reason, 'stopped')
+  x.s.accept(id)
+  x.s.archive(id)
+  assert.ok(x.task(id).archivedAt)
+  x.s.restore(id)
+  x.clock.t += 8 * DAY
+  x.s.sweep()
+  assert.ok(x.task(id).archivedAt)
+  x.s.restore(id)
+  x.s.sweep()
+  assert.equal(x.task(id).archivedAt, undefined, '恢复后不会立刻再归档')
+})
+
+test('删除后迟到的结果不会把任务写回来', async () => {
+  const x = await setup()
+  const { id, term } = await x.working()
+  x.status(term, 'done')
+  x.s.delete(id)
+  await wait()
+  await x.store.flush()
+  assert.equal(x.store.tasks.size, 0)
+  assert.ok(!x.kv.data.has('task:' + id))
+})
+
+test('写入失败后重试，编号不重复', async () => {
+  const kv = memory()
+  const x = await setup({ kv })
+  kv.fail = true
+  const a = await x.s.save(x.input())
+  await x.store.flush()
+  assert.ok(x.store.lastError)
+  kv.fail = false
+  await x.s.tick()
+  await x.store.flush()
+  assert.ok(kv.data.has('task:' + a.task.id))
+  const y = await setup({ kv })
+  assert.equal((await y.s.save(y.input())).task.no, 2)
+})
+
+test('归档分块在重新载入后完整', async () => {
+  const x = await setup()
+  const ids: string[] = []
+  for (let i = 0; i < 30; i++) {
+    const { task: t } = await x.s.save(x.input({ desc: '长'.repeat(6000) }))
+    x.s.accept(t.id)
+    x.s.archive(t.id)
+    ids.push(t.id)
+  }
+  x.s.restore(ids[3]!)
+  x.s.delete(ids[4]!)
+  await x.store.flush()
+  for (const [k, v] of x.kv.data) assert.ok(Buffer.byteLength(JSON.stringify(v)) < 256 * 1024, k)
+  const y = await setup({ kv: x.kv })
+  assert.equal(y.store.tasks.size, 29)
+  assert.equal(y.task(ids[3]!).archivedAt, undefined)
+})
+
+test('更新版本的数据只读', async () => {
+  const kv = memory(new Map([['meta', { version: 9, nextNo: 5 }]]))
+  const x = await setup({ kv })
+  await assert.rejects(x.s.save(x.input()), /升级/)
+})
+
+test('命令不存在时很快说明原因', async () => {
+  const x = await setup()
+  const { task: t } = await x.s.save(x.input({ run: true }))
+  x.world.screen = ['claude : 无法将“claude”项识别为 cmdlet、函数、脚本文件或可运行程序的名称。', 'PS D:\\work>']
+  x.clock.t += 5e3
+  await x.s.tick()
+  assert.equal(x.task(t.id).reason, 'failed')
+  assert.match(x.task(t.id).run!.ask!, /没有 Claude Code 的命令/)
+})

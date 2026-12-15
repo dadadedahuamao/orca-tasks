@@ -1,0 +1,826 @@
+// 任务与 Agent 会话的核心逻辑。所有宿主调用都从这里发出
+import type { Agent, FileChange, Meta, Project, Reason, Run, Settings, Snapshot, Task, TaskDetail, TaskInput, TaskView, Workspace } from '../shared/types.ts'
+import { code, DAY } from '../shared/util.ts'
+import { addActivity, describe, editedFiles, kindOf, permissionText, pushFeed, questionText } from './activity.ts'
+import { agentName, detectAgents, RESUMABLE } from './agents.ts'
+import * as gitApi from './git.ts'
+import { asksQuestion, cleanScreen, commandMissing, lastMessage } from './screen.ts'
+import type { Store } from './store.ts'
+
+// 宿主返回值由 Orca 校验，这里按字段名直接读取
+type Any = any
+export interface Host {
+  call(method: string, params?: unknown): Promise<Any>
+}
+export interface Deps {
+  host: Host
+  store: Store
+  post: (event: string, payload: unknown) => void
+  log?: (m: string) => void
+  now?: () => number
+  git?: typeof gitApi
+  detect?: () => Promise<Agent[]>
+  /** 等待时间的倍率，测试时缩短 */
+  pace?: number
+}
+export interface StatusEvent {
+  terminalId?: string | null
+  sessionId?: string | null
+  workspaceListId?: string
+  state: 'working' | 'blocked' | 'waiting' | 'done'
+  mainAgent?: { outcome?: string }
+}
+export interface ToolEvent {
+  terminalId?: string
+  tool: string
+  input?: unknown
+  callId?: string
+}
+
+export class UserError extends Error {
+  code: string
+  constructor(message: string, code = 'action_failed') {
+    super(message)
+    this.code = code
+  }
+}
+const START_WAIT = 45e3
+const SETUP_WAIT = 10 * 60e3
+const BOOT_WAIT = 20e3
+const UNDO_FOR = 30e3
+const ORPHAN_FOR = 10e3
+const isLocal = (hostId: unknown) => !hostId || hostId === 'local'
+const textOf = (e: unknown) => String((e as Error)?.message ?? e)
+const cut = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
+
+export class Service {
+  projects: Project[] = []
+  workspaces: Workspace[] = []
+  agents: Agent[] = []
+  /** 视图、筛选和未提交的表单。标签页切走后页面会销毁，由后台暂存 */
+  ui: unknown = null
+  private d: Deps
+  private now: () => number
+  private git: typeof gitApi
+  private pace: number
+  private bootAt = 0
+  private agentsAt = 0
+  private busy = new Set<string>()
+  private missing = new Map<string, number>()
+  /** 刚发出指令，等 Agent 反应期间不根据旧状态下结论 */
+  private grace = new Map<string, number>()
+  private worked = new Map<string, number>()
+  /** 每个终端尚未结束的工具调用 */
+  private open = new Map<string, ToolEvent[]>()
+  private orphans: { at: number; apply: () => boolean }[] = []
+  private waiters = new Map<string, () => void>()
+  private posting = new Map<string, NodeJS.Timeout>()
+  private filing = new Map<string, NodeJS.Timeout>()
+  private edits = new WeakMap<Run, Set<string>>()
+  private undos = new Map<string, { at: number; before: Task }>()
+  private bar = ''
+  private ticking = false
+  private metaJson = ''
+
+  constructor(d: Deps) {
+    this.d = d
+    this.now = d.now ?? Date.now
+    this.git = d.git ?? gitApi
+    this.pace = d.pace ?? 1
+  }
+  private get store() {
+    return this.d.store
+  }
+  private call(method: string, params: unknown = {}) {
+    return this.d.host.call(method, params)
+  }
+  private log(m: string) {
+    this.d.log?.(m)
+  }
+  private sleep(ms: number) {
+    return new Promise((r) => setTimeout(r, ms * this.pace))
+  }
+
+  async init() {
+    this.bootAt = this.now()
+    await this.store.load()
+    await this.refresh().catch((e) => this.log('读取项目失败：' + textOf(e)))
+    this.sweep()
+    await this.updateBar(true)
+  }
+
+  /* ---------- 项目、工作区与 Agent ---------- */
+  async refresh() {
+    const [p, w] = await Promise.all([this.call('project.list'), this.call('workspace.list')])
+    const hidden = new Set(p.projects.filter((x: Any) => x.hidden).map((x: Any) => x.id))
+    this.workspaces = w.workspaces
+      .filter((x: Any) => x.projectId && !hidden.has(x.projectId))
+      .map((x: Any) => ({ id: x.id, projectId: x.projectId, name: x.name, branch: x.branch ?? '', path: x.path, local: isLocal(x.hostId) }))
+    const used = new Set(this.workspaces.map((x) => x.projectId))
+    const seen = new Set<string>()
+    this.projects = p.projects
+      .filter((x: Any) => used.has(x.id) && !seen.has(x.id) && seen.add(x.id))
+      .map((x: Any) => ({ id: x.id, name: x.name, git: x.kind === 'git', local: isLocal(x.hostId) }))
+    if (!this.agentsAt || this.now() - this.agentsAt > 6e4) {
+      this.agentsAt = this.now()
+      this.agents = await (this.d.detect ?? detectAgents)()
+    }
+    const json = JSON.stringify([this.projects, this.workspaces, this.agents])
+    if (json === this.metaJson) return
+    this.metaJson = json
+    this.d.post('meta', this.meta())
+  }
+  meta(): Meta {
+    return { projects: this.projects, workspaces: this.workspaces, agents: this.agents, settings: this.store.settings }
+  }
+  async snapshot(): Promise<Snapshot> {
+    await this.refresh()
+    const ctx = await this.call('workspace.readContext').catch(() => null)
+    const tasks = [...this.store.tasks.values()]
+    const last = tasks.reduce<Task | undefined>((a, b) => (a && a.no > b.no ? a : b), undefined)
+    return {
+      ...this.meta(),
+      tasks: tasks.map((t) => this.view(t)),
+      prefer: { workspaceId: ctx?.workspaceId, agent: last?.agent },
+      ui: this.ui,
+      readOnly: this.store.readOnly
+    }
+  }
+  view(t: Task): TaskView {
+    const { run: r, ...rest } = t
+    if (!r) return rest
+    return {
+      ...rest,
+      branch: r.branch,
+      path: r.path,
+      run: {
+        startedAt: r.startedAt,
+        endedAt: r.endedAt,
+        now: r.now,
+        calls: r.calls,
+        ask: r.ask,
+        interactive: r.interactive,
+        hasSession: !!r.sessionId && RESUMABLE.has(t.agent),
+        hasTerminal: !!r.terminalId
+      }
+    }
+  }
+  detail(id: string): TaskDetail {
+    const r = this.need(id).run
+    return {
+      id,
+      feed: (r?.feed ?? []).map(({ names: _, ...f }) => f),
+      files: r?.files ?? [],
+      filesNote: r && !r.local ? '远程工作区暂不支持统计文件变更。' : undefined,
+      term: r?.term ?? '',
+      result: r?.result
+    }
+  }
+  private need(id: string) {
+    const t = this.store.tasks.get(id)
+    if (!t) throw new UserError('任务已经不存在', 'invalid_params')
+    return t
+  }
+  private writable() {
+    if (this.store.readOnly) throw new UserError('任务数据由更新版本的插件创建，请先升级插件', 'conflict')
+  }
+
+  /* ---------- 保存与推送 ---------- */
+  private add(t: Task) {
+    this.store.tasks.set(t.id, t)
+    return this.touch(t)
+  }
+  private touch(t: Task, lazy = false) {
+    // 任务已删除或已被撤销操作替换，迟到的异步结果直接丢弃
+    if (this.store.tasks.get(t.id) !== t) return t
+    if (!lazy) t.updatedAt = this.now()
+    this.store.put(t, lazy)
+    if (!this.posting.has(t.id))
+      this.posting.set(
+        t.id,
+        setTimeout(() => {
+          this.posting.delete(t.id)
+          const cur = this.store.tasks.get(t.id)
+          if (cur) this.d.post('task', this.view(cur))
+        }, 250 * this.pace)
+      )
+    if (!lazy) void this.updateBar()
+    return t
+  }
+  private async updateBar(force = false) {
+    const live = [...this.store.tasks.values()].filter((t) => !t.archivedAt)
+    const run = live.filter((t) => t.status === 'running').length
+    const wait = live.filter((t) => t.status === 'pending').length
+    const key = `${run}/${wait}`
+    if (!force && key === this.bar) return
+    this.bar = key
+    try {
+      await this.call('statusBar.update', { id: 'running', text: run ? `${run} 进行中` : '任务看板', tooltip: run ? `${run} 项任务正在执行，点击打开任务看板` : '打开任务看板' })
+      await this.call('statusBar.update', { id: 'attention', text: `${wait} 待处理`, tooltip: `${wait} 项任务等你处理`, visible: wait > 0 })
+    } catch (e) {
+      this.log('状态栏更新失败：' + textOf(e))
+    }
+  }
+
+  /* ---------- 编辑 ---------- */
+  async save(v: TaskInput): Promise<{ task: TaskView; error?: string }> {
+    this.writable()
+    const title = String(v.title ?? '').trim().slice(0, 120)
+    if (!title) throw new UserError('请填写任务名称', 'invalid_params')
+    const old = v.id ? this.need(v.id) : undefined
+    const accept = (v.accept ?? [])
+      .filter((a) => a?.text?.trim())
+      .slice(0, 30)
+      .map((a) => ({ text: a.text.trim().slice(0, 300), done: !!a.done }))
+    const common = { title, desc: String(v.desc ?? '').trim().slice(0, 2e4), accept, priority: v.priority, start: v.start || undefined, due: v.due || undefined }
+    if (old && old.status !== 'todo') return { task: this.view(this.touch(Object.assign(old, common))) }
+
+    if (!this.workspaces.some((w) => w.id === v.workspaceId)) await this.refresh().catch(() => {})
+    const w = this.workspaces.find((x) => x.id === v.workspaceId)
+    if (!w && old?.workspaceId !== v.workspaceId) throw new UserError('请选择一个可用的工作区', 'invalid_params')
+    const place = w
+      ? { projectId: w.projectId, projectName: this.projects.find((p) => p.id === w.projectId)?.name ?? w.name, workspaceId: w.id, branch: w.branch, path: w.path }
+      : {}
+    const extra = { ...common, ...place, agent: v.agent || 'codex', worktree: !!v.worktree }
+    if (old) return { task: this.view(this.touch(Object.assign(old, extra))) }
+
+    const now = this.now()
+    const no = this.store.takeNo()
+    const t = { id: `t${no}-${now.toString(36)}`, no, status: 'todo', createdAt: now, updatedAt: now, ...extra } as Task
+    this.add(t)
+    if (!v.run) return { task: this.view(t) }
+    try {
+      return { task: await this.run(t.id, t.worktree ? 'new' : 'here', false) }
+    } catch (e) {
+      // 任务已经创建，只是没能启动，留在未开始并告知原因
+      return { task: this.view(t), error: textOf(e) }
+    }
+  }
+  patch(id: string, p: Partial<Pick<Task, 'priority' | 'accept'>>) {
+    this.writable()
+    const t = this.need(id)
+    const at = t.updatedAt
+    if (p.priority) t.priority = p.priority
+    if (p.accept) t.accept = p.accept.map((a) => ({ text: a.text, done: !!a.done }))
+    this.touch(t)
+    t.updatedAt = at
+    return this.view(t)
+  }
+
+  /* ---------- 执行 ---------- */
+  private async exclusive<T>(id: string, fn: () => Promise<T>): Promise<T> {
+    this.writable()
+    if (this.busy.has(id)) throw new UserError('上一步操作还没有完成，请稍候', 'conflict')
+    this.busy.add(id)
+    try {
+      return await fn()
+    } finally {
+      this.busy.delete(id)
+    }
+  }
+  prompt(t: Task) {
+    const parts = [t.title]
+    if (t.desc) parts.push(t.desc)
+    if (t.accept.length) parts.push('验收标准：\n' + t.accept.map((a, i) => `${i + 1}. ${a.text}`).join('\n'))
+    parts.push('完成后请用几句话说明改了什么、怎么验证的。如果需要我做决定，请直接提问并等待我的回复。')
+    return parts.join('\n\n')
+  }
+  run(id: string, mode: 'here' | 'new', focus: boolean) {
+    return this.exclusive(id, async () => {
+      const t = this.need(id)
+      if (t.status === 'running') throw new UserError('任务正在执行', 'conflict')
+      await this.refresh()
+      const w = this.workspaces.find((x) => x.id === t.workspaceId)
+      if (!w) throw new UserError(t.status === 'todo' ? '工作区已经不存在，请编辑任务重新选择' : '工作区已经不存在，可以移回「未开始」后重新选择')
+      if (mode === 'new' && !this.projects.find((p) => p.id === w.projectId)?.git) throw new UserError('这个项目不是 Git 仓库，不能新建工作树')
+      // 同一任务的旧会话先关掉，避免两个 Agent 同时修改
+      if (t.run?.terminalId) await this.call('terminal.close', { terminalId: t.run.terminalId }).catch(() => {})
+
+      const name = agentName(t.agent)
+      const run: Run = {
+        workspaceId: w.id,
+        branch: w.branch,
+        path: w.path,
+        local: w.local,
+        startedAt: this.now(),
+        seenWorking: false,
+        confirmBy: this.now() + START_WAIT,
+        now: `正在启动 ${name}`,
+        calls: [],
+        feed: [],
+        files: []
+      }
+      try {
+        if (mode === 'here') {
+          if (w.local) {
+            run.base = await this.git.head(w.path)
+            run.baseline = this.git.baselineOf((await this.git.changes(w.path, run.base)) ?? [])
+          }
+          run.terminalId = (await this.call('agent.launch', { workspaceId: w.id, agent: t.agent, prompt: this.prompt(t) })).terminalId
+        } else {
+          const made = await this.call('workspace.create', {
+            projectId: w.projectId,
+            name: code(t).toLowerCase(),
+            agent: t.agent,
+            prompt: this.prompt(t),
+            ...(w.branch ? { baseBranch: w.branch } : {})
+          })
+          run.workspaceId = made.workspaceId
+          run.terminalId = made.terminalId
+          // 没有终端 ID 说明 Orca 还在执行安装脚本，Agent 会稍后启动
+          if (!made.terminalId) run.confirmBy = this.now() + SETUP_WAIT
+          await this.refresh().catch(() => {})
+          const nw = this.workspaces.find((x) => x.id === made.workspaceId)
+          if (nw) {
+            Object.assign(run, { branch: nw.branch, path: nw.path, local: nw.local })
+            if (nw.local) run.base = await this.git.head(nw.path)
+          }
+        }
+      } catch (e) {
+        throw new UserError(`${name} 启动失败：${textOf(e)}`)
+      }
+      run.startedAt = this.now()
+      pushFeed(run, { at: run.startedAt, kind: 'start', text: `启动 ${name}`, detail: run.branch || run.path })
+      Object.assign(t, { status: 'running', reason: undefined, doneAt: undefined, run })
+      this.missing.delete(id)
+      this.worked.delete(id)
+      this.touch(t)
+      this.replay()
+      if (focus && run.terminalId) await this.call('terminal.focus', { terminalId: run.terminalId }).catch(() => {})
+      return this.view(t)
+    })
+  }
+  stop(id: string) {
+    return this.exclusive(id, async () => {
+      const t = this.need(id)
+      const r = t.run
+      if (!r || (t.status !== 'running' && t.status !== 'pending')) throw new UserError('任务没有在执行', 'conflict')
+      await this.tail(id)
+      if (r.terminalId) {
+        await this.call('terminal.close', { terminalId: r.terminalId }).catch((e) => {
+          if (!/no live terminal|no terminal/i.test(textOf(e))) throw new UserError('停止失败：' + textOf(e))
+        })
+        this.open.delete(r.terminalId)
+        r.terminalId = undefined
+      }
+      this.pend(t, 'stopped', '执行已中断。请检查已经写入的改动，再决定继续会话、重新执行或标记完成。', { kind: 'stop', text: '你停止了执行' })
+      void this.collectFiles(t)
+      return this.view(t)
+    })
+  }
+  async reply(id: string, text: string) {
+    const msg = String(text ?? '').trim().slice(0, 1e4)
+    if (!msg) throw new UserError('请填写内容', 'invalid_params')
+    return this.exclusive(id, async () => {
+      const t = this.need(id)
+      const r = t.run
+      if (!r || t.status !== 'pending') throw new UserError('任务当前不能回复', 'conflict')
+      if (r.interactive || t.reason === 'permission') throw new UserError('这一步需要在终端里选择')
+      if (!(await this.isLive(r))) await this.revive(t)
+      await this.call('terminal.sendText', { terminalId: r.terminalId, text: msg, enter: true }).catch((e) => {
+        throw new UserError('发送失败：' + textOf(e))
+      })
+      const now = this.now()
+      Object.assign(r, { endedAt: undefined, seenWorking: false, confirmBy: now + START_WAIT, now: '正在处理你的回复', ask: undefined })
+      pushFeed(r, { at: now, kind: 'reply', text: '你回复了 Agent', detail: cut(msg, 160) })
+      Object.assign(t, { status: 'running', reason: undefined })
+      this.grace.set(id, now + 8e3)
+      this.touch(t)
+      return this.view(t)
+    })
+  }
+  private async isLive(r: Run) {
+    if (!r.terminalId) return false
+    const { agents } = await this.call('agents.list', { workspaceId: r.workspaceId })
+    return agents.some((a: Any) => a.terminalId === r.terminalId)
+  }
+  /** 在新终端里恢复原来的会话，等到 Agent 可以接收输入 */
+  private async revive(t: Task) {
+    const r = t.run!
+    const sid = r.sessionId
+    if (!sid || !RESUMABLE.has(t.agent)) throw new UserError('原来的会话已经不在，请重新执行')
+    const ready = new Promise<boolean>((ok) => {
+      const timer = setTimeout(() => ok(false), 25e3 * this.pace)
+      this.waiters.set(sid, () => {
+        clearTimeout(timer)
+        ok(true)
+      })
+    })
+    try {
+      const res = await this.call('agent.resume', { workspaceId: r.workspaceId, agent: t.agent, sessionId: sid })
+      r.terminalId = res.terminalId
+      this.store.put(t)
+      if (res.started === false) return
+    } catch (e) {
+      this.waiters.get(sid)?.()
+      this.waiters.delete(sid)
+      throw new UserError('恢复会话失败：' + textOf(e))
+    }
+    const ok = await ready
+    this.waiters.delete(sid)
+    if (!ok) throw new UserError(`${agentName(t.agent)} 恢复后没有响应，请打开终端查看`)
+    await this.sleep(600)
+  }
+  async focus(id: string) {
+    const t = this.need(id)
+    const r = t.run
+    if (!r) throw new UserError('任务还没有执行过')
+    const show = () => this.call('terminal.focus', { terminalId: r.terminalId })
+    if (r.terminalId)
+      try {
+        await show()
+        return null
+      } catch {
+        // 终端已经关闭，改为恢复会话
+      }
+    return this.exclusive(id, async () => {
+      if (!r.sessionId || !RESUMABLE.has(t.agent)) throw new UserError('终端已经关闭')
+      const res = await this.call('agent.resume', { workspaceId: r.workspaceId, agent: t.agent, sessionId: r.sessionId }).catch((e) => {
+        throw new UserError('恢复会话失败：' + textOf(e))
+      })
+      r.terminalId = res.terminalId
+      this.store.put(t)
+      await show().catch(() => {})
+      return null
+    })
+  }
+  /** 读取最新终端输出。终端已关闭时返回最后一次快照 */
+  async tail(id: string) {
+    const r = this.need(id).run
+    if (!r?.terminalId) return r?.term ?? ''
+    try {
+      const { lines } = await this.call('terminal.read', { terminalId: r.terminalId, maxLines: 200 })
+      r.term = cleanScreen(lines) || r.term
+    } catch {
+      // 保留上一次快照
+    }
+    return r.term ?? ''
+  }
+
+  /* ---------- 完成、归档与撤销 ---------- */
+  private undoable(id: string, patch: (t: Task) => void) {
+    this.writable()
+    const t = this.need(id)
+    const before = structuredClone(t)
+    patch(t)
+    this.touch(t)
+    for (const [k, u] of this.undos) if (this.now() - u.at > UNDO_FOR) this.undos.delete(k)
+    const token = `${id}:${this.now()}:${this.undos.size}`
+    this.undos.set(token, { at: this.now(), before })
+    return { task: this.view(t), undo: token }
+  }
+  undo(token: string) {
+    const u = this.undos.get(token)
+    this.undos.delete(token)
+    if (!u || this.now() - u.at > UNDO_FOR) throw new UserError('已经超过可撤销的时间')
+    return { task: this.view(this.add(u.before)) }
+  }
+  accept(id: string) {
+    if (this.need(id).status === 'running') throw new UserError('任务正在执行，请先停止或等待结束', 'conflict')
+    return this.undoable(id, (t) => {
+      const now = this.now()
+      t.run ??= { workspaceId: t.workspaceId, branch: t.branch, path: t.path, local: true, startedAt: now, seenWorking: false, now: '', calls: [], feed: [], files: [] }
+      t.run.endedAt ??= now
+      pushFeed(t.run, { at: now, kind: 'done', text: t.run.sessionId || t.run.terminalId ? '验收通过' : '手动标记完成' })
+      Object.assign(t, { status: 'done', reason: undefined, doneAt: now })
+    })
+  }
+  reopen(id: string) {
+    if (this.need(id).status === 'running') throw new UserError('任务正在执行，请先停止', 'conflict')
+    return this.undoable(id, (t) => {
+      Object.assign(t, { status: 'todo', reason: undefined, doneAt: undefined, run: undefined })
+    })
+  }
+  archive(id: string) {
+    if (this.need(id).status !== 'done') throw new UserError('只有已完成的任务可以归档', 'conflict')
+    return this.undoable(id, (t) => this.slim(t))
+  }
+  /** 归档时精简记录，控制存储占用 */
+  private slim(t: Task) {
+    t.archivedAt = this.now()
+    if (!t.run) return
+    t.run.term = undefined
+    t.run.baseline = undefined
+    t.run.feed = t.run.feed.slice(0, 12).map(({ names: _, ...f }) => f)
+    t.run.files = t.run.files.slice(0, 50)
+  }
+  restore(id: string) {
+    this.writable()
+    const t = this.need(id)
+    const days = this.store.settings.autoArchiveDays
+    t.archivedAt = undefined
+    // 超过期限的任务从恢复时重新计时，否则会立刻被再次归档
+    if (days && t.doneAt && this.now() - t.doneAt > days * DAY) t.doneAt = this.now()
+    return { task: this.view(this.touch(t)) }
+  }
+  delete(id: string) {
+    this.writable()
+    this.need(id)
+    this.store.remove(id)
+    this.missing.delete(id)
+    this.d.post('removed', { id })
+    void this.updateBar()
+    return null
+  }
+  saveSettings(days: number): Settings {
+    this.writable()
+    if (![0, 3, 7, 30].includes(days)) throw new UserError('不支持的天数', 'invalid_params')
+    this.store.settings = { autoArchiveDays: days }
+    this.store.saveMeta()
+    this.sweep()
+    this.d.post('meta', this.meta())
+    return this.store.settings
+  }
+  /** 自动归档 */
+  sweep() {
+    const days = this.store.settings.autoArchiveDays
+    if (!days || this.store.readOnly) return
+    for (const t of this.store.tasks.values()) {
+      if (t.status !== 'done' || t.archivedAt || !t.doneAt || this.now() - t.doneAt <= days * DAY) continue
+      this.slim(t)
+      this.touch(t)
+    }
+  }
+
+  /* ---------- 会话信号 ---------- */
+  private tracked() {
+    return [...this.store.tasks.values()].filter((t) => t.run && !t.archivedAt && (t.status === 'running' || t.status === 'pending'))
+  }
+  private match(e: StatusEvent) {
+    const list = this.tracked()
+    const t =
+      list.find((x) => e.sessionId && x.run!.sessionId === e.sessionId) ??
+      list.find((x) => e.terminalId && x.run!.terminalId === e.terminalId) ??
+      list.find((x) => e.workspaceListId && !x.run!.terminalId && x.run!.confirmBy && x.run!.workspaceId === e.workspaceListId && x.run!.workspaceId !== x.workspaceId)
+    if (!t) return undefined
+    const r = t.run!
+    if (e.terminalId) r.terminalId = e.terminalId
+    if (e.sessionId && r.sessionId !== e.sessionId) {
+      r.sessionId = e.sessionId
+      this.touch(t, true)
+    }
+    return t
+  }
+  /** 启动请求返回前就可能收到信号，先暂存再补放 */
+  private park(apply: () => boolean) {
+    const at = this.now()
+    this.orphans = this.orphans.filter((o) => at - o.at < ORPHAN_FOR).slice(-100)
+    this.orphans.push({ at, apply })
+  }
+  private replay() {
+    const at = this.now()
+    const list = this.orphans.filter((o) => at - o.at < ORPHAN_FOR)
+    this.orphans = list.filter((o) => !o.apply())
+  }
+  onStatus(e: StatusEvent) {
+    if (e.sessionId) this.waiters.get(e.sessionId)?.()
+    const apply = () => {
+      const t = this.match(e)
+      if (t) this.apply(t, e.state, e.mainAgent?.outcome)
+      return !!t
+    }
+    if (!apply()) this.park(apply)
+  }
+  private apply(t: Task, state: StatusEvent['state'], outcome?: string) {
+    const r = t.run!
+    this.missing.delete(t.id)
+    if (state === 'working') return this.onWorking(t, r)
+    if (state !== 'done') return this.onWaiting(t, r)
+
+    if (r.terminalId) this.open.delete(r.terminalId)
+    if (!r.seenWorking) {
+      // 启动后的空闲信号：命令行已就绪，任务内容还没有提交，不能当作完成
+      if (t.status === 'pending' && t.reason === 'start') {
+        Object.assign(t, { status: 'running', reason: undefined })
+        Object.assign(r, { ask: undefined, endedAt: undefined, confirmBy: this.now() + START_WAIT, now: 'Agent 已就绪，正在读取任务' })
+        this.touch(t)
+      } else if (t.status === 'running' && r.now.startsWith('正在启动')) {
+        r.now = 'Agent 已就绪，正在读取任务'
+        this.touch(t, true)
+      }
+      return
+    }
+    if (t.status === 'pending' && !r.interactive && t.reason !== 'permission') return
+    void this.finish(t, outcome === 'failure' ? 'failed' : outcome === 'interruption' || outcome === 'cancellation' ? 'stopped' : undefined)
+  }
+  private onWorking(t: Task, r: Run) {
+    const waited = !!r.confirmBy
+    this.worked.set(t.id, this.now())
+    r.confirmBy = undefined
+    r.seenWorking = true
+    if (t.status === 'pending') {
+      const how: Partial<Record<Reason, string>> = { permission: '你在终端里处理了请求', start: 'Agent 已启动' }
+      pushFeed(r, {
+        at: this.now(),
+        kind: t.reason === 'start' ? 'start' : 'reply',
+        text: r.interactive ? '你在终端里回答了问题' : (how[t.reason!] ?? '你在终端里继续了会话')
+      })
+      Object.assign(r, { endedAt: undefined, ask: undefined, interactive: undefined, now: '正在思考' })
+      Object.assign(t, { status: 'running', reason: undefined })
+      this.touch(t)
+    } else if (waited) {
+      if (/^(正在启动|正在处理|Agent 已就绪)/.test(r.now)) r.now = '正在思考'
+      this.touch(t, true)
+    }
+  }
+  /** waiting 与 blocked 都表示需要人处理，出现哪一个取决于 Agent */
+  private onWaiting(t: Task, r: Run) {
+    const calls = (r.terminalId && this.open.get(r.terminalId)) || []
+    const call = calls.findLast((c) => kindOf(c.tool) === 'ask') ?? calls.at(-1)
+    // 一轮已经结束，没有未完成工具的等待只是空闲提示
+    if (t.status === 'pending' && t.reason !== 'start' && !call) return
+    r.confirmBy = undefined
+    r.seenWorking = true
+    const asking = !!call && kindOf(call.tool) === 'ask'
+    const text = asking ? questionText(call.tool, call.input) : permissionText(call?.tool, call?.input, r.path)
+    if (t.status === 'pending' && r.ask === text) return
+    r.interactive = asking || undefined
+    this.pend(t, asking ? 'question' : 'permission', text, {
+      kind: 'ask',
+      text: asking ? '提出问题' : '请求授权',
+      detail: call && !asking ? describe(call.tool, call.input, r.path).target || undefined : undefined
+    })
+    void this.tail(t.id).then(() => this.touch(t, true), () => {})
+  }
+  private pend(t: Task, reason: Reason, ask: string, feed: Pick<Run['feed'][number], 'kind' | 'text' | 'detail'>) {
+    const r = t.run!
+    const now = this.now()
+    if (reason !== 'question') r.interactive = undefined
+    Object.assign(r, { ask, endedAt: now, confirmBy: undefined })
+    pushFeed(r, { at: now, ...feed })
+    Object.assign(t, { status: 'pending', reason })
+    this.touch(t)
+  }
+  /** 一轮结束：读取最后的回复，决定是等确认还是等验收 */
+  private async finish(t: Task, forced?: 'failed' | 'stopped') {
+    const r = t.run!
+    const at = this.now()
+    this.grace.set(t.id, at + 5e3)
+    await this.sleep(800)
+    let msg = ''
+    if (r.terminalId)
+      try {
+        const { lines } = await this.call('terminal.read', { terminalId: r.terminalId, maxLines: 400 })
+        r.term = cleanScreen(lines) || r.term
+        msg = lastMessage(lines)
+      } catch {
+        // 读不到终端时使用通用说明
+      }
+    // 等待期间用户可能已经停止、重新执行或继续对话
+    const waiting = t.status === 'pending' && (r.interactive || t.reason === 'permission')
+    if (t.run !== r || (t.status !== 'running' && !waiting) || (this.worked.get(t.id) ?? 0) > at) return
+    r.result = msg || r.result
+    r.interactive = undefined
+    if (forced === 'failed') this.pend(t, 'failed', msg || 'Agent 报告执行失败，请查看终端输出。', { kind: 'fail', text: '执行失败' })
+    else if (forced === 'stopped') this.pend(t, 'stopped', '执行被中断，会话仍然保留，可以继续。', { kind: 'stop', text: '执行被中断' })
+    else if (asksQuestion(msg)) this.pend(t, 'question', msg, { kind: 'ask', text: '等你确认' })
+    else this.pend(t, 'review', msg || '本轮执行已结束，请检查结果。', { kind: 'done', text: '本轮执行结束' })
+    void this.collectFiles(t)
+  }
+
+  onTool(phase: 'before' | 'after', e: ToolEvent) {
+    const id = e.terminalId
+    if (!id) return
+    const apply = () => {
+      const t = this.tracked().find((x) => x.run!.terminalId === id)
+      if (!t) return false
+      const r = t.run!
+      const list = this.open.get(id) ?? []
+      const kind = kindOf(e.tool)
+      if (phase === 'before') {
+        this.worked.set(t.id, this.now())
+        this.open.set(id, [...list, e].slice(-20))
+        addActivity(r, describe(e.tool, e.input, r.path), this.now())
+        this.touch(t, true)
+        return true
+      }
+      const i = list.findIndex((c) => (e.callId && c.callId ? c.callId === e.callId : c.tool === e.tool))
+      if (i >= 0) this.open.set(id, list.toSpliced(i, 1))
+      if (kind === 'edit') {
+        const set = this.edits.get(r) ?? new Set()
+        for (const f of editedFiles(e.tool, e.input, r.path)) set.add(f)
+        this.edits.set(r, set)
+      }
+      if (kind === 'edit' || kind === 'run') this.queueFiles(t)
+      return true
+    }
+    if (!apply()) this.park(apply)
+  }
+
+  /* ---------- 文件变更 ---------- */
+  private queueFiles(t: Task) {
+    if (this.filing.has(t.id)) return
+    const timer = setTimeout(() => {
+      this.filing.delete(t.id)
+      void this.collectFiles(t)
+    }, 4e3 * this.pace)
+    this.filing.set(t.id, timer)
+  }
+  private async collectFiles(t: Task) {
+    const r = t.run
+    if (!r?.local) return
+    const all = await this.git.changes(r.path, r.base)
+    const files: FileChange[] = all
+      ? this.git.sinceBaseline(all, r.baseline)
+      : [...(this.edits.get(r) ?? [])].map((path) => ({ path, add: -1, del: -1 }))
+    if (t.run !== r || t.archivedAt || JSON.stringify(files) === JSON.stringify(r.files)) return
+    r.files = files
+    this.touch(t, true)
+  }
+
+  /* ---------- 对账 ---------- */
+  /** 每 5 秒一次。崩溃和关闭终端没有事件，只能主动核对 */
+  async tick() {
+    if (this.ticking) return
+    this.ticking = true
+    try {
+      await this.checkStart()
+      await this.reconcile()
+      this.store.retry()
+    } catch (e) {
+      this.log('对账失败：' + textOf(e))
+    } finally {
+      this.ticking = false
+    }
+  }
+  private async checkStart() {
+    for (const t of this.tracked()) {
+      const r = t.run!
+      if (t.status !== 'running' || !r.confirmBy) continue
+      const late = this.now() >= r.confirmBy
+      // 命令不存在时终端会立刻报错，不必等到超时
+      if (!late && (this.busy.has(t.id) || this.now() - r.startedAt < 3e3 || !r.now.startsWith('正在启动'))) continue
+      await this.tail(t.id)
+      if (!r.confirmBy || t.status !== 'running') continue
+      if (commandMissing(r.term ?? '')) {
+        this.pend(t, 'failed', `这台电脑上没有 ${agentName(t.agent)} 的命令。请先安装并登录，再重新执行。`, { kind: 'fail', text: '没有找到命令' })
+        continue
+      }
+      if (!late) continue
+      const replied = r.feed[0]?.kind === 'reply'
+      const text = `${replied ? '回复发出后' : '启动后'}没有收到 ${agentName(t.agent)} 的响应。可能还没有安装或登录，也可能需要在终端里确认目录授权。`
+      this.pend(t, 'start', text, { kind: 'fail', text: '没有收到响应' })
+    }
+  }
+  private async reconcile() {
+    const settled: (Reason | undefined)[] = ['stopped', 'lost', 'failed', 'start']
+    const groups = new Map<string, Task[]>()
+    for (const t of this.tracked()) {
+      if (this.busy.has(t.id) || (t.status === 'pending' && (!t.run!.terminalId || settled.includes(t.reason)))) continue
+      const key = t.run!.workspaceId
+      groups.set(key, [...(groups.get(key) ?? []), t])
+    }
+    for (const [workspaceId, list] of groups) {
+      let agents: Any[] = []
+      try {
+        agents = (await this.call('agents.list', { workspaceId })).agents
+      } catch (e) {
+        if (['rate_limited', 'unavailable', 'timeout'].includes((e as { code?: string }).code ?? '')) continue
+      }
+      for (const t of list) {
+        if (this.busy.has(t.id)) continue
+        const r = t.run!
+        const a = agents.find((x) => r.sessionId && x.sessionId === r.sessionId) ?? agents.find((x) => r.terminalId && x.terminalId === r.terminalId)
+        if (a) this.sync(t, r, a)
+        else await this.gone(t, r, workspaceId)
+      }
+    }
+  }
+  /** 会话还在：补上漏掉的状态变化 */
+  private sync(t: Task, r: Run, a: Any) {
+    this.missing.delete(t.id)
+    if (a.terminalId) r.terminalId = a.terminalId
+    if (a.sessionId) r.sessionId = a.sessionId
+    if ((this.grace.get(t.id) ?? 0) > this.now()) return
+    const off = t.status === 'running' ? (a.state === 'working' ? !!r.confirmBy : a.state !== 'done' || r.seenWorking) : a.state === 'working'
+    if (off) this.apply(t, a.state)
+  }
+  private async gone(t: Task, r: Run, workspaceId: string) {
+    // 还在启动，由启动检查负责
+    if (r.confirmBy && t.status === 'running') return
+    const old = r.startedAt < this.bootAt
+    if (old && this.now() - this.bootAt < BOOT_WAIT) return
+    const n = (this.missing.get(t.id) ?? 0) + 1
+    this.missing.set(t.id, n)
+    if (n < 2) return
+    this.missing.delete(t.id)
+    const terminals: Any[] = await this.call('terminal.list', { workspaceId }).then((x) => x.terminals, () => [])
+    const exists = !!r.terminalId && terminals.some((x) => x.id === r.terminalId)
+    if (t.status === 'pending' && !r.interactive && t.reason !== 'permission') {
+      // 等验收的任务不受影响，回复时会自动恢复会话
+      if (exists) return
+      r.terminalId = undefined
+      this.touch(t, true)
+      return
+    }
+    if (exists) {
+      await this.tail(t.id)
+      this.pend(t, 'failed', `${agentName(t.agent)} 已经退出，任务没有正常结束。请查看终端输出。`, { kind: 'fail', text: 'Agent 意外退出' })
+    } else {
+      r.terminalId = undefined
+      if (old) this.pend(t, 'lost', 'Orca 重启后没有找到原来的会话，已经写入的改动还在。可以继续会话，或者重新执行。', { kind: 'stop', text: '会话已断开' })
+      else this.pend(t, 'stopped', '终端已经关闭，执行随之中断。已经写入的改动还在。', { kind: 'stop', text: '终端已关闭' })
+    }
+    void this.collectFiles(t)
+  }
+}

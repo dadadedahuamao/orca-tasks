@@ -1,0 +1,120 @@
+// 插件后台入口：注册命令、请求、事件与钩子
+import type { OrcaWorkerApi } from 'orca/worker'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import type { TaskInput } from '../shared/types.ts'
+import { Service, UserError, type StatusEvent, type ToolEvent } from './service.ts'
+import { Store, type KV } from './store.ts'
+
+const BOARD = '任务看板'
+let timers: NodeJS.Timeout[] = []
+let store: Store | undefined
+
+export default async function activate(orca: OrcaWorkerApi) {
+  const host = { call: (method: string, params: unknown = {}) => (orca.host.call as (m: string, p: unknown) => Promise<never>)(method, params) }
+  const kv: KV = {
+    get: async (key) => ((await host.call('storage.get', { key })) as { value: unknown }).value,
+    // 去掉 undefined，宿主只接受标准 JSON
+    set: (key, value) => host.call('storage.set', { key, value: JSON.parse(JSON.stringify(value)) }),
+    delete: (key) => host.call('storage.delete', { key }),
+    keys: async () => ((await host.call('storage.keys')) as { keys: string[] }).keys
+  }
+  const log = (m: string) => orca.log(m)
+  const post = (event: string, payload: unknown) => {
+    try {
+      orca.panels.post(event, JSON.parse(JSON.stringify(payload)))
+    } catch (e) {
+      log(`推送失败：${(e as Error).message}`)
+    }
+  }
+  store = new Store(kv, (m) => {
+    log(m)
+    post('notice', m)
+  })
+  const s = new Service({ host, store, log, post })
+
+  // 先注册再读取数据，启动期间到达的请求等待初始化完成
+  const ready = s.init()
+  ready.catch((e) => log('启动失败：' + (e as Error).message))
+  const on = (name: string, fn: (input: never) => unknown) =>
+    orca.panels.handle(name, async (input) => {
+      await ready
+      try {
+        return JSON.parse(JSON.stringify((await fn(input as never)) ?? null))
+      } catch (e) {
+        if (!(e instanceof UserError)) log(`${name} 失败：${(e as Error)?.stack ?? e}`)
+        throw e
+      }
+    })
+  type Id = { id: string }
+  on('snapshot', () => s.snapshot())
+  on('detail', (v: Id) => s.detail(v.id))
+  on('tail', (v: Id) => s.tail(v.id))
+  on('task.save', (v: TaskInput) => s.save(v))
+  on('task.patch', (v: Id & Parameters<Service['patch']>[1]) => s.patch(v.id, v))
+  on('task.run', (v: Id & { mode: 'here' | 'new'; focus: boolean }) => s.run(v.id, v.mode === 'new' ? 'new' : 'here', !!v.focus))
+  on('task.stop', (v: Id) => s.stop(v.id))
+  on('task.reply', (v: Id & { text: string }) => s.reply(v.id, v.text))
+  on('task.focus', (v: Id) => s.focus(v.id))
+  on('task.accept', (v: Id) => s.accept(v.id))
+  on('task.reopen', (v: Id) => s.reopen(v.id))
+  on('task.archive', (v: Id) => s.archive(v.id))
+  on('task.restore', (v: Id) => s.restore(v.id))
+  on('task.delete', (v: Id) => s.delete(v.id))
+  on('task.undo', (v: { token: string }) => s.undo(v.token))
+  on('settings.save', (v: { autoArchiveDays: number }) => s.saveSettings(v.autoArchiveDays))
+  on('ui.save', (v: unknown) => {
+    s.ui = v
+  })
+
+  orca.events.on('agent.status.changed', (e) => void ready.then(() => s.onStatus(e as StatusEvent)).catch((err) => log('处理状态失败：' + (err as Error).message)))
+  const changed = () => void ready.then(() => s.refresh()).catch(() => {})
+  orca.events.on('workspace.created', changed)
+  orca.events.on('workspace.removed', changed)
+  // 钩子只记录并立即放行，不影响 Agent 速度
+  orca.hooks.on('agent.tool.before', (e, next) => {
+    void ready.then(() => s.onTool('before', e as ToolEvent)).catch(() => {})
+    return next(e)
+  })
+  orca.hooks.on('agent.tool.after', (e, next) => {
+    void ready.then(() => s.onTool('after', e as ToolEvent)).catch(() => {})
+    return next(e)
+  })
+  orca.commands.register('open', () => openBoard())
+
+  /** 在当前工作区打开看板。远程工作区不能写占位文件，改用第一个本机工作区 */
+  async function openBoard() {
+    const ctx = await orca.host.call('workspace.readContext', {}).catch(() => null)
+    const { workspaces } = await orca.host.call('workspace.list', {})
+    const local = workspaces.filter((w) => !w.hostId || w.hostId === 'local')
+    const cur = local.find((w) => w.id === ctx?.workspaceId)
+    const order = [...(cur ? [cur] : []), ...local.filter((w) => w !== cur)]
+    if (!order.length) return '请先在 Orca 中添加一个本机项目，再打开任务看板'
+    let error = ''
+    for (const w of order.slice(0, 5)) {
+      try {
+        const dir = path.join(w.path, '.orca', 'tasks')
+        await mkdir(dir, { recursive: true })
+        await keep(path.join(dir, '.gitignore'), '*\n')
+        await keep(path.join(dir, BOARD), '这个文件用于在 Orca 中打开任务看板，任务数据不保存在这里。\n')
+        if (w !== cur) await orca.host.call('workspace.open', { workspaceId: w.id })
+        await orca.host.call('editor.open', { workspaceId: w.id, path: `.orca/tasks/${BOARD}` })
+        return undefined
+      } catch (e) {
+        error = (e as Error).message
+      }
+    }
+    return '任务看板打开失败：' + error
+  }
+
+  await ready
+  timers = [setInterval(() => void s.tick(), 5e3), setInterval(() => s.sweep(), 36e5)]
+}
+async function keep(file: string, text: string) {
+  const old = await readFile(file, 'utf8').catch(() => null)
+  if (old !== text) await writeFile(file, text)
+}
+export async function deactivate() {
+  timers.forEach(clearInterval)
+  await store?.flush()
+}

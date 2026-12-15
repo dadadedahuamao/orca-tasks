@@ -1,0 +1,455 @@
+// 任务详情与归档抽屉
+import { useEffect, useRef, useState } from 'preact/hooks'
+import type { FeedItem, FileChange, TaskDetail, TaskView } from '../shared/types.ts'
+import { ago, code, dayKey, hm, md, range, span, spark } from '../shared/util.ts'
+import type { Actions } from './app.tsx'
+import { AgentMark, Check, Chip, Elapsed, FEED_ICON, Icon, Prio, PRIORITY, REASON, rectOf, Spark, useSurface } from './base.tsx'
+import { agentOf, type Api, db, env, placeOf, projectName } from './env.ts'
+import { has } from './views.tsx'
+
+export type Tab = 'activity' | 'desc' | 'files'
+
+const Feed = ({ items, live }: { items: FeedItem[]; live: boolean }) => (
+  <ul class="feed">
+    {items.map((e, i) => (
+      <li class={live && i === 0 ? 'cur' : ''}>
+        <span class="ic">
+          <Icon n={FEED_ICON[e.kind] ?? 'wrench'} />
+        </span>
+        <div class="tx">
+          {e.text}
+          {e.detail && <span class="mono">{e.detail}</span>}
+        </div>
+        <time class="num">{hm(e.at)}</time>
+      </li>
+    ))}
+  </ul>
+)
+const lineClass = (l: string) => (/^\s*✓/.test(l) ? 'ok' : /^\s*(✗|×|error\b|Error\b)/.test(l) ? 'no' : /^\s*\$/.test(l) ? 'dm' : '')
+export const Term = ({ text, live }: { text: string; live: boolean }) => {
+  const ref = useRef<HTMLDivElement>(null)
+  // 用户没有往上翻时，跟随最新输出
+  const stick = useRef(true)
+  useEffect(() => {
+    if (!env.frozen && stick.current && ref.current) ref.current.scrollTop = ref.current.scrollHeight
+  }, [text])
+  return (
+    <div
+      class="term"
+      tabIndex={0}
+      aria-label="终端输出"
+      ref={ref}
+      onScroll={(e) => {
+        const el = e.currentTarget
+        stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24
+      }}
+    >
+      {text.split('\n').map((l, i) => (
+        <>
+          {i ? '\n' : ''}
+          <span class={lineClass(l)}>{l}</span>
+        </>
+      ))}
+      {live && (
+        <>
+          {' '}
+          <span class="caret" />
+        </>
+      )}
+    </div>
+  )
+}
+const Files = ({ files, note }: { files: FileChange[]; note?: string }) =>
+  files.length ? (
+    <ul class="files">
+      {files.map((f) => (
+        <li>
+          <Icon n="file-code" />
+          <span class="trunc grow" title={f.path}>
+            {f.path}
+          </span>
+          {f.add >= 0 && (
+            <>
+              <span class="mono add">+{f.add}</span>
+              <span class="mono del">−{f.del}</span>
+            </>
+          )}
+        </li>
+      ))}
+    </ul>
+  ) : (
+    <p class="dim">{note ?? '还没有文件变更。'}</p>
+  )
+
+function Activity({ t, d, x }: { t: TaskView; d: TaskDetail | null; x: Actions }) {
+  const r = t.run!
+  const st = t.status
+  const term = d?.term
+  return (
+    <>
+      {st === 'running' && (
+        <div class="nowbox">
+          <div class="r">
+            <span class="pulse" />
+            <span class="trunc grow">{r.now}</span>
+          </div>
+          <div class="r" style={{ marginTop: '8px', alignItems: 'flex-end' }}>
+            <span class="clock">
+              <Elapsed from={r.startedAt} />
+            </span>
+            <span class="grow" />
+            <Spark v={spark(r.calls, env.now())} />
+          </div>
+        </div>
+      )}
+      {st === 'pending' && (
+        <div class={'askbox' + (t.reason === 'failed' ? ' bad' : '')}>
+          <b>
+            <Icon n={t.reason === 'failed' ? 'triangle-alert' : t.reason === 'stopped' ? 'square' : 'message-square'} s />
+            {REASON[t.reason ?? 'review']}
+          </b>
+          <p>{r.ask}</p>
+        </div>
+      )}
+      {st === 'done' && (
+        <div class="okbox">
+          <b>
+            <Icon n="circle-check" s />
+            {ago(t.doneAt ?? t.updatedAt, env.now())} 完成
+            {r.hasSession || r.hasTerminal ? `，用时 ${span((r.endedAt ?? r.startedAt) - r.startedAt)}` : ''}
+          </b>
+          {d?.result && <p>{d.result}</p>}
+        </div>
+      )}
+      {term && st !== 'done' && (
+        <div class="sec">
+          <div class="sec-h">
+            <span class="grow">终端输出</span>
+            <button class="btn ghost sm" onClick={() => x.modal({ type: 'terminal', id: t.id })}>
+              展开
+            </button>
+          </div>
+          <Term text={term} live={st === 'running'} />
+        </div>
+      )}
+      {d && d.feed.length > 0 && (
+        <div class="sec">
+          <div class="sec-h">动态</div>
+          <Feed items={d.feed} live={st === 'running'} />
+        </div>
+      )}
+    </>
+  )
+}
+function Description({ t, x }: { t: TaskView; x: Actions }) {
+  const flip = (i: number) => x.patch(t, { accept: t.accept.map((v, k) => (k === i ? { ...v, done: !v.done } : v)) })
+  return (
+    <>
+      <div class="sec">
+        <div class="sec-h">任务描述</div>
+        <p class="prose">{t.desc || '没有填写描述。'}</p>
+      </div>
+      <div class="sec">
+        <div class="sec-h">
+          验收标准
+          {t.accept.length ? (
+            <span class="num dim">
+              {t.accept.filter((c) => c.done).length} / {t.accept.length}
+            </span>
+          ) : (
+            ''
+          )}
+        </div>
+        {t.accept.length ? (
+          <ul class="checks">
+            {t.accept.map((c, i) => (
+              <li>
+                <Check on={c.done} label={c.text} onClick={() => flip(i)} />
+                <span>{c.text}</span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p class="dim">没有填写验收标准。</p>
+        )}
+      </div>
+    </>
+  )
+}
+
+/** 底部操作由状态和待处理原因决定，主操作始终在最右 */
+function DrawerFoot({ t, x }: { t: TaskView; x: Actions }) {
+  const busy = x.busy
+  const r = t.run
+  const term = (cls: string, text: string) => (
+    <button class={'btn ' + cls} disabled={busy} onClick={() => x.terminal(t)}>
+      <Icon n="square-terminal" s />
+      {text}
+    </button>
+  )
+  const run = (icon: string, text: string) => (
+    <button class="btn primary" onClick={() => x.modal({ type: 'run', id: t.id })}>
+      <Icon n={icon} s />
+      {text}
+    </button>
+  )
+  const halt = (
+    <button class="btn danger" onClick={() => x.modal({ type: 'stop', id: t.id })}>
+      <Icon n="square" s />
+      停止执行
+    </button>
+  )
+  const back = (
+    <button class="btn" disabled={busy} onClick={() => x.modal({ type: 'reject', id: t.id })}>
+      退回修改
+    </button>
+  )
+  const pass = (text: string, fn: () => void) => (
+    <button class="btn primary" disabled={busy} onClick={fn}>
+      <Icon n="check" s />
+      {text}
+    </button>
+  )
+  if (t.status === 'todo') return run('play', '执行任务')
+  if (t.status === 'running') return <>{halt}{term('primary', '打开终端')}</>
+  if (t.archivedAt)
+    return (
+      <button class="btn primary" onClick={() => x.modal({ type: 'restore', id: t.id })}>
+        <Icon n="archive-restore" s />
+        恢复到看板
+      </button>
+    )
+  if (t.status === 'done')
+    return (
+      <>
+        {(r?.hasSession || r?.hasTerminal) && term('', '打开会话')}
+        <button class="btn primary" onClick={() => x.modal({ type: 'move', id: t.id })}>
+          <Icon n="archive" s />
+          移入归档
+        </button>
+      </>
+    )
+  // 会话已经找不到时，回复无处可去，只能重新执行
+  const reachable = r?.hasSession || r?.hasTerminal
+  if (t.reason === 'question' && r?.interactive) return <>{halt}{term('primary', '去终端回答')}</>
+  if (t.reason === 'question' && reachable) return <>{term('ghost', '打开终端')}{back}{pass('确认方案', () => x.confirm(t))}</>
+  if (t.reason === 'review' && reachable) return <>{term('ghost', '打开终端')}{back}{pass('验收通过', () => x.accept(t))}</>
+  if (t.reason === 'permission') return <>{halt}{term('primary', '去终端授权')}</>
+  if (t.reason === 'start') return <>{halt}{term('primary', '打开终端')}</>
+  if (r?.hasSession)
+    return (
+      <>
+        <button class="btn ghost" disabled={busy} onClick={() => x.accept(t)}>
+          标记完成
+        </button>
+        <button class="btn" onClick={() => x.modal({ type: 'run', id: t.id })}>
+          重新执行
+        </button>
+        <button class="btn primary" disabled={busy} onClick={() => x.resume(t)}>
+          <Icon n="play" s />
+          继续会话
+        </button>
+      </>
+    )
+  return (
+    <>
+      <button class="btn" disabled={busy} onClick={() => x.accept(t)}>
+        标记完成
+      </button>
+      {run('rotate-ccw', '重新执行')}
+    </>
+  )
+}
+
+/** 读取任务详情，任务更新时重新读取，执行中持续刷新终端输出 */
+export function useDetail(api: Api, t: TaskView | null): TaskDetail | null {
+  const [d, set] = useState<TaskDetail | null>(null)
+  useEffect(() => {
+    if (!t?.run) return
+    let live = true
+    api.request('detail', { id: t.id }).then((v) => live && set(v), () => {})
+    return () => {
+      live = false
+    }
+  }, [t])
+  const id = t?.id
+  const on = !!t?.run?.hasTerminal && t.status === 'running' && !env.frozen
+  useEffect(() => {
+    if (!on) return
+    let live = true
+    let timer = 0
+    const loop = async () => {
+      const term = await api.request('tail', { id }).catch(() => null)
+      if (!live) return
+      if (term !== null) set((o) => (o && o.id === id && o.term !== term ? { ...o, term } : o))
+      timer = window.setTimeout(loop, 2000)
+    }
+    void loop()
+    return () => {
+      live = false
+      clearTimeout(timer)
+    }
+  }, [id, on])
+  return t && d?.id === t.id ? d : null
+}
+
+export function Drawer({ t, d, tab, setTab, x }: { t: TaskView; d: TaskDetail | null; tab: Tab; setTab: (t: Tab) => void; x: Actions }) {
+  const ref = useRef<HTMLElement>(null)
+  useSurface(ref, x.close)
+  const a = agentOf(t.agent)
+  const cur = t.run ? tab : 'desc'
+  const tabs: [Tab, string][] = [['activity', '执行动态'], ['desc', '任务说明'], ['files', '文件变更']]
+  const files = d?.files ?? []
+  return (
+    <div class="layer">
+      <div class="scrim clear" onClick={x.close} />
+      <aside class="drawer" ref={ref} tabIndex={-1} role="dialog" aria-label={`${code(t)} ${t.title}`}>
+        <div class="d-h">
+          <Chip s={t.status} />
+          <span class="id num">{code(t)}</span>
+          <span class="grow" />
+          <button class="ib" aria-label="编辑" title="编辑" onClick={() => x.modal({ type: 'edit', id: t.id })}>
+            <Icon n="pencil" />
+          </button>
+          <button class="ib" aria-label="更多操作" onClick={(e) => x.menu(t.id, rectOf(e), true)}>
+            <Icon n="ellipsis" />
+          </button>
+          <button class="ib" aria-label="关闭" onClick={x.close}>
+            <Icon n="x" />
+          </button>
+        </div>
+        <div class="d-b">
+          <h2>{t.title}</h2>
+          <div class="meta">
+            <div>
+              <span>项目</span>
+              <div>
+                <Icon n="folder" s />
+                <span class="trunc">{projectName(t)}</span>
+              </div>
+            </div>
+            <div>
+              <span>工作区</span>
+              <div>
+                <Icon n="git-branch" s />
+                <span class="trunc" title={t.path}>
+                  {placeOf(t)}
+                </span>
+              </div>
+            </div>
+            <div>
+              <span>Agent</span>
+              <div>
+                <AgentMark id={a.id} name={a.name} />
+                <span class="trunc">{a.name}</span>
+              </div>
+            </div>
+            <div>
+              <span>优先级与排期</span>
+              <div>
+                <Prio p={t.priority} />
+                <span class="trunc">
+                  {PRIORITY[t.priority]}
+                  {t.start ? `，${range(t.start, t.due ?? t.start)}` : ''}
+                </span>
+              </div>
+            </div>
+          </div>
+          {t.run && (
+            <div class="tabs" role="tablist">
+              {tabs.map(([k, n]) => (
+                <button role="tab" aria-selected={cur === k} onClick={() => setTab(k)}>
+                  {n}
+                  {k === 'files' && files.length ? (
+                    <>
+                      {' '}
+                      <span class="num dim">{files.length}</span>
+                    </>
+                  ) : (
+                    ''
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
+          {cur === 'activity' && <Activity t={t} d={d} x={x} />}
+          {cur === 'desc' && <Description t={t} x={x} />}
+          {cur === 'files' && (
+            <div class="sec">
+              <Files files={files} note={d?.filesNote} />
+            </div>
+          )}
+        </div>
+        <div class="d-f">
+          <span class="grow" />
+          <DrawerFoot t={t} x={x} />
+        </div>
+      </aside>
+    </div>
+  )
+}
+
+export function Archive({ list, x }: { list: TaskView[]; x: Actions }) {
+  const ref = useRef<HTMLElement>(null)
+  useSurface(ref, x.close)
+  const [q, setQ] = useState('')
+  const days = db.settings.autoArchiveDays
+  const doneAt = (t: TaskView) => t.doneAt ?? t.updatedAt
+  const items = list.filter((t) => has(t, q)).sort((a, b) => dayKey(doneAt(b)).localeCompare(dayKey(doneAt(a))) || doneAt(b) - doneAt(a))
+  const groups = [...new Set(items.map((t) => dayKey(doneAt(t))))]
+  return (
+    <div class="layer">
+      <div class="scrim clear" onClick={x.close} />
+      <aside class="drawer" ref={ref} tabIndex={-1} role="dialog" aria-label="任务归档">
+        <div class="d-h">
+          <h2 class="grow" style={{ fontSize: '15px', fontWeight: 600 }}>
+            任务归档
+          </h2>
+          <button class="ib" aria-label="关闭" onClick={x.close}>
+            <Icon n="x" />
+          </button>
+        </div>
+        <div class="d-b">
+          <div class="search" style={{ width: '100%' }}>
+            <Icon n="search" />
+            <input placeholder="搜索归档任务" aria-label="搜索归档任务" value={q} onInput={(e) => setQ(e.currentTarget.value)} />
+          </div>
+          <div class="note">
+            <div class="grow">
+              自动归档<span>{days ? `完成 ${days} 天后移入归档` : '已关闭'}</span>
+            </div>
+            <button class="btn sm" onClick={() => x.modal({ type: 'policy' })}>
+              设置
+            </button>
+          </div>
+          {groups.map((g) => (
+            <div class="sec" key={g}>
+              <div class="sec-h">{md(g)}完成</div>
+              {items
+                .filter((t) => dayKey(doneAt(t)) === g)
+                .map((t) => (
+                  <div class="arow" key={t.id}>
+                    <button class="grow" onClick={() => x.open(t.id)}>
+                      <b class="trunc">{t.title}</b>
+                      <span class="dim num">
+                        {code(t)}，{projectName(t)}
+                      </span>
+                    </button>
+                    <button class="btn sm" onClick={() => x.modal({ type: 'restore', id: t.id })}>
+                      <Icon n="archive-restore" />
+                      恢复
+                    </button>
+                  </div>
+                ))}
+            </div>
+          ))}
+          {!items.length && (
+            <div class="empty" style={{ marginTop: '16px' }}>
+              {q ? '没有匹配的归档任务' : '还没有归档任务'}
+            </div>
+          )}
+        </div>
+      </aside>
+    </div>
+  )
+}

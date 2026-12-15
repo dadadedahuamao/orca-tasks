@@ -1,0 +1,32 @@
+{
+  "manifestVersion": 2,
+  "id": "task-center",
+  "name": "任务看板",
+  "version": "0.1.0",
+  "description": "把多个项目的任务交给 Agent 执行，在一块看板上查看进度、处理提问并验收结果。",
+  "execution": "trusted-worker",
+  "engines": { "orca": ">=1.4.310" },
+  "pluginApi": 1,
+  "main": "dist/worker.mjs",
+  "contributes": {
+    "customEditors": [{ "id": "board", "title": "任务看板", "extensions": [".orcaboard"], "filenames": ["任务看板"], "entry": "dist/editor/index.html", "frame": "isolated", "icon": "assets/icon.png" }],
+    "commands": [{ "id": "open", "title": "打开任务看板" }],
+    "keybindings": [{ "command": "open", "key": "Mod+Alt+T" }],
+    "statusBarItems": [
+      { "id": "running", "text": "任务看板", "tooltip": "打开任务看板", "icon": "play", "tone": "accent", "alignment": "left", "command": "open" },
+      { "id": "attention", "text": "待处理", "icon": "bell", "tone": "warning", "alignment": "left", "command": "open" }
+    ],
+    "events": [{ "on": "agent.status.changed" }, { "on": "workspace.created" }, { "on": "workspace.removed" }],
+    "hooks": [{ "event": "agent.tool.before" }, { "event": "agent.tool.after" }]
+  },
+  "capabilities": [
+    { "kind": "workspace:read" },
+    { "kind": "workspace:write" },
+    { "kind": "workspace:create" },
+    { "kind": "agent:read" },
+    { "kind": "agent:launch" },
+    { "kind": "terminal:read" },
+    { "kind": "terminal:send" },
+    { "kind": "storage:own" }
+  ]
+}

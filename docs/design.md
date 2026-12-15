@@ -10,18 +10,19 @@
 
 | 位置 | 设计决定 | 使用理由 |
 | --- | --- | --- |
-| 左侧项目树下方 | 在「已隐藏的项目」上方放置单行「任务中心」，蓝点与橙点分别显示进行中、待处理数量 | 用户在聊天时能看到需要关注的变化。入口与普通导航行等高，避免挤占项目列表 |
+| 左下角状态栏 | 显示「任务看板」或「2 进行中」，有待处理任务时旁边出现「1 待处理」 | 用户在聊天时能看到需要关注的变化。早期设计放在项目树下方，但 Orca 不允许插件占用侧栏，因此改到状态栏 |
 | 中间标签页 | 复用一个「任务看板」标签页，默认显示四列，支持列表与时间线 | 保留项目树和已打开的会话，给跨项目比较留出足够宽度 |
 | 右侧详情 | 点击卡片后展开，关闭后返回原来的上下文 | 只在排查、审阅或确认时占用横向空间 |
-| 归档 | 已完成任务可手动归档，原型演示完成 7 天后自动归档 | 限制已完成列的长度，同时保留查找历史记录的入口。7 天是可调整的示例值 |
+| 归档 | 已完成任务可手动归档，默认完成 7 天后自动归档 | 限制已完成列的长度，同时保留查找历史记录的入口。天数可以调整或关闭 |
 
 ## 如何阅读卡片
 
 从上往下先看编号与优先级，再看任务名称、项目，最后看执行者和下一步操作。工作区与分支在执行确认和详情中再次出现，帮助用户识别同名项目、不同分支或多个工作树。
 
-- 以浅色紧凑版为视觉基准。1630 × 965 设计画布中，普通卡片约 120 px 高，标题约 14–16 px，次要信息约 12–13 px。实现时按宿主字体和缩放比例适配。
-- 项目名称、图标和按钮参照左侧导航的密度。使用低对比度列底色、白色卡片和细描边，减少大面积强调色。等待原因可多占一行。
-- 蓝紫色表示进行中，琥珀色表示需要处理，绿色表示已完成。状态还要有文字或形状，侧栏数字在实际实现中应补充悬停说明和无障碍名称。
+- 暖白底色、白色卡片和极浅的阴影构成层次，不用大面积强调色。主按钮用近黑色，把颜色留给状态。
+- 蓝色表示进行中，琥珀色表示需要处理，绿色表示已完成，红色只用于失败和删除。每种状态同时有形状和文字，不只依赖颜色。
+- 中文用系统黑体，数字和拉丁字符用 Geist，计时与编号等宽对齐。
+- 宽度小于 1000、780、540 像素时依次收紧列宽、收起筛选文字、改为单列布局，右侧栏打开时也能正常使用。
 - 高频筛选用就地下拉菜单，快速添加用列头浮层，完整表单和有后果的操作用居中对话框。列表与时间线直接切换主视图。
 
 ## 从创建到归档
@@ -43,29 +44,28 @@
 | 待处理 | 等待输入、阻塞、失败需排查，或交付待验收 | 原因与可以采取的动作 |
 | 已完成 | 用户确认完成或通过验收 | 完成时间、交付记录和归档入口 |
 
-运行状态未知时应标注「状态待同步」，保留最后可信记录。不能据此推断任务已完成。筛选条件只影响显示范围。
+启动后没有响应时标为「启动未响应」，重启后找不到会话时标为「会话已断开」，两者都保留最后的记录，不会推断任务已完成。筛选条件只影响显示范围。
 
-## 28 个界面与入口
+## 35 个界面与入口
 
 下表可在 GitHub 上逐张打开。编号对应 `prototype/screens/` 中的文件名。
 
 | 从哪里进入 | 效果图 |
 | --- | --- |
-| 左下角任务中心、顶部视图切换 | [00 看板](prototype/screens/00.png) · [16 列表](prototype/screens/16.png) · [17 时间线](prototype/screens/17.png) |
-| 右上角新建、列标题加号、表单内排期 | [01 新建任务](prototype/screens/01.png) · [02 快速新建](prototype/screens/02.png) · [27 设置排期](prototype/screens/27.png) |
-| 未开始卡片、执行按钮 | [18 未开始详情](prototype/screens/18.png) · [03 执行确认](prototype/screens/03.png) |
-| 进行中卡片、详情页签与底部操作 | [04 执行动态](prototype/screens/04.png) · [19 任务说明](prototype/screens/19.png) · [26 文件变更](prototype/screens/26.png) · [20 终端预览](prototype/screens/20.png) · [21 停止执行](prototype/screens/21.png) |
-| 待处理卡片、退回修改 | [05 等待确认](prototype/screens/05.png) · [22 退回修改](prototype/screens/22.png) |
-| 已完成卡片、归档与恢复 | [06 完成记录](prototype/screens/06.png) · [23 移入归档](prototype/screens/23.png) · [07 归档列表](prototype/screens/07.png) · [08 归档设置](prototype/screens/08.png) · [24 恢复任务](prototype/screens/24.png) |
-| 看板筛选工具栏 | [09 项目](prototype/screens/09.png) · [10 Agent](prototype/screens/10.png) · [11 搜索](prototype/screens/11.png) · [12 高级筛选](prototype/screens/12.png) |
-| 卡片右上角省略号、优先级标记 | [13 更多操作](prototype/screens/13.png) · [14 优先级](prototype/screens/14.png) · [15 编辑](prototype/screens/15.png) · [25 删除确认](prototype/screens/25.png) |
+| 左下角状态栏、顶部视图切换 | [00 看板](prototype/screens/00.webp) · [16 列表](prototype/screens/16.webp) · [17 时间线](prototype/screens/17.webp) |
+| 右上角新建、列标题加号、表单内排期 | [01 新建任务](prototype/screens/01.webp) · [02 快速新建](prototype/screens/02.webp) · [27 设置排期](prototype/screens/27.webp) |
+| 未开始卡片、执行按钮 | [18 未开始详情](prototype/screens/18.webp) · [03 执行确认](prototype/screens/03.webp) |
+| 进行中卡片、详情页签与底部操作 | [04 执行动态](prototype/screens/04.webp) · [19 任务说明](prototype/screens/19.webp) · [26 文件变更](prototype/screens/26.webp) · [20 终端预览](prototype/screens/20.webp) · [21 停止执行](prototype/screens/21.webp) |
+| 待处理卡片、退回修改 | [05 等待确认](prototype/screens/05.webp) · [22 退回修改](prototype/screens/22.webp) |
+| 已完成卡片、归档与恢复 | [06 完成记录](prototype/screens/06.webp) · [23 移入归档](prototype/screens/23.webp) · [07 归档列表](prototype/screens/07.webp) · [08 归档设置](prototype/screens/08.webp) · [24 恢复任务](prototype/screens/24.webp) |
+| 看板筛选工具栏 | [09 项目](prototype/screens/09.webp) · [10 Agent](prototype/screens/10.webp) · [11 搜索](prototype/screens/11.webp) · [12 高级筛选](prototype/screens/12.webp) |
+| 卡片右上角省略号、优先级标记 | [13 更多操作](prototype/screens/13.webp) · [14 优先级](prototype/screens/14.webp) · [15 编辑](prototype/screens/15.webp) · [25 删除确认](prototype/screens/25.webp) |
+| 异常与边界情况 | [28 执行失败](prototype/screens/28.webp) · [30 等你授权](prototype/screens/30.webp) · [32 Agent 未安装](prototype/screens/32.webp) · [34 后台未连接](prototype/screens/34.webp) |
+| 首次使用与撤销 | [29 首次使用](prototype/screens/29.webp) · [31 还没有项目](prototype/screens/31.webp) · [33 完成后可撤销](prototype/screens/33.webp) |
+| 深色主题 | [00 看板](prototype/screens/00-dark.webp) · [04 执行动态](prototype/screens/04-dark.webp) · [16 列表](prototype/screens/16-dark.webp) |
 
-## 原型边界与接入验证
+## 原型与插件的关系
 
-原型以 `board.png` 作为固定底图，HTML 在上面放置可点击区域、菜单、表单和详情。底图中的 Orca 宿主按钮、项目树和聊天标签页没有接入。部分操作只显示模拟提示，筛选与日期使用示例数据。按 Esc 返回看板。调整底图布局时需同步核对点击区域和截图。
+原型用真实组件还原 Orca 窗口，数据只存在于当前页面，不启动 Agent。插件使用同一份样式、图标和字体，组件结构一一对应，两者逐屏比对没有像素差异。
 
-开发前需在目标 Orca 版本验证以下三件事。
-
-- **入口与主视图。** 根据 [Orca 插件开发指南](https://github.com/stablyai/orca/blob/main/docs/reference/plugin-authoring.md)，先试验左侧摘要卡片和自定义编辑器。验证入口位置、能否无文件打开中间页、能否复用标签页。常规插件面板在右侧，图中的固定入口和中间标签仍属于设计目标。
-- **运行与恢复。** 参照 [Host API](https://github.com/stablyai/orca/blob/main/docs/reference/plugin-host-api.md)，核对工作区、Agent 启动、事件订阅和终端定位所需的能力与权限。先读取现有状态，再订阅变化，切换工作区或重连时重新核对。测试多任务并行、启动失败和会话重开。
-- **本地数据。** 验证插件存储的容量与生命周期，区分任务、执行记录和用户确认。验证归档恢复、宿主重启和旧数据兼容。优先使用宿主事件，避免反复拉起命令行导致 Windows 窗口闪烁。
+修改界面时先改原型，再改插件中的同名组件，最后重新比对。能力取舍与实测结论见[开发方案](development-plan.md)。
