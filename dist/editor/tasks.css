@@ -686,16 +686,23 @@
   background: #d1714f;
 }
 .ot .ag.codex {
-  background: #26282c;
-}
-.dark .ot .ag.codex {
-  background: #43464d;
+  color: var(--ink);
+  background: none;
 }
 .ot .ag.antigravity {
   background: #fff;
   box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.1);
 }
-.ot .ag.codex svg,
+.ot .ag.codex svg {
+  width: 18px;
+  height: 18px;
+  overflow: visible;
+}
+/* 小尺寸下略微加粗，与官方应用图标的粗细一致 */
+.ot .ag.codex path {
+  stroke: currentColor;
+  stroke-width: 0.4;
+}
 .ot .ag.antigravity svg {
   width: 14px;
   height: 14px;
