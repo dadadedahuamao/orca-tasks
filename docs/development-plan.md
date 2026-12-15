@@ -19,8 +19,8 @@
 
 | 需求 | 采用的能力 | 实测结论与处理 |
 | --- | --- | --- |
-| 主入口 | 项目树里的「任务中心」，用命令行 `repo add --kind folder` 添加 `~/.orca/任务中心` | 已实测。侧栏卡片是 Orca 保留字段，插件不能使用，因此用一个普通文件夹项目承载。点项目标题只会折叠，点下面的「任务看板」才打开看板。用户右键「固定」后，入口移到侧栏顶部，项目标题不再显示，重启后保留；插件接口和命令行都不能代为固定。名称显示待处理数量，没有时显示进行中数量，用户改名或移除后不再覆盖 |
-| 辅助入口 | `statusBarItems`，`alignment: "left"` | 已实测。左下角状态栏，与快捷键打开同一个看板 |
+| 主入口 | 左下角状态栏 `statusBarItems`，`alignment: "left"`，依次为「任务中心」「N 进行中」「N 待处理」 | 已实测。侧栏卡片是 Orca 保留字段，插件不能使用；放进项目列表会随项目折叠，固定后又会多出「已固定」分组，因此放在状态栏。「任务中心」始终显示，数量为零时只收起数量 |
+| 承载标签页的项目 | 用命令行 `repo add --kind folder` 添加 `~/.orca/任务中心`，再用 `project.setHidden` 隐藏 | 已实测。隐藏后仍能打开看板，之前固定过的也不再显示，侧栏底部会计入「已隐藏的项目」。只在加入时隐藏一次，用户让它重新显示后不再改回 |
 | 中间标签页 | `customEditors`，`filenames: ["任务看板"]` | 已实测。打开一个名为「任务看板」的占位文件，标签名即文件名 |
 | 占位文件 | `~/.orca/任务中心/任务看板` | 已实测。任务中心不可用时，改为写入 `<工作区>/.orca/tasks/`，并用 `.gitignore` 忽略 |
 | 启动聊天会话 | Orca 命令行 `agent launch --surface chat`；独立工作树用 `worktree create --agent --surface chat` | 已实测。后台接口只能启动终端，所以调用安装包自带的命令行。只有确定没有启动时才改用终端，避免出现两个 Agent |
@@ -60,7 +60,7 @@ types/                    Orca 随应用提供的类型声明
 
 - `execution: "trusted-worker"`，`pluginApi: 1`，`engines.orca: ">=1.4.310"`（Host API 1.10，`agents.list` 按工作区查询从这个版本开始）。
 - 权限：`workspace:read`、`workspace:write`、`workspace:create`、`agent:read`、`agent:launch`、`terminal:read`、`terminal:send`、`storage:own`。不申请通知权限，Orca 自带 Agent 完成通知，重复弹出只会打扰。
-- 命令 `open`，快捷键 `Mod+Alt+T`，两个状态栏条目都指向它。
+- 命令 `open`，快捷键 `Mod+Alt+T`，三个状态栏条目都指向它。
 
 ## 4. 数据
 

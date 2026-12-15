@@ -44,11 +44,7 @@ export default async function activate(orca: OrcaWorkerApi) {
     post,
     chat: chatApi(orcaCli),
     detect: async () => withModels(await detectAgents(() => orcaCli(['agent', 'installed'])), (id) => orcaCli(['agent', 'models', '--agent', id])),
-    hides: center.owns,
-    entry: async (running, pending) => {
-      await center.status(running, pending)
-      return !!center.id
-    }
+    hides: center.owns
   })
 
   // 先注册再读取数据，启动期间到达的请求等待初始化完成

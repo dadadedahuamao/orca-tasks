@@ -4,10 +4,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { detectAgents } from '../src/worker/agents.ts'
-import { Center, labelOf } from '../src/worker/center.ts'
+import { Center } from '../src/worker/center.ts'
 import { memory } from './helpers.ts'
 
-async function make(rows: any[] = []) {
+async function make(rows: any[] = [], fail = false) {
   const dir = path.join(await mkdtemp(path.join(os.tmpdir(), 'center-')), '任务中心')
   const calls: [string, any][] = []
   const kv = memory()
@@ -19,13 +19,14 @@ async function make(rows: any[] = []) {
     log: () => {},
     cli: async (args) => {
       calls.push(['cli', args])
-      rows.push({ id: 'c1', name: '任务中心', path: dir, hostId: 'local' })
+      rows.push({ id: 'c1', name: '任务中心', path: dir, hostId: 'local', projectId: 'p1' })
       return {} as never
     },
     host: {
       async call(m: string, p: any) {
         calls.push([m, p])
         if (m === 'workspace.list') return { workspaces: rows }
+        if (m === 'project.setHidden' && fail) throw new Error('不支持')
         if (m === 'workspace.rename') rows.find((r) => r.id === p.workspaceId).name = p.name
         if (m === 'terminal.list') return { terminals }
         return {}
@@ -42,9 +43,7 @@ test('首次启动加入任务中心并预先放好看板', async () => {
   assert.match(await readFile(path.join(x.dir, '任务看板'), 'utf8'), /任务看板/)
   assert.ok(x.names().includes('editor.open'))
   assert.ok(!x.names().includes('workspace.open'), '启动时不切换界面')
-  await x.c.status(1, 2)
-  assert.equal(x.rows[0].name, '任务看板 · 2 待处理')
-  await x.c.status(0, 0)
+  assert.deepEqual(x.calls.filter((c) => c[0] === 'project.setHidden').map((c) => c[1]), [{ projectId: 'p1', hidden: true }], '侧栏里不显示')
   assert.equal(x.rows[0].name, '任务看板')
 })
 test('用户移除后不自动加回，主动打开时恢复', async () => {
@@ -56,13 +55,32 @@ test('用户移除后不自动加回，主动打开时恢复', async () => {
   await x.c.open()
   assert.equal(x.c.id, 'c1')
   assert.equal(x.names().filter((n) => n === 'cli').length, 2)
+  assert.equal(x.names().filter((n) => n === 'project.setHidden').length, 2, '重新加回后仍然隐藏')
 })
-test('用户自己改的名字不被覆盖', async () => {
+test('从早期版本升级时隐藏项目并清掉名称里的数量', async () => {
   const x = await make()
+  x.rows.push({ id: 'c1', name: '任务看板 · 2 待处理', path: x.dir, hostId: 'local', projectId: 'p1' })
+  await x.kv.set('center', { added: true })
   await x.c.init()
-  x.rows[0].name = '我的看板'
-  await x.c.status(3, 0)
+  assert.ok(x.names().includes('project.setHidden'))
+  assert.equal(x.rows[0].name, '任务看板')
+  assert.ok(!x.names().includes('cli'))
+})
+test('用户自己改的名字和显示状态不被覆盖', async () => {
+  const x = await make()
+  x.rows.push({ id: 'c1', name: '我的看板', path: x.dir, hostId: 'local', projectId: 'p1' })
+  await x.c.init()
   assert.equal(x.rows[0].name, '我的看板')
+  x.calls.length = 0
+  await x.c.init()
+  await x.c.open()
+  assert.ok(!x.names().includes('project.setHidden'), '只隐藏一次')
+})
+test('隐藏失败时看板仍可打开，下次再试', async () => {
+  const x = await make([], true)
+  await x.c.open()
+  assert.ok(x.names().includes('workspace.open'))
+  assert.deepEqual(await x.kv.get('center'), { added: true })
 })
 test('点击入口显示看板，只收掉自动新开的终端', async () => {
   const x = await make()
@@ -82,9 +100,7 @@ test('点击入口显示看板，只收掉自动新开的终端', async () => {
   await x.c.onFocus({ workspaceId: 'c1', terminals: [] })
   assert.ok(!x.names().includes('terminal.close'))
 })
-test('入口名称与 Agent 检测', async () => {
-  assert.equal(labelOf(0, 3), '任务看板 · 3 待处理')
-  assert.equal(labelOf(2, 0), '任务看板 · 2 进行中')
+test('Agent 检测', async () => {
   const list = await detectAgents(async () => ({ agents: [{ id: 'codex', name: 'Codex' }, { id: 'pi', name: 'Pi' }] }))
   assert.deepEqual(list.map((a) => [a.id, a.installed]), [['codex', true], ['pi', true], ['claude', false]])
 })
