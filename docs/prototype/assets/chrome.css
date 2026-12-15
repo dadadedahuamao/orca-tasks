@@ -21,6 +21,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; }
 .orca .side .ws.on { background: var(--act); }
 .orca .side .ws small { margin-left: auto; color: var(--fg2); font-size: 11.5px; }
 .orca .side .ws svg { color: var(--fg2); width: 13px; height: 13px; }
+.orca .side .hid { display: flex; align-items: center; gap: 6px; height: 36px; margin: auto -8px 0; padding: 0 14px; border-top: 1px solid var(--line); color: var(--fg2); font-size: 11px; }
+.orca .side .hid svg { width: 12px; height: 12px; }
 .orca .side .trunc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .orca .center { display: grid; grid-template-rows: 36px 33px minmax(0, 1fr); background: var(--pane); overflow: hidden; }
 .orca .tabsx { display: flex; align-items: center; gap: 4px; padding: 0 10px; border-bottom: 1px solid var(--line); color: var(--fg2); white-space: nowrap; overflow: hidden; }

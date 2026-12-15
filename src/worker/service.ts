@@ -27,8 +27,6 @@ export interface Deps {
   chat?: ChatApi
   /** 看板自己占用的工作区，不作为任务目标 */
   hides?: (path: string) => boolean
-  /** 数量变化时更新项目树里的入口，返回入口是否存在 */
-  entry?: (running: number, pending: number) => Promise<boolean>
   /** 等待时间的倍率，测试时缩短 */
   pace?: number
 }
@@ -243,10 +241,9 @@ export class Service {
     if (!force && key === this.bar) return
     this.bar = key
     try {
-      const entry = (await this.d.entry?.(run, wait).catch((e) => void this.log('入口更新失败：' + textOf(e)))) ?? false
-      // 项目树里已有入口时，空闲状态不再占用状态栏
-      await this.call('statusBar.update', { id: 'running', visible: run > 0 || !entry, text: run ? `${run} 进行中` : '任务看板', tooltip: run ? `${run} 项任务正在执行，点击打开任务看板` : '打开任务看板' })
-      await this.call('statusBar.update', { id: 'attention', text: `${wait} 待处理`, tooltip: `${wait} 项任务等你处理`, visible: wait > 0 })
+      // 「任务中心」始终显示，数量为零时只收起对应的数量
+      await this.call('statusBar.update', { id: 'running', text: `${run} 进行中`, tooltip: `${run} 项任务正在执行，点击打开任务看板`, visible: run > 0 })
+      await this.call('statusBar.update', { id: 'attention', text: `${wait} 待处理`, tooltip: `${wait} 项任务等你处理，点击打开任务看板`, visible: wait > 0 })
     } catch (e) {
       this.log('状态栏更新失败：' + textOf(e))
     }

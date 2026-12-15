@@ -73,12 +73,10 @@ function samePath(a, b) {
   };
   return n(a) === n(b);
 }
-var labelOf = (running, pending) => pending ? `${BOARD} · ${pending} 待处理` : running ? `${BOARD} · ${running} 进行中` : BOARD;
 var Center = class {
   id;
   d;
   dir;
-  label = BOARD;
   focused;
   /** 最近一次看到的终端，用来识别 Orca 自动新开的终端 */
   terms = /* @__PURE__ */ new Set();
@@ -113,8 +111,20 @@ var Center = class {
       await this.show().catch((e) => this.d.log("预先打开看板失败：" + e.message));
     }
     this.id = row.id;
-    await this.rename(row.name);
+    await this.tidy(row);
     return row.id;
+  }
+  /** 每次新加入时从侧栏隐藏一次。用户之后自己让它显示出来，不再改回 */
+  async tidy(row) {
+    const saved = await this.d.kv.get("center");
+    if (saved?.hidden || !row.projectId) return;
+    try {
+      await this.d.host.call("project.setHidden", { projectId: row.projectId, hidden: true });
+      if (row.name !== BOARD && OURS.test(row.name)) await this.d.host.call("workspace.rename", { workspaceId: row.id, name: BOARD });
+      await this.d.kv.set("center", { added: true, hidden: true });
+    } catch (e) {
+      this.d.log("隐藏任务中心失败：" + e.message);
+    }
   }
   show() {
     return this.d.host.call("editor.open", { workspaceId: this.id, path: BOARD });
@@ -125,17 +135,7 @@ var Center = class {
     await this.d.host.call("workspace.open", { workspaceId: id });
     await this.show();
   }
-  async status(running, pending) {
-    this.label = labelOf(running, pending);
-    if (!this.id) return;
-    const row = await this.row();
-    if (row) await this.rename(row.name);
-  }
-  async rename(now) {
-    if (now === this.label || !OURS.test(now)) return;
-    await this.d.host.call("workspace.rename", { workspaceId: this.id, name: this.label });
-  }
-  /** 用户点击项目树里的任务中心时显示看板 */
+  /** 通过历史记录或快速切换回到任务中心时也显示看板 */
   async onFocus(ctx) {
     const entered = !!this.id && ctx?.workspaceId === this.id && this.focused !== this.id;
     this.focused = ctx?.workspaceId;
@@ -704,9 +704,8 @@ var Service = class {
     if (!force && key === this.bar) return;
     this.bar = key;
     try {
-      const entry = await this.d.entry?.(run, wait2).catch((e) => void this.log("入口更新失败：" + textOf(e))) ?? false;
-      await this.call("statusBar.update", { id: "running", visible: run > 0 || !entry, text: run ? `${run} 进行中` : "任务看板", tooltip: run ? `${run} 项任务正在执行，点击打开任务看板` : "打开任务看板" });
-      await this.call("statusBar.update", { id: "attention", text: `${wait2} 待处理`, tooltip: `${wait2} 项任务等你处理`, visible: wait2 > 0 });
+      await this.call("statusBar.update", { id: "running", text: `${run} 进行中`, tooltip: `${run} 项任务正在执行，点击打开任务看板`, visible: run > 0 });
+      await this.call("statusBar.update", { id: "attention", text: `${wait2} 待处理`, tooltip: `${wait2} 项任务等你处理，点击打开任务看板`, visible: wait2 > 0 });
     } catch (e) {
       this.log("状态栏更新失败：" + textOf(e));
     }
@@ -1612,11 +1611,7 @@ async function activate(orca) {
     post,
     chat: chatApi(orcaCli),
     detect: async () => withModels(await detectAgents(() => orcaCli(["agent", "installed"])), (id) => orcaCli(["agent", "models", "--agent", id])),
-    hides: center.owns,
-    entry: async (running, pending) => {
-      await center.status(running, pending);
-      return !!center.id;
-    }
+    hides: center.owns
   });
   const ready = center.init().catch((e) => log("添加任务中心失败：" + e.message)).then(() => s.init());
   ready.catch((e) => log("启动失败：" + e.message));

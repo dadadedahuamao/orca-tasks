@@ -1,4 +1,4 @@
-// 项目树里的「任务中心」。它是一个只含占位文件的普通文件夹项目，点击后直接显示看板
+// 承载看板标签页的「任务中心」。它是一个只含占位文件的普通文件夹项目，不在侧栏显示，入口在左下角状态栏
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -8,7 +8,7 @@ import type { Host } from './service.ts'
 const NAME = '任务中心'
 const BOARD = '任务看板'
 export const CENTER_DIR = path.join(os.homedir(), '.orca', NAME)
-/** 我们自己写过的名称。用户改成别的名字后不再覆盖 */
+/** 早期版本把数量写在名称里，升级后改回「任务看板」。用户自己改的名字不动 */
 const OURS = /^(任务中心|任务看板|(任务看板 · )?(\d+ 进行中|\d+ 待处理|\d+ 进行中 · \d+ 待处理))$/
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
@@ -19,10 +19,8 @@ export function samePath(a: string, b: string) {
   }
   return n(a) === n(b)
 }
-/** 固定到侧栏顶部后没有项目标题，所以名称里始终带上看板。位置有限，只显示最需要留意的数量 */
-export const labelOf = (running: number, pending: number) => (pending ? `${BOARD} · ${pending} 待处理` : running ? `${BOARD} · ${running} 进行中` : BOARD)
 
-type Row = { id: string; name: string; path: string; hostId: string | null }
+type Row = { id: string; name: string; path: string; hostId: string | null; projectId?: string | null }
 export interface CenterDeps {
   host: Host
   kv: KV
@@ -36,7 +34,6 @@ export class Center {
   id: string | undefined
   private d: CenterDeps
   private dir: string
-  private label = BOARD
   private focused: string | undefined
   /** 最近一次看到的终端，用来识别 Orca 自动新开的终端 */
   private terms = new Set<string>()
@@ -59,7 +56,7 @@ export class Center {
     let row = await this.row()
     if (!row) {
       this.id = undefined
-      // 用户从项目树移除过，不擅自加回
+      // 用户移除过，不擅自加回
       if (!force && (await this.d.kv.get('center'))) return undefined
       await mkdir(this.dir, { recursive: true })
       const file = path.join(this.dir, BOARD)
@@ -74,8 +71,20 @@ export class Center {
       await this.show().catch((e) => this.d.log('预先打开看板失败：' + (e as Error).message))
     }
     this.id = row.id
-    await this.rename(row.name)
+    await this.tidy(row)
     return row.id
+  }
+  /** 每次新加入时从侧栏隐藏一次。用户之后自己让它显示出来，不再改回 */
+  private async tidy(row: Row) {
+    const saved = (await this.d.kv.get('center')) as { hidden?: boolean } | null
+    if (saved?.hidden || !row.projectId) return
+    try {
+      await this.d.host.call('project.setHidden', { projectId: row.projectId, hidden: true })
+      if (row.name !== BOARD && OURS.test(row.name)) await this.d.host.call('workspace.rename', { workspaceId: row.id, name: BOARD })
+      await this.d.kv.set('center', { added: true, hidden: true })
+    } catch (e) {
+      this.d.log('隐藏任务中心失败：' + (e as Error).message)
+    }
   }
   private show() {
     return this.d.host.call('editor.open', { workspaceId: this.id, path: BOARD })
@@ -86,18 +95,8 @@ export class Center {
     await this.d.host.call('workspace.open', { workspaceId: id })
     await this.show()
   }
-  async status(running: number, pending: number) {
-    this.label = labelOf(running, pending)
-    if (!this.id) return
-    const row = await this.row()
-    if (row) await this.rename(row.name)
-  }
-  private async rename(now: string) {
-    if (now === this.label || !OURS.test(now)) return
-    await this.d.host.call('workspace.rename', { workspaceId: this.id, name: this.label })
-  }
 
-  /** 用户点击项目树里的任务中心时显示看板 */
+  /** 通过历史记录或快速切换回到任务中心时也显示看板 */
   async onFocus(ctx: { workspaceId?: string; terminals?: { id: string }[] } | null) {
     const entered = !!this.id && ctx?.workspaceId === this.id && this.focused !== this.id
     this.focused = ctx?.workspaceId
