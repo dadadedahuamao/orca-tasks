@@ -78,7 +78,8 @@ const Prio = ({ p }) => html`<span class=${'prio ' + p} role="img" aria-label=${
   ${[0, 1, 2].map((i) => html`<i class=${i < { urgent: 3, high: 3, normal: 2, low: 1 }[p] ? 'f' : ''}></i>`)}</span>`
 const AGENT_GLYPH = {
   claude: html`<svg viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"><path d="M6 1.2v9.6M1.2 6h9.6M2.6 2.6l6.8 6.8M9.4 2.6 2.6 9.4" /></svg>`,
-  codex: html`<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="m2.6 3.6 2.4 2.4-2.4 2.4M6.6 8.6h2.8" /></svg>`
+  codex: html`<svg viewBox="0 0 24 24" dangerouslySetInnerHTML=${{ __html: ICONS['agent-codex'] }}></svg>`,
+  antigravity: html`<svg viewBox="0 0 24 24" dangerouslySetInnerHTML=${{ __html: ICONS['agent-antigravity'] }}></svg>`
 }
 const AgentMark = ({ id, name }) => html`<span class=${'ag ' + id} aria-hidden="true">${AGENT_GLYPH[id] || (name || id)[0].toUpperCase()}</span>`
 const Spark = ({ v }) => {
