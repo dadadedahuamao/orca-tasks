@@ -3,6 +3,11 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { TaskInput } from '../shared/types.ts'
+import { detectAgents } from './agents.ts'
+import { Center } from './center.ts'
+import { chatApi } from './chat.ts'
+import { orcaCli } from './cli.ts'
+import { withModels } from './models.ts'
 import { Service, UserError, type StatusEvent, type ToolEvent } from './service.ts'
 import { Store, type KV } from './store.ts'
 
@@ -31,10 +36,26 @@ export default async function activate(orca: OrcaWorkerApi) {
     log(m)
     post('notice', m)
   })
-  const s = new Service({ host, store, log, post })
+  const center = new Center({ host, kv, log, cli: orcaCli })
+  const s = new Service({
+    host,
+    store,
+    log,
+    post,
+    chat: chatApi(orcaCli),
+    detect: async () => withModels(await detectAgents(() => orcaCli(['agent', 'installed'])), (id) => orcaCli(['agent', 'models', '--agent', id])),
+    hides: center.owns,
+    entry: async (running, pending) => {
+      await center.status(running, pending)
+      return !!center.id
+    }
+  })
 
   // 先注册再读取数据，启动期间到达的请求等待初始化完成
-  const ready = s.init()
+  const ready = center
+    .init()
+    .catch((e) => log('添加任务中心失败：' + (e as Error).message))
+    .then(() => s.init())
   ready.catch((e) => log('启动失败：' + (e as Error).message))
   const on = (name: string, fn: (input: never) => unknown) =>
     orca.panels.handle(name, async (input) => {
@@ -71,6 +92,14 @@ export default async function activate(orca: OrcaWorkerApi) {
   const changed = () => void ready.then(() => s.refresh()).catch(() => {})
   orca.events.on('workspace.created', changed)
   orca.events.on('workspace.removed', changed)
+  orca.events.on('workspace.changed', ({ context }) =>
+    void ready
+      .then(() => {
+        s.onFocus(context?.workspaceId)
+        return center.onFocus(context)
+      })
+      .catch((e) => log('打开看板失败：' + (e as Error).message))
+  )
   // 钩子只记录并立即放行，不影响 Agent 速度
   orca.hooks.on('agent.tool.before', (e, next) => {
     void ready.then(() => s.onTool('before', e as ToolEvent)).catch(() => {})
@@ -80,10 +109,24 @@ export default async function activate(orca: OrcaWorkerApi) {
     void ready.then(() => s.onTool('after', e as ToolEvent)).catch(() => {})
     return next(e)
   })
+  orca.hooks.on('agent.launch.before', (e, next) => {
+    const command = s.launchCommand(e)
+    return next(command ? { ...e, command } : e)
+  })
   orca.commands.register('open', () => openBoard())
 
-  /** 在当前工作区打开看板。远程工作区不能写占位文件，改用第一个本机工作区 */
   async function openBoard() {
+    try {
+      await center.open()
+      void s.updateBar(true)
+      return undefined
+    } catch (e) {
+      log('任务中心打开失败，改为在当前工作区打开：' + (e as Error).message)
+      return openHere()
+    }
+  }
+  /** 备用方式：在当前工作区写入占位文件。远程工作区不能写，改用第一个本机工作区 */
+  async function openHere() {
     const ctx = await orca.host.call('workspace.readContext', {}).catch(() => null)
     const { workspaces } = await orca.host.call('workspace.list', {})
     const local = workspaces.filter((w) => !w.hostId || w.hostId === 'local')

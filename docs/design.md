@@ -28,8 +28,8 @@
 ## 从创建到归档
 
 1. **明确范围。** 在「新建任务」填写任务、项目、工作区、Agent 和验收标准。可按需排期、使用独立工作树。「仅创建」先进入未开始列。「创建并执行」表达立即启动意图。
-2. **核对执行目标。** 已有任务点击「执行」后展示项目、工作区和 Agent。实际接入时应核对工作区是否可用，缺失时提示重选，防止在错误目录启动。启动成功后记录任务与终端、会话的关联，避免重复点击造成多次启动。
-3. **跟踪运行。** 在详情里查看当前步骤、终端输出和变更文件。停止执行只中断当前工作，已经写入的改动仍需检查。
+2. **核对执行目标。** 已有任务点击「执行」后展示项目、工作区和 Agent。实际接入时应核对工作区是否可用，缺失时提示重选，防止在错误目录启动。启动成功后记录任务与会话的关联，避免重复点击造成多次启动。
+3. **跟踪运行。** 在详情里查看当前步骤、会话内容和变更文件，也可以打开会话窗口随时补充要求。停止执行只中断当前工作，已经写入的改动仍需检查。
 4. **处理人工决策。** 展示阻塞原因和当前方案，允许确认或附修改意见退回。「确认方案」只确认所展示的范围，不自动扩大执行权限。
 5. **完成与查阅。** 满足验收条件后进入已完成列。归档保留历史，恢复后重新出现在看板中。删除任务应独立确认，不连带删除代码或原会话。
 
@@ -40,7 +40,7 @@
 | 看板列 | 进入条件 | 卡片重点 |
 | --- | --- | --- |
 | 未开始 | 已创建，尚未启动 | 执行按钮、项目和 Agent |
-| 进行中 | 已确认 Agent 正在工作 | 耗时、运行状态和终端入口 |
+| 进行中 | 已确认 Agent 正在工作 | 耗时、运行状态和会话入口 |
 | 待处理 | 等待输入、阻塞、失败需排查，或交付待验收 | 原因与可以采取的动作 |
 | 已完成 | 用户确认完成或通过验收 | 完成时间、交付记录和归档入口 |
 
@@ -52,10 +52,10 @@
 
 | 从哪里进入 | 效果图 |
 | --- | --- |
-| 左下角状态栏、顶部视图切换 | [00 看板](prototype/screens/00.webp) · [16 列表](prototype/screens/16.webp) · [17 时间线](prototype/screens/17.webp) |
+| 侧栏顶部固定的「任务看板」、左下角状态栏、顶部视图切换 | [00 看板](prototype/screens/00.webp) · [16 列表](prototype/screens/16.webp) · [17 时间线](prototype/screens/17.webp) |
 | 右上角新建、列标题加号、表单内排期 | [01 新建任务](prototype/screens/01.webp) · [02 快速新建](prototype/screens/02.webp) · [27 设置排期](prototype/screens/27.webp) |
 | 未开始卡片、执行按钮 | [18 未开始详情](prototype/screens/18.webp) · [03 执行确认](prototype/screens/03.webp) |
-| 进行中卡片、详情页签与底部操作 | [04 执行动态](prototype/screens/04.webp) · [19 任务说明](prototype/screens/19.webp) · [26 文件变更](prototype/screens/26.webp) · [20 终端预览](prototype/screens/20.webp) · [21 停止执行](prototype/screens/21.webp) |
+| 进行中卡片、详情页签与底部操作 | [04 执行动态](prototype/screens/04.webp) · [19 任务说明](prototype/screens/19.webp) · [26 文件变更](prototype/screens/26.webp) · [20 会话窗口](prototype/screens/20.webp) · [21 停止执行](prototype/screens/21.webp) |
 | 待处理卡片、退回修改 | [05 等待确认](prototype/screens/05.webp) · [22 退回修改](prototype/screens/22.webp) |
 | 已完成卡片、归档与恢复 | [06 完成记录](prototype/screens/06.webp) · [23 移入归档](prototype/screens/23.webp) · [07 归档列表](prototype/screens/07.webp) · [08 归档设置](prototype/screens/08.webp) · [24 恢复任务](prototype/screens/24.webp) |
 | 看板筛选工具栏 | [09 项目](prototype/screens/09.webp) · [10 Agent](prototype/screens/10.webp) · [11 搜索](prototype/screens/11.webp) · [12 高级筛选](prototype/screens/12.webp) |

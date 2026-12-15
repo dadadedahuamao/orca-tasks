@@ -1,10 +1,10 @@
 // 任务详情与归档抽屉
 import { useEffect, useRef, useState } from 'preact/hooks'
-import type { FeedItem, FileChange, TaskDetail, TaskView } from '../shared/types.ts'
+import type { FeedItem, FileChange, Msg, TaskDetail, TaskView } from '../shared/types.ts'
 import { ago, code, dayKey, hm, md, range, span, spark } from '../shared/util.ts'
 import type { Actions } from './app.tsx'
 import { AgentMark, Check, Chip, Elapsed, FEED_ICON, Icon, Prio, PRIORITY, REASON, rectOf, Spark, useSurface } from './base.tsx'
-import { agentOf, type Api, db, env, placeOf, projectName } from './env.ts'
+import { agentLabel, agentOf, type Api, db, env, placeOf, projectName } from './env.ts'
 import { has } from './views.tsx'
 
 export type Tab = 'activity' | 'desc' | 'files'
@@ -59,6 +59,78 @@ export const Term = ({ text, live }: { text: string; live: boolean }) => {
     </div>
   )
 }
+/** 会话内容里的常用 Markdown：代码、加粗、标题和列表 */
+const inline = (s: string) =>
+  s.split(/(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\([^)]*\))/).map((p) => {
+    if (/^`.+`$/.test(p)) return <code>{p.slice(1, -1)}</code>
+    if (/^\*\*.+\*\*$/.test(p)) return <strong>{p.slice(2, -2)}</strong>
+    const link = /^\[([^\]]+)\]\(/.exec(p)
+    return link ? link[1] : p
+  })
+const Rich = ({ text }: { text: string }) => (
+  <>
+    {text.split(/```[\w-]*\n([\s\S]*?)(?:\n```|$)/).map((p, i) => {
+      if (i % 2) return <pre>{p}</pre>
+      if (!p.trim()) return null
+      return p
+        .trim()
+        .split('\n')
+        .map((l, k) => {
+          const h = /^#+\s+(.*)/.exec(l)
+          return (
+            <>
+              {k ? '\n' : ''}
+              {h ? <strong>{inline(h[1]!)}</strong> : inline(l.replace(/^(\s*)[-*]\s+/, '$1• '))}
+            </>
+          )
+        })
+    })}
+  </>
+)
+export const Talk = ({ items, live }: { items: Msg[]; live: boolean }) => {
+  const ref = useRef<HTMLDivElement>(null)
+  // 用户没有往上翻时，跟随最新内容
+  const stick = useRef(true)
+  useEffect(() => {
+    if (!env.frozen && stick.current && ref.current) ref.current.scrollTop = ref.current.scrollHeight
+  }, [items])
+  return (
+    <div
+      class="talk rich"
+      tabIndex={0}
+      aria-label="会话内容"
+      ref={ref}
+      onScroll={(e) => {
+        const el = e.currentTarget
+        stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24
+      }}
+    >
+      {items.map((m) =>
+        m.role === 'tool' ? (
+          <div class="tool">
+            <Icon n={FEED_ICON[m.kind ?? 'other']} />
+            {m.text}
+          </div>
+        ) : (
+          <div class={m.role === 'user' ? 'me' : m.role === 'error' ? 'bad' : ''}>
+            <Rich text={m.text} />
+          </div>
+        )
+      )}
+      {live && (
+        <div class="tool">
+          <span class="pulse" />
+          正在处理
+        </div>
+      )}
+    </div>
+  )
+}
+/** 上方已经展示的结论不再重复 */
+const talkOf = (d: TaskDetail | null, said?: string) => {
+  const l = d?.messages ?? []
+  return l.at(-1)?.text === said ? l.slice(0, -1) : l
+}
 const Files = ({ files, note }: { files: FileChange[]; note?: string }) =>
   files.length ? (
     <ul class="files">
@@ -84,7 +156,8 @@ const Files = ({ files, note }: { files: FileChange[]; note?: string }) =>
 function Activity({ t, d, x }: { t: TaskView; d: TaskDetail | null; x: Actions }) {
   const r = t.run!
   const st = t.status
-  const term = d?.term
+  const term = r.chat ? '' : d?.term
+  const talk = talkOf(d, st === 'pending' ? r.ask : d?.result)
   return (
     <>
       {st === 'running' && (
@@ -108,7 +181,9 @@ function Activity({ t, d, x }: { t: TaskView; d: TaskDetail | null; x: Actions }
             <Icon n={t.reason === 'failed' ? 'triangle-alert' : t.reason === 'stopped' ? 'square' : 'message-square'} s />
             {REASON[t.reason ?? 'review']}
           </b>
-          <p>{r.ask}</p>
+          <p class="rich">
+            <Rich text={r.ask ?? ''} />
+          </p>
         </div>
       )}
       {st === 'done' && (
@@ -118,7 +193,22 @@ function Activity({ t, d, x }: { t: TaskView; d: TaskDetail | null; x: Actions }
             {ago(t.doneAt ?? t.updatedAt, env.now())} 完成
             {r.hasSession || r.hasTerminal ? `，用时 ${span((r.endedAt ?? r.startedAt) - r.startedAt)}` : ''}
           </b>
-          {d?.result && <p>{d.result}</p>}
+          {d?.result && (
+            <p class="rich">
+              <Rich text={d.result} />
+            </p>
+          )}
+        </div>
+      )}
+      {r.chat && talk.length > 0 && (
+        <div class="sec">
+          <div class="sec-h">
+            <span class="grow">会话</span>
+            <button class="btn ghost sm" onClick={() => x.modal({ type: 'terminal', id: t.id })}>
+              展开
+            </button>
+          </div>
+          <Talk items={talk} live={st === 'running'} />
         </div>
       )}
       {term && st !== 'done' && (
@@ -181,9 +271,11 @@ function Description({ t, x }: { t: TaskView; x: Actions }) {
 function DrawerFoot({ t, x }: { t: TaskView; x: Actions }) {
   const busy = x.busy
   const r = t.run
-  const term = (cls: string, text: string) => (
-    <button class={'btn ' + cls} disabled={busy} onClick={() => x.terminal(t)}>
-      <Icon n="square-terminal" s />
+  const at = r?.chat ? '会话' : '终端'
+  // 授权这类请求只能在 Orca 里处理，其余都在看板里直接对话
+  const term = (cls: string, text: string, out = !r?.chat) => (
+    <button class={'btn ' + cls} disabled={busy} onClick={() => (out ? x.terminal(t) : x.modal({ type: 'terminal', id: t.id }))}>
+      <Icon n={r?.chat ? 'message-square' : 'square-terminal'} s />
       {text}
     </button>
   )
@@ -211,7 +303,7 @@ function DrawerFoot({ t, x }: { t: TaskView; x: Actions }) {
     </button>
   )
   if (t.status === 'todo') return run('play', '执行任务')
-  if (t.status === 'running') return <>{halt}{term('primary', '打开终端')}</>
+  if (t.status === 'running') return <>{halt}{term('primary', `打开${at}`)}</>
   if (t.archivedAt)
     return (
       <button class="btn primary" onClick={() => x.modal({ type: 'restore', id: t.id })}>
@@ -232,10 +324,10 @@ function DrawerFoot({ t, x }: { t: TaskView; x: Actions }) {
   // 会话已经找不到时，回复无处可去，只能重新执行
   const reachable = r?.hasSession || r?.hasTerminal
   if (t.reason === 'question' && r?.interactive) return <>{halt}{term('primary', '去终端回答')}</>
-  if (t.reason === 'question' && reachable) return <>{term('ghost', '打开终端')}{back}{pass('确认方案', () => x.confirm(t))}</>
-  if (t.reason === 'review' && reachable) return <>{term('ghost', '打开终端')}{back}{pass('验收通过', () => x.accept(t))}</>
-  if (t.reason === 'permission') return <>{halt}{term('primary', '去终端授权')}</>
-  if (t.reason === 'start') return <>{halt}{term('primary', '打开终端')}</>
+  if (t.reason === 'question' && reachable) return <>{term('ghost', `打开${at}`)}{back}{pass('确认方案', () => x.confirm(t))}</>
+  if (t.reason === 'review' && reachable) return <>{term('ghost', `打开${at}`)}{back}{pass('验收通过', () => x.accept(t))}</>
+  if (t.reason === 'permission') return <>{halt}{term('primary', r?.chat ? '去 Orca 处理' : '去终端授权', true)}</>
+  if (t.reason === 'start') return <>{halt}{term('primary', `打开${at}`)}</>
   if (r?.hasSession)
     return (
       <>
@@ -273,7 +365,8 @@ export function useDetail(api: Api, t: TaskView | null): TaskDetail | null {
     }
   }, [t])
   const id = t?.id
-  const on = !!t?.run?.hasTerminal && t.status === 'running' && !env.frozen
+  // 聊天会话的新内容随任务一起推送
+  const on = !!t?.run?.hasTerminal && !t.run.chat && t.status === 'running' && !env.frozen
   useEffect(() => {
     if (!on) return
     let live = true
@@ -341,7 +434,7 @@ export function Drawer({ t, d, tab, setTab, x }: { t: TaskView; d: TaskDetail | 
               <span>Agent</span>
               <div>
                 <AgentMark id={a.id} name={a.name} />
-                <span class="trunc">{a.name}</span>
+                <span class="trunc">{agentLabel(t)}</span>
               </div>
             </div>
             <div>

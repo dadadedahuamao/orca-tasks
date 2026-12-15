@@ -68,3 +68,9 @@ test('Git 变更排除启动前的改动', async () => {
   assert.deepEqual(files, [{ path: '说明.md', add: 2, del: 1 }, { path: 'new.ts', add: 2, del: 0 }])
   assert.equal(await git.changes(os.tmpdir()), null)
 })
+test('识别末段里的提问', () => {
+  assert.ok(asksQuestion('有两种做法。\n\n你想选哪一种？我只读查看了代码，没有修改文件。'))
+  assert.ok(asksQuestion('要不要继续？'))
+  assert.ok(!asksQuestion('为什么慢？因为扫描过多。\n\n已经改好，测试通过。'))
+  assert.ok(!asksQuestion('已修复 `a?.b` 的判断，见 [说明](http://x/?a=1)。'))
+})

@@ -5,12 +5,167 @@ var __export = (target, all) => {
 };
 
 // src/worker/index.ts
-import { mkdir, readFile as readFile2, writeFile } from "node:fs/promises";
-import path3 from "node:path";
+import { mkdir as mkdir2, readFile as readFile4, writeFile as writeFile2 } from "node:fs/promises";
+import path6 from "node:path";
+
+// src/worker/agents.ts
+import { access, constants } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+var KNOWN = [
+  ["codex", "Codex", ["codex"]],
+  ["claude", "Claude Code", ["claude"]],
+  ["gemini", "Gemini", ["gemini"]],
+  ["opencode", "OpenCode", ["opencode"]],
+  ["cursor", "Cursor", ["cursor-agent"]],
+  ["copilot", "Copilot", ["copilot"]],
+  ["qwen-code", "Qwen Code", ["qwen"]],
+  ["kimi", "Kimi", ["kimi"]],
+  ["droid", "Droid", ["droid"]]
+];
+var ALWAYS = /* @__PURE__ */ new Set(["codex", "claude"]);
+var RESUMABLE = new Set(KNOWN.map(([id]) => id));
+var agentName = (id) => KNOWN.find((k) => k[0] === id)?.[1] ?? id;
+function searchDirs(env) {
+  const home = os.homedir();
+  const raw = env.PATH ?? env.Path ?? "";
+  const extra = process.platform === "win32" ? [path.join(env.APPDATA ?? "", "npm"), path.join(home, ".local", "bin"), path.join(home, ".bun", "bin")] : [path.join(home, ".local", "bin"), path.join(home, ".bun", "bin"), path.join(home, ".npm-global", "bin"), "/opt/homebrew/bin", "/usr/local/bin"];
+  return [...new Set([...raw.split(path.delimiter).map((d) => d.replace(/^"|"$/g, "")), ...extra].filter((d) => path.isAbsolute(d)))];
+}
+async function detectAgents(ask, env = process.env) {
+  const known = await ask?.().catch(() => null);
+  if (known) {
+    const has = new Set(known.agents.map((a) => a.id));
+    const rest = known.agents.filter((a) => !KNOWN.some(([id]) => id === a.id));
+    return order([...KNOWN.map(([id, name]) => ({ id, name, installed: has.has(id) })), ...rest.map((a) => ({ id: a.id, name: a.name, installed: true }))]);
+  }
+  const dirs = searchDirs(env);
+  const exts = process.platform === "win32" ? [".exe", ".cmd", ".bat", ".ps1"] : [""];
+  const found = async (bins) => {
+    for (const d of dirs)
+      for (const b of bins)
+        for (const e of exts)
+          try {
+            await access(path.join(d, b + e), process.platform === "win32" ? constants.F_OK : constants.X_OK);
+            return true;
+          } catch {
+          }
+    return false;
+  };
+  const all = await Promise.all(KNOWN.map(async ([id, name, bins]) => ({ id, name, installed: await found(bins) })));
+  return order(all);
+}
+var order = (all) => all.filter((a) => a.installed || ALWAYS.has(a.id)).sort((a, b) => Number(b.installed) - Number(a.installed));
+
+// src/worker/center.ts
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import os2 from "node:os";
+import path2 from "node:path";
+var NAME = "任务中心";
+var BOARD = "任务看板";
+var CENTER_DIR = path2.join(os2.homedir(), ".orca", NAME);
+var OURS = /^(任务中心|任务看板|(任务看板 · )?(\d+ 进行中|\d+ 待处理|\d+ 进行中 · \d+ 待处理))$/;
+var wait = (ms) => new Promise((r) => setTimeout(r, ms));
+function samePath(a, b) {
+  const n = (p) => {
+    const s = path2.resolve(p);
+    return process.platform === "win32" ? s.toLowerCase() : s;
+  };
+  return n(a) === n(b);
+}
+var labelOf = (running, pending) => pending ? `${BOARD} · ${pending} 待处理` : running ? `${BOARD} · ${running} 进行中` : BOARD;
+var Center = class {
+  id;
+  d;
+  dir;
+  label = BOARD;
+  focused;
+  /** 最近一次看到的终端，用来识别 Orca 自动新开的终端 */
+  terms = /* @__PURE__ */ new Set();
+  adding;
+  constructor(d) {
+    this.d = d;
+    this.dir = d.dir ?? CENTER_DIR;
+  }
+  owns = (p) => samePath(p, this.dir);
+  /** force 为用户主动打开时的行为：入口被移除后重新加回 */
+  ensure(force = false) {
+    return this.adding ??= this.find(force).finally(() => this.adding = void 0);
+  }
+  async row() {
+    const { workspaces } = await this.d.host.call("workspace.list");
+    return workspaces.find((w) => (!w.hostId || w.hostId === "local") && this.owns(w.path));
+  }
+  async find(force) {
+    let row = await this.row();
+    if (!row) {
+      this.id = void 0;
+      if (!force && await this.d.kv.get("center")) return void 0;
+      await mkdir(this.dir, { recursive: true });
+      const file = path2.join(this.dir, BOARD);
+      const text = "这个文件用于在 Orca 中打开任务看板，任务数据不保存在这里。\n";
+      if (await readFile(file, "utf8").catch(() => null) !== text) await writeFile(file, text);
+      await this.d.cli(["repo", "add", "--path", this.dir, "--kind", "folder"]);
+      await this.d.kv.set("center", { added: true });
+      for (let i = 0; i < 10 && !(row = await this.row()); i++) await wait(300 * (this.d.pace ?? 1));
+      if (!row) throw new Error("任务中心没有出现在项目列表中");
+      this.id = row.id;
+      await this.show().catch((e) => this.d.log("预先打开看板失败：" + e.message));
+    }
+    this.id = row.id;
+    await this.rename(row.name);
+    return row.id;
+  }
+  show() {
+    return this.d.host.call("editor.open", { workspaceId: this.id, path: BOARD });
+  }
+  async open() {
+    const id = await this.ensure(true);
+    if (!id) throw new Error("任务中心不可用");
+    await this.d.host.call("workspace.open", { workspaceId: id });
+    await this.show();
+  }
+  async status(running, pending) {
+    this.label = labelOf(running, pending);
+    if (!this.id) return;
+    const row = await this.row();
+    if (row) await this.rename(row.name);
+  }
+  async rename(now) {
+    if (now === this.label || !OURS.test(now)) return;
+    await this.d.host.call("workspace.rename", { workspaceId: this.id, name: this.label });
+  }
+  /** 用户点击项目树里的任务中心时显示看板 */
+  async onFocus(ctx) {
+    const entered = !!this.id && ctx?.workspaceId === this.id && this.focused !== this.id;
+    this.focused = ctx?.workspaceId;
+    if (ctx?.workspaceId !== this.id || !this.id) return;
+    if (!entered) {
+      this.terms = new Set(ctx?.terminals?.map((t) => t.id));
+      return;
+    }
+    const before = this.terms;
+    await this.show();
+    await wait(1200 * (this.d.pace ?? 1));
+    const { terminals } = await this.d.host.call("terminal.list", { workspaceId: this.id });
+    this.terms = /* @__PURE__ */ new Set();
+    for (const t of terminals) {
+      if (before.has(t.id) || this.focused !== this.id) this.terms.add(t.id);
+      else await this.d.host.call("terminal.close", { terminalId: t.id }).catch(() => this.terms.add(t.id));
+    }
+  }
+  async init() {
+    await this.ensure();
+    if (!this.id) return;
+    const { terminals } = await this.d.host.call("terminal.list", { workspaceId: this.id });
+    this.terms = new Set(terminals.map((t) => t.id));
+  }
+};
 
 // src/shared/util.ts
 var DAY = 864e5;
 var code = (t) => "ORC-" + String(t.no).padStart(3, "0");
+var plain = (s) => s.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/^#+\s+/gm, "").replace(/\*\*|`/g, "");
 
 // src/worker/activity.ts
 var KINDS = [
@@ -103,47 +258,152 @@ function permissionText(tool, input, root) {
   return `Agent 想${describe(tool, input, root).now}，需要你在终端里决定是否允许。`;
 }
 
-// src/worker/agents.ts
-import { access, constants } from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
-var KNOWN = [
-  ["codex", "Codex", ["codex"]],
-  ["claude", "Claude Code", ["claude"]],
-  ["gemini", "Gemini", ["gemini"]],
-  ["opencode", "OpenCode", ["opencode"]],
-  ["cursor", "Cursor", ["cursor-agent"]],
-  ["copilot", "Copilot", ["copilot"]],
-  ["qwen-code", "Qwen Code", ["qwen"]],
-  ["kimi", "Kimi", ["kimi"]],
-  ["droid", "Droid", ["droid"]]
-];
-var ALWAYS = /* @__PURE__ */ new Set(["codex", "claude"]);
-var RESUMABLE = new Set(KNOWN.map(([id]) => id));
-var agentName = (id) => KNOWN.find((k) => k[0] === id)?.[1] ?? id;
-function searchDirs(env) {
-  const home = os.homedir();
-  const raw = env.PATH ?? env.Path ?? "";
-  const extra = process.platform === "win32" ? [path.join(env.APPDATA ?? "", "npm"), path.join(home, ".local", "bin"), path.join(home, ".bun", "bin")] : [path.join(home, ".local", "bin"), path.join(home, ".bun", "bin"), path.join(home, ".npm-global", "bin"), "/opt/homebrew/bin", "/usr/local/bin"];
-  return [...new Set([...raw.split(path.delimiter).map((d) => d.replace(/^"|"$/g, "")), ...extra].filter((d) => path.isAbsolute(d)))];
-}
-async function detectAgents(env = process.env) {
-  const dirs = searchDirs(env);
-  const exts = process.platform === "win32" ? [".exe", ".cmd", ".bat", ".ps1"] : [""];
-  const found = async (bins) => {
-    for (const d of dirs)
-      for (const b of bins)
-        for (const e of exts)
-          try {
-            await access(path.join(d, b + e), process.platform === "win32" ? constants.F_OK : constants.X_OK);
-            return true;
-          } catch {
-          }
-    return false;
+// src/worker/chat.ts
+var NoChat = class extends Error {
+};
+var LIMIT = 100;
+var ref = (id) => `orca_session_id:${id}`;
+function chatApi(cli) {
+  const common = (o) => ["--agent", o.agent, "--surface", "chat", ...o.model ? ["--model", o.model] : [], "--prompt", o.prompt];
+  const open = async (args, opt) => {
+    try {
+      return await cli(args, opt);
+    } catch (e) {
+      const code2 = e.code;
+      if (code2 === "agent_launch_surface_unavailable" || code2 === "no_cli") throw new NoChat(e.message);
+      throw e;
+    }
   };
-  const all = await Promise.all(KNOWN.map(async ([id, name, bins]) => ({ id, name, installed: await found(bins) })));
-  return all.filter((a) => a.installed || ALWAYS.has(a.id)).sort((a, b) => Number(b.installed) - Number(a.installed));
+  const result = ({ outcome: o }) => o.kind === "structured" ? { chat: o.sessionId } : { terminalId: o.handle };
+  return {
+    start: async (o) => result(await open(["agent", "launch", "--worktree", o.workspaceId, ...common(o), ...o.show ? ["--focus"] : []], { timeout: 6e4 })),
+    create: async (o) => {
+      const r = await open(
+        ["worktree", "create", "--name", o.name, "--no-parent", ...o.base ? ["--base-branch", o.base] : [], ...common(o), ...o.show ? ["--activate"] : []],
+        // 包含安装脚本的时间；命令行按所在目录判断仓库
+        { timeout: 6e5, cwd: o.cwd }
+      );
+      return { ...result(r.launch), path: r.worktree.path };
+    },
+    read: async (id) => (await cli(["agent", "read", ref(id), "--limit", String(LIMIT)])).entries,
+    send: (id, text, now) => cli(["agent", "send", ref(id), text, ...now ? ["--now"] : []]),
+    rename: (id, name) => cli(["chat", "rename", "--session", id, "--name", name]),
+    closeTerminal: (id) => cli(["terminal", "close", "--terminal", id])
+  };
 }
+var cut2 = (s, n) => s.length > n ? s.slice(0, n - 1) + "…" : s;
+var UNIT = { read: ["读取", "个文件"], search: ["搜索", "次"], edit: ["修改", "次文件"], run: ["运行", "条命令"], web: ["查阅", "个网页"] };
+var steps = (kind, n) => UNIT[kind] ? `${UNIT[kind][0]} ${n} ${UNIT[kind][1]}` : `执行 ${n} 步操作`;
+function toMessages(entries) {
+  const out = [];
+  let n = 0;
+  for (const [i, e] of entries.entries()) {
+    if (e.kind === "tool") {
+      const kind = describe(e.name ?? "", {}, "").kind;
+      const last = out.at(-1);
+      if (last?.role === "tool" && last.kind === kind) last.text = steps(kind, ++n);
+      else out.push({ role: "tool", kind, text: steps(kind, n = 1) });
+    } else if (e.kind === "error" && e.text) out.push({ role: "error", text: cut2(e.text.trim(), 1e3) });
+    else if (e.kind === "message" && e.text?.trim()) {
+      if (i === 0 && e.role === "user" && entries.length < LIMIT) continue;
+      out.push({ role: e.role === "user" ? "user" : "agent", text: cut2(e.text.trim(), 4e3) });
+    }
+  }
+  let size2 = 0;
+  const from = out.findLastIndex((m) => (size2 += m.text.length) > 3e4);
+  return out.slice(from + 1).slice(-40);
+}
+function turnOf(list) {
+  const t = list.slice(list.findLastIndex((m) => m.role === "user") + 1);
+  const said = t.findLast((m) => m.role === "agent")?.text ?? "";
+  const at = t.findLastIndex((m) => m.role === "error");
+  const error = at >= 0 && !t.slice(at + 1).some((m) => m.role === "agent") ? t[at].text : "";
+  return { said, error };
+}
+var read = /* @__PURE__ */ new WeakMap();
+function freshOf(run, entries) {
+  const key = (e) => `${e.kind}|${e.role ?? e.name ?? ""}|${(e.text ?? "").slice(0, 24)}`;
+  const cur = entries.map(key);
+  const old = read.get(run);
+  read.set(run, cur);
+  const seen = run.seen ?? 0;
+  run.seen = entries.length;
+  if (entries.length < LIMIT) return entries.slice(seen);
+  if (!old) return [];
+  for (let s = 0; s < old.length; s++) if (old.slice(s).every((k, i) => k === cur[i])) return entries.slice(old.length - s);
+  return entries;
+}
+function chatActivity(run, entries, at) {
+  const fresh = freshOf(run, entries).filter((e) => e.kind === "tool");
+  const last = entries.findLast((e) => e.kind === "tool" || e.kind === "message" && e.role === "assistant");
+  if (last) run.now = last.kind === "tool" ? nowOf(last.name ?? "") : cut2(plain(last.text ?? "").split("\n")[0], 120);
+  if (!fresh.length) return 0;
+  const minute = Math.floor(at / 6e4);
+  const slot = run.calls.at(-1);
+  if (slot && slot[0] === minute) slot[1] += fresh.length;
+  else run.calls.push([minute, fresh.length]);
+  run.calls = run.calls.filter(([m]) => m > minute - 12);
+  for (const e of fresh) {
+    const kind = describe(e.name ?? "", {}, "").kind;
+    const top = run.feed[0];
+    if (top && top.kind === kind && top.n && at - top.at < 3 * 6e4) Object.assign(top, { at, n: top.n + 1, text: steps(kind, top.n + 1) });
+    else pushFeed(run, { at, kind, n: 1, text: steps(kind, 1) });
+  }
+  return fresh.length;
+}
+var nowOf = (tool) => {
+  const kind = describe(tool, {}, "").kind;
+  return { read: "正在读取文件", search: "正在搜索内容", edit: "正在修改文件", run: "正在运行命令", web: "正在查阅网页" }[kind] ?? "正在处理";
+};
+
+// src/worker/cli.ts
+import { execFile } from "node:child_process";
+import path3 from "node:path";
+function find() {
+  const res = process.resourcesPath;
+  return res ? path3.join(res, "bin", process.platform === "win32" ? "orca.exe" : "orca") : void 0;
+}
+var failure = (message, code2) => Object.assign(new Error(message), { code: code2 });
+async function orcaCli(args, { timeout = 15e3, cwd } = {}) {
+  const bin = find();
+  if (!bin) throw failure("找不到 Orca 命令行", "no_cli");
+  const env = { ...process.env };
+  delete env.ELECTRON_RUN_AS_NODE;
+  const out = await new Promise(
+    (ok, fail) => execFile(bin, [...args, "--json"], { env, cwd, timeout, windowsHide: true, maxBuffer: 4 << 20 }, (e, stdout, stderr) => {
+      if (e && !stdout.trim()) fail(failure(stderr.trim() || e.message, e.code === "ENOENT" ? "no_cli" : void 0));
+      else ok(stdout);
+    })
+  );
+  const r = JSON.parse(out);
+  if (!r.ok) throw failure(r.error?.message ?? "命令执行失败", r.error?.code);
+  return r.result;
+}
+
+// src/worker/models.ts
+import { readFile as readFile2 } from "node:fs/promises";
+import os3 from "node:os";
+import path4 from "node:path";
+var SUPPORTED = /* @__PURE__ */ new Set(["codex", "claude"]);
+var ID = /^[\w.:/\-[\]]+$/;
+var MAX = 6;
+function codexDefault(toml) {
+  const top = toml.split(/^\s*\[/m)[0];
+  return /^\s*model\s*=\s*["']([^"']+)["']/m.exec(top)?.[1];
+}
+async function withModels(agents, ask, home = process.env.CODEX_HOME || path4.join(os3.homedir(), ".codex")) {
+  return Promise.all(
+    agents.map(async (a) => {
+      if (!a.installed || !SUPPORTED.has(a.id)) return a;
+      const got = await ask(a.id).catch(() => null);
+      const models = (got?.models ?? []).filter((m) => ID.test(m.id)).map((m) => ({ id: m.id, name: m.label ?? m.name ?? m.id }));
+      if (!models.length) return a;
+      const own = a.id === "codex" ? codexDefault(await readFile2(path4.join(home, "config.toml"), "utf8").catch(() => "")) : void 0;
+      return { ...a, models: models.slice(0, MAX), ...own && !models.some((m) => m.id === own) ? { badDefault: own } : {} };
+    })
+  );
+}
+var withModelArg = (command, model) => ID.test(model) && !/\s(?:--model|-m)[\s=]/.test(command) ? `${command} --model ${/[[\]]/.test(model) ? `"${model}"` : model}` : command;
 
 // src/worker/git.ts
 var git_exports = {};
@@ -153,19 +413,19 @@ __export(git_exports, {
   head: () => head,
   sinceBaseline: () => sinceBaseline
 });
-import { execFile } from "node:child_process";
-import { readFile, stat } from "node:fs/promises";
-import path2 from "node:path";
+import { execFile as execFile2 } from "node:child_process";
+import { readFile as readFile3, stat } from "node:fs/promises";
+import path5 from "node:path";
 var git = (cwd, ...args) => new Promise(
-  (ok, no) => execFile("git", ["-c", "core.quotepath=off", "--no-optional-locks", ...args], { cwd, windowsHide: true, timeout: 1e4, maxBuffer: 8 << 20, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }, (e, out) => e ? no(e) : ok(out))
+  (ok, no) => execFile2("git", ["-c", "core.quotepath=off", "--no-optional-locks", ...args], { cwd, windowsHide: true, timeout: 1e4, maxBuffer: 8 << 20, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }, (e, out) => e ? no(e) : ok(out))
 );
-var MAX = 200;
+var MAX2 = 200;
 var isOurs = (p) => p.startsWith(".orca/tasks/");
 async function lineCount(file) {
   try {
     const s = await stat(file);
     if (!s.isFile() || s.size > 1 << 20) return 0;
-    const t = await readFile(file);
+    const t = await readFile3(file);
     if (t.includes(0)) return 0;
     let n = 0;
     for (const b of t) if (b === 10) n++;
@@ -187,7 +447,7 @@ async function changes(root, base) {
       const p = rest.join("	");
       if (p && !isOurs(p)) out.push({ path: p, add: Number(add) || 0, del: Number(del) || 0 });
     }
-    for (const p of extra.split("\0").filter((x) => x && !isOurs(x)).slice(0, MAX)) out.push({ path: p, add: await lineCount(path2.join(top, p)), del: 0 });
+    for (const p of extra.split("\0").filter((x) => x && !isOurs(x)).slice(0, MAX2)) out.push({ path: p, add: await lineCount(path5.join(top, p)), del: 0 });
     return out;
   } catch {
     return null;
@@ -201,8 +461,8 @@ async function head(root) {
   }
 }
 var sig = (f) => `${f.add}/${f.del}`;
-var baselineOf = (list) => Object.fromEntries(list.slice(0, MAX).map((f) => [f.path, sig(f)]));
-var sinceBaseline = (list, baseline = {}) => list.filter((f) => baseline[f.path] !== sig(f)).slice(0, MAX);
+var baselineOf = (list) => Object.fromEntries(list.slice(0, MAX2).map((f) => [f.path, sig(f)]));
+var sinceBaseline = (list, baseline = {}) => list.filter((f) => baseline[f.path] !== sig(f)).slice(0, MAX2);
 
 // src/worker/screen.ts
 var FRAME = /^[\s─━│┃╭╮╰╯┌┐└┘├┤═║╔╗╚╝▔▁>❯›]*$/;
@@ -240,8 +500,23 @@ function lastMessage(lines, max = 600) {
   const s = out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
   return s.length > max ? "…" + s.slice(-max) : s;
 }
-var asksQuestion = (s) => /[?？]["'”’」）)]?\s*$/.test(s);
+var asksQuestion = (s) => {
+  const last = s.replace(/```[\s\S]*?(```|$)/g, "").trim().split(/\n\s*\n/).at(-1);
+  return /[?？]/.test(last.replace(/`[^`]*`|\]\([^)]*\)|https?:\S+/g, ""));
+};
 var commandMissing = (s) => /CommandNotFoundException|command not found|is not recognized as|不是内部或外部命令|无法将[“"'].+?[”"']项识别为|Unknown command:/.test(s.replace(/\n/g, ""));
+function errorLine(lines) {
+  const text = lines.map((x) => x.replace(/\s+$/, ""));
+  const at = text.findLastIndex((x) => /^\s*■\s/.test(x));
+  if (at < 0 || text.slice(at + 1).some((x) => MARK.test(x))) return "";
+  const out = [text[at].replace(/^\s*■\s+/, "")];
+  for (const x of text.slice(at + 1)) {
+    if (!x.trim() || /^\s*[>❯›]/.test(x)) break;
+    out.push(x.trim());
+  }
+  return out.join(" ").slice(0, 400);
+}
+var badModel = (s) => /model\b.*(?:not supported|not found|does not exist|no access|not have access)/i.test(s);
 
 // src/worker/service.ts
 var UserError = class extends Error {
@@ -256,9 +531,10 @@ var SETUP_WAIT = 10 * 6e4;
 var BOOT_WAIT = 2e4;
 var UNDO_FOR = 3e4;
 var ORPHAN_FOR = 1e4;
+var HALT_WAIT = 9e4;
 var isLocal = (hostId) => !hostId || hostId === "local";
 var textOf = (e) => String(e?.message ?? e);
-var cut2 = (s, n) => s.length > n ? s.slice(0, n - 1) + "…" : s;
+var cut3 = (s, n) => s.length > n ? s.slice(0, n - 1) + "…" : s;
 var Service = class {
   projects = [];
   workspaces = [];
@@ -282,11 +558,16 @@ var Service = class {
   waiters = /* @__PURE__ */ new Map();
   posting = /* @__PURE__ */ new Map();
   filing = /* @__PURE__ */ new Map();
+  readAt = /* @__PURE__ */ new Map();
+  reading = /* @__PURE__ */ new Map();
   edits = /* @__PURE__ */ new WeakMap();
   undos = /* @__PURE__ */ new Map();
   bar = "";
   ticking = false;
   metaJson = "";
+  lastFocus;
+  /** 正在由看板启动、需要指定模型的会话。新建工作树时还不知道工作区 */
+  launching = [];
   constructor(d) {
     this.d = d;
     this.now = d.now ?? Date.now;
@@ -316,11 +597,11 @@ var Service = class {
   async refresh() {
     const [p, w] = await Promise.all([this.call("project.list"), this.call("workspace.list")]);
     const hidden = new Set(p.projects.filter((x) => x.hidden).map((x) => x.id));
-    this.workspaces = w.workspaces.filter((x) => x.projectId && !hidden.has(x.projectId)).map((x) => ({ id: x.id, projectId: x.projectId, name: x.name, branch: x.branch ?? "", path: x.path, local: isLocal(x.hostId) }));
+    this.workspaces = w.workspaces.filter((x) => x.projectId && !hidden.has(x.projectId) && !(isLocal(x.hostId) && this.d.hides?.(x.path))).map((x) => ({ id: x.id, projectId: x.projectId, name: x.name, branch: x.branch ?? "", path: x.path, local: isLocal(x.hostId) }));
     const used = new Set(this.workspaces.map((x) => x.projectId));
     const seen = /* @__PURE__ */ new Set();
     this.projects = p.projects.filter((x) => used.has(x.id) && !seen.has(x.id) && seen.add(x.id)).map((x) => ({ id: x.id, name: x.name, git: x.kind === "git", local: isLocal(x.hostId) }));
-    if (!this.agentsAt || this.now() - this.agentsAt > 6e4) {
+    if (!this.agentsAt || this.now() - this.agentsAt > (this.agents.some((a) => a.installed) ? 5 * 6e4 : 15e3)) {
       this.agentsAt = this.now();
       this.agents = await (this.d.detect ?? detectAgents)();
     }
@@ -328,6 +609,15 @@ var Service = class {
     if (json === this.metaJson) return;
     this.metaJson = json;
     this.d.post("meta", this.meta());
+  }
+  /** 记住看板之外最近使用的工作区，新建任务时默认选中 */
+  onFocus(workspaceId) {
+    if (workspaceId && this.workspaces.some((w) => w.id === workspaceId)) this.lastFocus = workspaceId;
+  }
+  /** 任务新建的工作树换成它来源的工作区，新任务不应接着在别的任务里做 */
+  origin(id) {
+    const t = id && [...this.store.tasks.values()].find((t2) => t2.run?.workspaceId === id && t2.workspaceId !== id);
+    return t && this.workspaces.some((w) => w.id === t.workspaceId) ? t.workspaceId : id;
   }
   meta() {
     return { projects: this.projects, workspaces: this.workspaces, agents: this.agents, settings: this.store.settings };
@@ -340,7 +630,7 @@ var Service = class {
     return {
       ...this.meta(),
       tasks: tasks.map((t) => this.view(t)),
-      prefer: { workspaceId: ctx?.workspaceId, agent: last?.agent },
+      prefer: { workspaceId: [ctx?.workspaceId, this.lastFocus, last?.workspaceId].map((id) => this.origin(id)).find((id) => this.workspaces.some((w) => w.id === id)), agent: last?.agent, model: last?.model },
       ui: this.ui,
       readOnly: this.store.readOnly
     };
@@ -359,7 +649,8 @@ var Service = class {
         calls: r.calls,
         ask: r.ask,
         interactive: r.interactive,
-        hasSession: !!r.sessionId && RESUMABLE.has(t.agent),
+        chat: !!r.chat,
+        hasSession: !!r.chat || !!r.sessionId && RESUMABLE.has(t.agent),
         hasTerminal: !!r.terminalId
       }
     };
@@ -372,6 +663,7 @@ var Service = class {
       files: r?.files ?? [],
       filesNote: r && !r.local ? "远程工作区暂不支持统计文件变更。" : void 0,
       term: r?.term ?? "",
+      messages: r?.messages,
       result: r?.result
     };
   }
@@ -407,13 +699,14 @@ var Service = class {
   async updateBar(force = false) {
     const live = [...this.store.tasks.values()].filter((t) => !t.archivedAt);
     const run = live.filter((t) => t.status === "running").length;
-    const wait = live.filter((t) => t.status === "pending").length;
-    const key = `${run}/${wait}`;
+    const wait2 = live.filter((t) => t.status === "pending").length;
+    const key = `${run}/${wait2}`;
     if (!force && key === this.bar) return;
     this.bar = key;
     try {
-      await this.call("statusBar.update", { id: "running", text: run ? `${run} 进行中` : "任务看板", tooltip: run ? `${run} 项任务正在执行，点击打开任务看板` : "打开任务看板" });
-      await this.call("statusBar.update", { id: "attention", text: `${wait} 待处理`, tooltip: `${wait} 项任务等你处理`, visible: wait > 0 });
+      const entry = await this.d.entry?.(run, wait2).catch((e) => void this.log("入口更新失败：" + textOf(e))) ?? false;
+      await this.call("statusBar.update", { id: "running", visible: run > 0 || !entry, text: run ? `${run} 进行中` : "任务看板", tooltip: run ? `${run} 项任务正在执行，点击打开任务看板` : "打开任务看板" });
+      await this.call("statusBar.update", { id: "attention", text: `${wait2} 待处理`, tooltip: `${wait2} 项任务等你处理`, visible: wait2 > 0 });
     } catch (e) {
       this.log("状态栏更新失败：" + textOf(e));
     }
@@ -425,7 +718,7 @@ var Service = class {
     if (!title) throw new UserError("请填写任务名称", "invalid_params");
     const old = v.id ? this.need(v.id) : void 0;
     const accept = (v.accept ?? []).filter((a) => a?.text?.trim()).slice(0, 30).map((a) => ({ text: a.text.trim().slice(0, 300), done: !!a.done }));
-    const common = { title, desc: String(v.desc ?? "").trim().slice(0, 2e4), accept, priority: v.priority, start: v.start || void 0, due: v.due || void 0 };
+    const common = { title, desc: String(v.desc ?? "").trim().slice(0, 2e4), accept, priority: v.priority, model: v.model || void 0, start: v.start || void 0, due: v.due || void 0 };
     if (old && old.status !== "todo") return { task: this.view(this.touch(Object.assign(old, common))) };
     if (!this.workspaces.some((w2) => w2.id === v.workspaceId)) await this.refresh().catch(() => {
     });
@@ -466,12 +759,23 @@ var Service = class {
       this.busy.delete(id);
     }
   }
-  prompt(t) {
+  /** 交给 Agent 的任务说明 */
+  brief(t) {
     const parts = [t.title];
     if (t.desc) parts.push(t.desc);
     if (t.accept.length) parts.push("验收标准：\n" + t.accept.map((a, i) => `${i + 1}. ${a.text}`).join("\n"));
     parts.push("完成后请用几句话说明改了什么、怎么验证的。如果需要我做决定，请直接提问并等待我的回复。");
     return parts.join("\n\n");
+  }
+  /** 部分 Agent 的终端每遇换行就提交一次，合成一行才能保证是同一条消息 */
+  prompt(t) {
+    return this.brief(t).split(/\r?\n/).map((x) => x.trim()).filter(Boolean).join(" ⏎ ");
+  }
+  /** 启动前由钩子调用，为看板启动的会话加上选定的模型 */
+  launchCommand(e) {
+    this.launching = this.launching.filter((x) => this.now() - x.at < SETUP_WAIT);
+    const i = this.launching.findIndex((x) => x.agent === e.agent && (x.workspaceId ? x.workspaceId === e.workspaceId : !this.workspaces.some((w) => w.id === e.workspaceId)));
+    return i < 0 ? void 0 : withModelArg(e.command, this.launching.splice(i, 1)[0].model);
   }
   run(id, mode, focus) {
     return this.exclusive(id, async () => {
@@ -481,7 +785,7 @@ var Service = class {
       const w = this.workspaces.find((x) => x.id === t.workspaceId);
       if (!w) throw new UserError(t.status === "todo" ? "工作区已经不存在，请编辑任务重新选择" : "工作区已经不存在，可以移回「未开始」后重新选择");
       if (mode === "new" && !this.projects.find((p) => p.id === w.projectId)?.git) throw new UserError("这个项目不是 Git 仓库，不能新建工作树");
-      if (t.run?.terminalId) await this.call("terminal.close", { terminalId: t.run.terminalId }).catch(() => {
+      if (t.run?.terminalId) await this.closeTerminal(t.run.terminalId).catch(() => {
       });
       const name = agentName(t.agent);
       const run = {
@@ -497,12 +801,21 @@ var Service = class {
         feed: [],
         files: []
       };
+      let launch;
       try {
         if (mode === "here") {
           if (w.local) {
             run.base = await this.git.head(w.path);
             run.baseline = this.git.baselineOf(await this.git.changes(w.path, run.base) ?? []);
           }
+        }
+        const chat = await this.openChat(t, w, mode, focus);
+        if (!chat && t.model) this.launching.push(launch = { at: this.now(), agent: t.agent, model: t.model, workspaceId: mode === "here" ? w.id : void 0 });
+        if (chat) {
+          run.chat = chat.chat;
+          run.terminalId = chat.terminalId;
+          if (chat.path) await this.place(run, (x) => samePath(x.path, chat.path));
+        } else if (mode === "here") {
           run.terminalId = (await this.call("agent.launch", { workspaceId: w.id, agent: t.agent, prompt: this.prompt(t) })).terminalId;
         } else {
           const made = await this.call("workspace.create", {
@@ -515,15 +828,10 @@ var Service = class {
           run.workspaceId = made.workspaceId;
           run.terminalId = made.terminalId;
           if (!made.terminalId) run.confirmBy = this.now() + SETUP_WAIT;
-          await this.refresh().catch(() => {
-          });
-          const nw = this.workspaces.find((x) => x.id === made.workspaceId);
-          if (nw) {
-            Object.assign(run, { branch: nw.branch, path: nw.path, local: nw.local });
-            if (nw.local) run.base = await this.git.head(nw.path);
-          }
+          await this.place(run, (x) => x.id === made.workspaceId);
         }
       } catch (e) {
+        this.launching = this.launching.filter((x) => x !== launch);
         throw new UserError(`${name} 启动失败：${textOf(e)}`);
       }
       run.startedAt = this.now();
@@ -533,19 +841,52 @@ var Service = class {
       this.worked.delete(id);
       this.touch(t);
       this.replay();
-      if (focus && run.terminalId) await this.call("terminal.focus", { terminalId: run.terminalId }).catch(() => {
+      if (run.chat) void this.d.chat.rename(run.chat, `${code(t)} ${t.title}`.slice(0, 80)).catch((e) => this.log("会话改名失败：" + textOf(e)));
+      else if (focus && run.terminalId) await this.call("terminal.focus", { terminalId: run.terminalId }).catch(() => {
       });
       return this.view(t);
     });
+  }
+  /** 优先用聊天会话执行。远程工作区和不支持聊天的 Agent 返回空，改用终端 */
+  async openChat(t, w, mode, show) {
+    if (!this.d.chat || !w.local) return void 0;
+    const o = { agent: t.agent, model: t.model, prompt: this.brief(t), show };
+    try {
+      return mode === "here" ? await this.d.chat.start({ ...o, workspaceId: w.id }) : await this.d.chat.create({ ...o, cwd: w.path, name: code(t).toLowerCase(), base: w.branch || void 0 });
+    } catch (e) {
+      if (!(e instanceof NoChat)) throw e;
+      this.log("改用终端执行：" + e.message);
+      return void 0;
+    }
+  }
+  /** 新建工作树后记录它的位置 */
+  async place(run, is) {
+    await this.refresh().catch(() => {
+    });
+    const w = this.workspaces.find(is);
+    if (!w) return;
+    Object.assign(run, { workspaceId: w.id, branch: w.branch, path: w.path, local: w.local });
+    if (w.local) run.base = await this.git.head(w.path);
   }
   stop(id) {
     return this.exclusive(id, async () => {
       const t = this.need(id);
       const r = t.run;
       if (!r || t.status !== "running" && t.status !== "pending") throw new UserError("任务没有在执行", "conflict");
+      if (r.chat) {
+        const live = t.status === "running";
+        if (live)
+          await this.d.chat.send(r.chat, "立即停止，不要再执行任何操作，也不要继续这个任务。", true).catch((e) => {
+            throw new UserError("停止失败：" + textOf(e));
+          });
+        if (live) r.halt = this.now() + HALT_WAIT;
+        this.pend(t, "stopped", "已让 Agent 停下，会话仍然保留。请检查已经写入的改动，再决定继续会话、重新执行或标记完成。", { kind: "stop", text: "你停止了执行" });
+        void this.collectFiles(t);
+        return this.view(t);
+      }
       await this.tail(id);
       if (r.terminalId) {
-        await this.call("terminal.close", { terminalId: r.terminalId }).catch((e) => {
+        await this.closeTerminal(r.terminalId).catch((e) => {
           if (!/no live terminal|no terminal/i.test(textOf(e))) throw new UserError("停止失败：" + textOf(e));
         });
         this.open.delete(r.terminalId);
@@ -556,24 +897,47 @@ var Service = class {
       return this.view(t);
     });
   }
+  async closeTerminal(terminalId) {
+    await this.call("terminal.close", { terminalId }).catch((e) => {
+      if (!this.d.chat) throw e;
+      return this.d.chat.closeTerminal(terminalId);
+    });
+  }
   async reply(id, text) {
     const msg = String(text ?? "").trim().slice(0, 1e4);
     if (!msg) throw new UserError("请填写内容", "invalid_params");
     return this.exclusive(id, async () => {
       const t = this.need(id);
       const r = t.run;
-      if (!r || t.status !== "pending") throw new UserError("任务当前不能回复", "conflict");
-      if (r.interactive || t.reason === "permission") throw new UserError("这一步需要在终端里选择");
-      if (!await this.isLive(r)) await this.revive(t);
-      await this.call("terminal.sendText", { terminalId: r.terminalId, text: msg, enter: true }).catch((e) => {
-        throw new UserError("发送失败：" + textOf(e));
-      });
+      const open = t.status === "pending" || !!r?.chat && t.status !== "todo" && !t.archivedAt;
+      if (!r || !open) throw new UserError("任务当前不能回复", "conflict");
+      if (r.interactive || t.reason === "permission") throw new UserError(`这一步需要在${r.chat ? "会话" : "终端"}里选择`);
+      if (!r.chat && !await this.isLive(r)) await this.revive(t);
+      const live = t.status === "running";
       const now = this.now();
-      Object.assign(r, { endedAt: void 0, seenWorking: false, confirmBy: now + START_WAIT, now: "正在处理你的回复", ask: void 0 });
-      pushFeed(r, { at: now, kind: "reply", text: "你回复了 Agent", detail: cut2(msg, 160) });
-      Object.assign(t, { status: "running", reason: void 0 });
-      this.grace.set(id, now + 8e3);
+      const old = { status: t.status, reason: t.reason, doneAt: t.doneAt, run: structuredClone(r) };
+      r.halt = void 0;
+      if (r.chat) r.messages = [...r.messages ?? [], { role: "user", text: cut3(msg, 4e3) }];
+      pushFeed(r, { at: now, kind: "reply", text: live ? "你补充了要求" : "你回复了 Agent", detail: cut3(msg, 160) });
+      if (!live) {
+        Object.assign(r, { endedAt: void 0, seenWorking: false, confirmBy: now + START_WAIT, now: "正在处理你的回复", ask: void 0 });
+        Object.assign(t, { status: "running", reason: void 0, doneAt: void 0 });
+        this.grace.set(id, now + 8e3);
+      }
       this.touch(t);
+      try {
+        await (r.chat ? this.d.chat.send(r.chat, msg, live) : this.call("terminal.sendText", { terminalId: r.terminalId, text: msg, enter: true }));
+      } catch (e) {
+        if (t.run === r) {
+          const { run, ...rest } = old;
+          for (const k of Object.keys(r)) delete r[k];
+          Object.assign(r, run);
+          Object.assign(t, rest);
+          this.touch(t);
+        }
+        throw new UserError("发送失败：" + textOf(e));
+      }
+      if (live) this.queueChat(t);
       return this.view(t);
     });
   }
@@ -613,6 +977,10 @@ var Service = class {
     const t = this.need(id);
     const r = t.run;
     if (!r) throw new UserError("任务还没有执行过");
+    if (r.chat) {
+      await this.call("workspace.open", { workspaceId: r.workspaceId });
+      return null;
+    }
     const show = () => this.call("terminal.focus", { terminalId: r.terminalId });
     if (r.terminalId)
       try {
@@ -635,6 +1003,7 @@ var Service = class {
   /** 读取最新终端输出。终端已关闭时返回最后一次快照 */
   async tail(id) {
     const r = this.need(id).run;
+    if (r?.chat) return (await this.readChat(this.need(id))).messages ?? [];
     if (!r?.terminalId) return r?.term ?? "";
     try {
       const { lines } = await this.call("terminal.read", { terminalId: r.terminalId, maxLines: 200 });
@@ -667,7 +1036,7 @@ var Service = class {
       const now = this.now();
       t.run ??= { workspaceId: t.workspaceId, branch: t.branch, path: t.path, local: true, startedAt: now, seenWorking: false, now: "", calls: [], feed: [], files: [] };
       t.run.endedAt ??= now;
-      pushFeed(t.run, { at: now, kind: "done", text: t.run.sessionId || t.run.terminalId ? "验收通过" : "手动标记完成" });
+      pushFeed(t.run, { at: now, kind: "done", text: t.run.chat || t.run.sessionId || t.run.terminalId ? "验收通过" : "手动标记完成" });
       Object.assign(t, { status: "done", reason: void 0, doneAt: now });
     });
   }
@@ -686,6 +1055,7 @@ var Service = class {
     t.archivedAt = this.now();
     if (!t.run) return;
     t.run.term = void 0;
+    t.run.messages = t.run.messages?.slice(-6).map((m) => ({ ...m, text: cut3(m.text, 800) }));
     t.run.baseline = void 0;
     t.run.feed = t.run.feed.slice(0, 12).map(({ names: _, ...f }) => f);
     t.run.files = t.run.files.slice(0, 50);
@@ -732,7 +1102,7 @@ var Service = class {
   }
   match(e) {
     const list = this.tracked();
-    const t = list.find((x) => e.sessionId && x.run.sessionId === e.sessionId) ?? list.find((x) => e.terminalId && x.run.terminalId === e.terminalId) ?? list.find((x) => e.workspaceListId && !x.run.terminalId && x.run.confirmBy && x.run.workspaceId === e.workspaceListId && x.run.workspaceId !== x.workspaceId);
+    const t = list.find((x) => x.run.chat && e.paneKey?.includes(x.run.chat)) ?? list.find((x) => e.sessionId && x.run.sessionId === e.sessionId) ?? list.find((x) => e.terminalId && x.run.terminalId === e.terminalId) ?? list.find((x) => e.workspaceListId && !x.run.terminalId && !x.run.chat && x.run.confirmBy && x.run.workspaceId === e.workspaceListId && x.run.workspaceId !== x.workspaceId);
     if (!t) return void 0;
     const r = t.run;
     if (e.terminalId) r.terminalId = e.terminalId;
@@ -765,10 +1135,16 @@ var Service = class {
   apply(t, state, outcome) {
     const r = t.run;
     this.missing.delete(t.id);
-    if (state === "working") return this.onWorking(t, r);
+    if (state === "working") {
+      if (r.halt && this.now() < r.halt) return;
+      if (r.chat) this.queueChat(t);
+      return this.onWorking(t, r);
+    }
     if (state !== "done") return this.onWaiting(t, r);
+    r.halt = void 0;
     if (r.terminalId) this.open.delete(r.terminalId);
     if (!r.seenWorking) {
+      if (r.chat && t.status === "running") return void this.finish(t);
       if (t.status === "pending" && t.reason === "start") {
         Object.assign(t, { status: "running", reason: void 0 });
         Object.assign(r, { ask: void 0, endedAt: void 0, confirmBy: this.now() + START_WAIT, now: "Agent 已就绪，正在读取任务" });
@@ -779,7 +1155,10 @@ var Service = class {
       }
       return;
     }
-    if (t.status === "pending" && !r.interactive && t.reason !== "permission") return;
+    if (t.status === "pending" && !r.interactive && t.reason !== "permission") {
+      if (r.chat) this.queueChat(t);
+      return;
+    }
     void this.finish(t, outcome === "failure" ? "failed" : outcome === "interruption" || outcome === "cancellation" ? "stopped" : void 0);
   }
   onWorking(t, r) {
@@ -788,11 +1167,12 @@ var Service = class {
     r.confirmBy = void 0;
     r.seenWorking = true;
     if (t.status === "pending") {
-      const how = { permission: "你在终端里处理了请求", start: "Agent 已启动" };
+      const at = r.chat ? "会话" : "终端";
+      const how = { permission: `你在${at}里处理了请求`, start: "Agent 已启动" };
       pushFeed(r, {
         at: this.now(),
         kind: t.reason === "start" ? "start" : "reply",
-        text: r.interactive ? "你在终端里回答了问题" : how[t.reason] ?? "你在终端里继续了会话"
+        text: r.interactive ? `你在${at}里回答了问题` : how[t.reason] ?? `你在${at}里继续了工作`
       });
       Object.assign(r, { endedAt: void 0, ask: void 0, interactive: void 0, now: "正在思考" });
       Object.assign(t, { status: "running", reason: void 0 });
@@ -810,7 +1190,7 @@ var Service = class {
     r.confirmBy = void 0;
     r.seenWorking = true;
     const asking = !!call && kindOf(call.tool) === "ask";
-    const text = asking ? questionText(call.tool, call.input) : permissionText(call?.tool, call?.input, r.path);
+    const text = asking ? questionText(call.tool, call.input) : r.chat ? `${agentName(t.agent)} 在等你确认一项请求，请到会话里处理。` : permissionText(call?.tool, call?.input, r.path);
     if (t.status === "pending" && r.ask === text) return;
     r.interactive = asking || void 0;
     this.pend(t, asking ? "question" : "permission", text, {
@@ -837,22 +1217,57 @@ var Service = class {
     this.grace.set(t.id, at + 5e3);
     await this.sleep(800);
     let msg = "";
-    if (r.terminalId)
+    let error = "";
+    if (r.chat) {
+      const m = await this.readChat(t, true);
+      ({ said: msg, error } = turnOf(m.messages ?? []));
+      if (!r.seenWorking && !error) return;
+    } else if (r.terminalId)
       try {
         const { lines } = await this.call("terminal.read", { terminalId: r.terminalId, maxLines: 400 });
         r.term = cleanScreen(lines) || r.term;
         msg = lastMessage(lines);
+        error = errorLine(lines);
       } catch {
       }
     const waiting = t.status === "pending" && (r.interactive || t.reason === "permission");
     if (t.run !== r || t.status !== "running" && !waiting || (this.worked.get(t.id) ?? 0) > at) return;
     r.result = msg || r.result;
     r.interactive = void 0;
-    if (forced === "failed") this.pend(t, "failed", msg || "Agent 报告执行失败，请查看终端输出。", { kind: "fail", text: "执行失败" });
+    if (error) {
+      const how = badModel(error) || /selected model/i.test(error) ? `${t.model ?? "默认模型"} 不可用，请编辑任务换一个模型，再重新执行。` : "";
+      this.pend(t, "failed", [how, error].filter(Boolean).join("\n"), { kind: "fail", text: "执行失败" });
+    } else if (forced === "failed") this.pend(t, "failed", msg || `Agent 报告执行失败，请查看${r.chat ? "会话" : "终端输出"}。`, { kind: "fail", text: "执行失败" });
     else if (forced === "stopped") this.pend(t, "stopped", "执行被中断，会话仍然保留，可以继续。", { kind: "stop", text: "执行被中断" });
     else if (asksQuestion(msg)) this.pend(t, "question", msg, { kind: "ask", text: "等你确认" });
     else this.pend(t, "review", msg || "本轮执行已结束，请检查结果。", { kind: "done", text: "本轮执行结束" });
     void this.collectFiles(t);
+  }
+  /* ---------- 聊天内容 ---------- */
+  /** 执行期间的状态事件很密，间隔读取即可 */
+  queueChat(t) {
+    if (this.reading.has(t.id)) return;
+    this.reading.set(
+      t.id,
+      setTimeout(() => {
+        this.reading.delete(t.id);
+        void this.readChat(t);
+      }, 2500 * this.pace)
+    );
+  }
+  async readChat(t, done = false) {
+    const r = t.run;
+    this.readAt.set(t.id, this.now());
+    const entries = await this.d.chat.read(r.chat).catch(() => void 0);
+    if (!entries || t.run !== r) return r;
+    const before = JSON.stringify([r.messages, r.now]);
+    const now = r.now;
+    const n = chatActivity(r, entries, this.now());
+    if (done || t.status !== "running") r.now = now;
+    r.messages = toMessages(entries);
+    if (n) this.queueFiles(t);
+    if (JSON.stringify([r.messages, r.now]) !== before) this.touch(t, true);
+    return r;
   }
   onTool(phase, e) {
     const id = e.terminalId;
@@ -895,7 +1310,7 @@ var Service = class {
     const r = t.run;
     if (!r?.local) return;
     const all = await this.git.changes(r.path, r.base);
-    const files = all ? this.git.sinceBaseline(all, r.baseline) : [...this.edits.get(r) ?? []].map((path4) => ({ path: path4, add: -1, del: -1 }));
+    const files = all ? this.git.sinceBaseline(all, r.baseline) : [...this.edits.get(r) ?? []].map((path7) => ({ path: path7, add: -1, del: -1 }));
     if (t.run !== r || t.archivedAt || JSON.stringify(files) === JSON.stringify(r.files)) return;
     r.files = files;
     this.touch(t, true);
@@ -908,6 +1323,8 @@ var Service = class {
     try {
       await this.checkStart();
       await this.reconcile();
+      for (const t of this.tracked())
+        if (t.run.chat && t.status === "running" && this.now() - (this.readAt.get(t.id) ?? 0) > 1e4) await this.readChat(t);
       this.store.retry();
     } catch (e) {
       this.log("对账失败：" + textOf(e));
@@ -923,13 +1340,17 @@ var Service = class {
       if (!late && (this.busy.has(t.id) || this.now() - r.startedAt < 3e3 || !r.now.startsWith("正在启动"))) continue;
       await this.tail(t.id);
       if (!r.confirmBy || t.status !== "running") continue;
+      if (r.chat && turnOf(r.messages ?? []).error) {
+        void this.finish(t);
+        continue;
+      }
       if (commandMissing(r.term ?? "")) {
         this.pend(t, "failed", `这台电脑上没有 ${agentName(t.agent)} 的命令。请先安装并登录，再重新执行。`, { kind: "fail", text: "没有找到命令" });
         continue;
       }
       if (!late) continue;
       const replied = r.feed[0]?.kind === "reply";
-      const text = `${replied ? "回复发出后" : "启动后"}没有收到 ${agentName(t.agent)} 的响应。可能还没有安装或登录，也可能需要在终端里确认目录授权。`;
+      const text = `${replied ? "回复发出后" : "启动后"}没有收到 ${agentName(t.agent)} 的响应。可能还没有安装或登录，也可能需要在${r.chat ? "会话" : "终端"}里确认目录授权。`;
       this.pend(t, "start", text, { kind: "fail", text: "没有收到响应" });
     }
   }
@@ -937,7 +1358,7 @@ var Service = class {
     const settled = ["stopped", "lost", "failed", "start"];
     const groups = /* @__PURE__ */ new Map();
     for (const t of this.tracked()) {
-      if (this.busy.has(t.id) || t.status === "pending" && (!t.run.terminalId || settled.includes(t.reason))) continue;
+      if (this.busy.has(t.id) || t.status === "pending" && (!t.run.terminalId && !t.run.chat || settled.includes(t.reason))) continue;
       const key = t.run.workspaceId;
       groups.set(key, [...groups.get(key) ?? [], t]);
     }
@@ -977,7 +1398,7 @@ var Service = class {
     const terminals = await this.call("terminal.list", { workspaceId }).then((x) => x.terminals, () => []);
     const exists = !!r.terminalId && terminals.some((x) => x.id === r.terminalId);
     if (t.status === "pending" && !r.interactive && t.reason !== "permission") {
-      if (exists) return;
+      if (exists || r.chat) return;
       r.terminalId = void 0;
       this.touch(t, true);
       return;
@@ -988,7 +1409,10 @@ var Service = class {
     } else {
       r.terminalId = void 0;
       if (old) this.pend(t, "lost", "Orca 重启后没有找到原来的会话，已经写入的改动还在。可以继续会话，或者重新执行。", { kind: "stop", text: "会话已断开" });
-      else this.pend(t, "stopped", "终端已经关闭，执行随之中断。已经写入的改动还在。", { kind: "stop", text: "终端已关闭" });
+      else {
+        const what = r.chat ? "会话" : "终端";
+        this.pend(t, "stopped", `${what}已经关闭，执行随之中断。已经写入的改动还在。`, { kind: "stop", text: `${what}已关闭` });
+      }
     }
     void this.collectFiles(t);
   }
@@ -1156,7 +1580,7 @@ var Store = class {
 };
 
 // src/worker/index.ts
-var BOARD = "任务看板";
+var BOARD2 = "任务看板";
 var timers = [];
 var store;
 async function activate(orca) {
@@ -1180,8 +1604,21 @@ async function activate(orca) {
     log(m);
     post("notice", m);
   });
-  const s = new Service({ host, store, log, post });
-  const ready = s.init();
+  const center = new Center({ host, kv, log, cli: orcaCli });
+  const s = new Service({
+    host,
+    store,
+    log,
+    post,
+    chat: chatApi(orcaCli),
+    detect: async () => withModels(await detectAgents(() => orcaCli(["agent", "installed"])), (id) => orcaCli(["agent", "models", "--agent", id])),
+    hides: center.owns,
+    entry: async (running, pending) => {
+      await center.status(running, pending);
+      return !!center.id;
+    }
+  });
+  const ready = center.init().catch((e) => log("添加任务中心失败：" + e.message)).then(() => s.init());
   ready.catch((e) => log("启动失败：" + e.message));
   const on = (name, fn) => orca.panels.handle(name, async (input) => {
     await ready;
@@ -1216,6 +1653,13 @@ async function activate(orca) {
   });
   orca.events.on("workspace.created", changed);
   orca.events.on("workspace.removed", changed);
+  orca.events.on(
+    "workspace.changed",
+    ({ context }) => void ready.then(() => {
+      s.onFocus(context?.workspaceId);
+      return center.onFocus(context);
+    }).catch((e) => log("打开看板失败：" + e.message))
+  );
   orca.hooks.on("agent.tool.before", (e, next) => {
     void ready.then(() => s.onTool("before", e)).catch(() => {
     });
@@ -1226,23 +1670,37 @@ async function activate(orca) {
     });
     return next(e);
   });
+  orca.hooks.on("agent.launch.before", (e, next) => {
+    const command = s.launchCommand(e);
+    return next(command ? { ...e, command } : e);
+  });
   orca.commands.register("open", () => openBoard());
   async function openBoard() {
+    try {
+      await center.open();
+      void s.updateBar(true);
+      return void 0;
+    } catch (e) {
+      log("任务中心打开失败，改为在当前工作区打开：" + e.message);
+      return openHere();
+    }
+  }
+  async function openHere() {
     const ctx = await orca.host.call("workspace.readContext", {}).catch(() => null);
     const { workspaces } = await orca.host.call("workspace.list", {});
     const local = workspaces.filter((w) => !w.hostId || w.hostId === "local");
     const cur = local.find((w) => w.id === ctx?.workspaceId);
-    const order = [...cur ? [cur] : [], ...local.filter((w) => w !== cur)];
-    if (!order.length) return "请先在 Orca 中添加一个本机项目，再打开任务看板";
+    const order2 = [...cur ? [cur] : [], ...local.filter((w) => w !== cur)];
+    if (!order2.length) return "请先在 Orca 中添加一个本机项目，再打开任务看板";
     let error = "";
-    for (const w of order.slice(0, 5)) {
+    for (const w of order2.slice(0, 5)) {
       try {
-        const dir = path3.join(w.path, ".orca", "tasks");
-        await mkdir(dir, { recursive: true });
-        await keep(path3.join(dir, ".gitignore"), "*\n");
-        await keep(path3.join(dir, BOARD), "这个文件用于在 Orca 中打开任务看板，任务数据不保存在这里。\n");
+        const dir = path6.join(w.path, ".orca", "tasks");
+        await mkdir2(dir, { recursive: true });
+        await keep(path6.join(dir, ".gitignore"), "*\n");
+        await keep(path6.join(dir, BOARD2), "这个文件用于在 Orca 中打开任务看板，任务数据不保存在这里。\n");
         if (w !== cur) await orca.host.call("workspace.open", { workspaceId: w.id });
-        await orca.host.call("editor.open", { workspaceId: w.id, path: `.orca/tasks/${BOARD}` });
+        await orca.host.call("editor.open", { workspaceId: w.id, path: `.orca/tasks/${BOARD2}` });
         return void 0;
       } catch (e) {
         error = e.message;
@@ -1254,8 +1712,8 @@ async function activate(orca) {
   timers = [setInterval(() => void s.tick(), 5e3), setInterval(() => s.sweep(), 36e5)];
 }
 async function keep(file, text) {
-  const old = await readFile2(file, "utf8").catch(() => null);
-  if (old !== text) await writeFile(file, text);
+  const old = await readFile4(file, "utf8").catch(() => null);
+  if (old !== text) await writeFile2(file, text);
 }
 async function deactivate() {
   timers.forEach(clearInterval);

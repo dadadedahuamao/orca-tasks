@@ -1,12 +1,12 @@
 // 任务表单与对话框
 import type { ComponentChildren } from 'preact'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
-import type { TaskInput, TaskView } from '../shared/types.ts'
+import type { TaskDetail, TaskInput, TaskView } from '../shared/types.ts'
 import { addDays, code, dayKey, md, monday, pad, range } from '../shared/util.ts'
 import type { Actions } from './app.tsx'
-import { agentOptions, type Anchor, AgentMark, Check, Icon, Modal, Picker, Pop, Portal, Prio, PRIORITIES, projectOptions, rectOf } from './base.tsx'
-import { Term } from './drawer.tsx'
-import { agentOf, db, defaultAgent, defaultProject, env, placeOf, projectName, wsIn, wsLabel, wsOf } from './env.ts'
+import { agentChoices, type Anchor, AgentMark, Check, choiceOf, choose, Icon, Modal, Picker, Pop, Portal, Prio, PRIORITIES, projectOptions, rectOf } from './base.tsx'
+import { Talk, Term } from './drawer.tsx'
+import { agentLabel, agentOf, db, defaultAgent, defaultModel, defaultProject, env, placeOf, projectName, wsIn, wsLabel, wsOf } from './env.ts'
 
 /** 表单内容，line 是还没有按回车确认的验收标准 */
 export type Draft = TaskInput & { line?: string }
@@ -69,10 +69,11 @@ const grow = (el: HTMLElement) => {
 }
 export const blank = (): Draft => {
   const projectId = defaultProject()
-  return { title: '', desc: '', accept: [], projectId, workspaceId: wsIn(projectId), agent: defaultAgent(), priority: 'normal', worktree: false }
+  const agent = defaultAgent()
+  return { title: '', desc: '', accept: [], projectId, workspaceId: wsIn(projectId), agent, model: defaultModel(agent), priority: 'normal', worktree: false }
 }
 export const inputOf = (t: TaskView): Draft => ({
-  id: t.id, title: t.title, desc: t.desc, accept: t.accept, projectId: t.projectId, workspaceId: t.workspaceId, agent: t.agent, priority: t.priority, worktree: t.worktree, start: t.start, due: t.due
+  id: t.id, title: t.title, desc: t.desc, accept: t.accept, projectId: t.projectId, workspaceId: t.workspaceId, agent: t.agent, model: t.model, priority: t.priority, worktree: t.worktree, start: t.start, due: t.due
 })
 
 export function TaskForm({ t, init, schedule, x }: { t?: TaskView; init?: Partial<Draft>; schedule?: boolean; x: Actions }) {
@@ -177,7 +178,7 @@ export function TaskForm({ t, init, schedule, x }: { t?: TaskView; init?: Partia
         </div>
         <div class="fld">
           <span class="lb">Agent</span>
-          <Picker label="Agent" disabled={locked} value={v.agent} onChange={(id) => up({ agent: id })} options={agentOptions()} />
+          <Picker label="Agent" disabled={locked && !agentOf(v.agent).models} value={choiceOf(v)} onChange={(id) => up(choose(id))} options={keep(agentChoices(locked ? v.agent : undefined), choiceOf(v), { id: choiceOf(v), name: agentLabel(v), mark: <AgentMark id={v.agent} name={v.agent} /> })} />
         </div>
         <div class="fld">
           <span class="lb">优先级</span>
@@ -259,13 +260,15 @@ export function RunModal({ t, all, x }: { t: TaskView; all: TaskView[]; x: Actio
       ? `没有在这台电脑上找到 ${a.name}。如果还没有安装，请先安装并登录。`
       : busy
         ? `这个工作区已有 ${busy} 个任务在执行，同时修改容易互相覆盖，建议新建工作树。`
-        : t.status === 'pending' && t.run?.hasTerminal
-          ? '重新执行会关闭原来的终端，并从头开始一次新的会话。'
-          : ''
+        : t.status === 'pending' && t.run?.chat
+          ? '重新执行会从头开始一次新的会话，原来的会话仍然保留。'
+          : t.status === 'pending' && t.run?.hasTerminal
+            ? '重新执行会关闭原来的终端，并从头开始一次新的会话。'
+            : ''
   const foot = (
     <>
       <Check on={focus} onClick={() => setFocus(!focus)}>
-        启动后打开终端
+        启动后打开会话
       </Check>
       <span class="grow" />
       <button class="btn" onClick={x.closeModal}>
@@ -294,7 +297,7 @@ export function RunModal({ t, all, x }: { t: TaskView; all: TaskView[]; x: Actio
         </KV>
         <KV name="Agent">
           <AgentMark id={a.id} name={a.name} />
-          {a.name}
+          <span class="trunc">{agentLabel(t)}</span>
         </KV>
       </div>
       <div class="radio" role="radiogroup" aria-label="执行位置">
@@ -325,6 +328,7 @@ export const CONFIRM: Record<ConfirmType, { title: string; text: string; ok: str
   restore: { title: '恢复任务', text: '任务会重新显示在「已完成」列，保留原来的执行记录。', ok: '恢复到看板', cls: 'primary' },
   delete: { title: '删除任务', text: '任务和它的执行记录会被永久删除，无法恢复。项目文件、工作树和原有会话不受影响。', ok: '删除任务', cls: 'danger-fill' }
 }
+const STOP_CHAT = '会让 Agent 停下当前工作，会话仍然保留。已经写入的文件改动不会撤回，任务移到「待处理」等你检查。'
 export function Confirm({ type, t, x }: { type: ConfirmType; t: TaskView; x: Actions }) {
   const c = CONFIRM[type]
   const foot = (
@@ -343,7 +347,7 @@ export function Confirm({ type, t, x }: { type: ConfirmType; t: TaskView; x: Act
       <p style={{ color: 'var(--ink)', fontWeight: 600, marginBottom: '4px' }}>{t.title}</p>
       <p>
         {type === 'delete' && t.status === 'running' ? '正在执行的 Agent 不会停止，需要时请先停止执行。' : ''}
-        {c.text}
+        {type === 'stop' && t.run?.chat ? STOP_CHAT : c.text}
       </p>
     </Modal>
   )
@@ -393,7 +397,63 @@ export function Reject({ t, text = '', x }: { t: TaskView; text?: string; x: Act
     </Modal>
   )
 }
-export function TermModal({ t, text, x }: { t: TaskView; text: string; x: Actions }) {
+/** 与 Agent 的完整对话，直接在看板里阅读和回复 */
+export function ChatModal({ t, d, x }: { t: TaskView; d: TaskDetail | null; x: Actions }) {
+  const [v, set] = useState('')
+  const ref = useRef<HTMLTextAreaElement>(null)
+  const name = agentOf(t.agent).name
+  const live = t.status === 'running'
+  // Orca 没有提供处理授权请求的接口
+  const held = t.reason === 'permission'
+  const send = async () => {
+    const text = v.trim()
+    if (!text || x.busy || !(await x.send(t, text))) return
+    set('')
+    if (ref.current) ref.current.style.height = 'auto'
+  }
+  const foot = held ? (
+    <>
+      <span class="grow dim">{name} 在等你确认一项请求，需要在 Orca 的会话里处理。</span>
+      <button class="btn primary" disabled={x.busy} onClick={() => x.terminal(t)}>
+        <Icon n="arrow-up-right" s />去 Orca 处理
+      </button>
+    </>
+  ) : t.archivedAt ? undefined : (
+    <div class="composer">
+      <textarea
+        ref={ref}
+        class="bare"
+        rows={1}
+        aria-label={`发送给 ${name}`}
+        placeholder={live ? '补充要求，Agent 会立即看到' : t.status === 'done' ? '继续对话，任务会回到「进行中」' : `回复 ${name}，按 Shift + Enter 换行`}
+        value={v}
+        onInput={(e) => {
+          grow(e.currentTarget)
+          set(e.currentTarget.value)
+        }}
+        onKeyDown={(e) => {
+          if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return
+          e.preventDefault()
+          void send()
+        }}
+      />
+      <button class="btn primary" aria-label="发送" title="发送" disabled={x.busy || !v.trim()} onClick={send}>
+        <Icon n="send" s />
+      </button>
+    </div>
+  )
+  const tools = (
+    <button class="btn ghost sm" disabled={x.busy} title={`会话标签名为「${code(t)} ${t.title}」`} onClick={() => x.terminal(t)}>
+      <Icon n="arrow-up-right" s />在 Orca 中查看
+    </button>
+  )
+  return (
+    <Modal cls="chat" title={`${name} 的会话`} sub={`${code(t)} ${t.title}`} tools={held ? undefined : tools} width={760} onClose={x.closeModal} foot={foot}>
+      <Talk items={d?.messages ?? []} live={live} />
+    </Modal>
+  )
+}
+export function TermModal({ t, d, x }: { t: TaskView; d: TaskDetail | null; x: Actions }) {
   const live = t.status === 'running'
   const foot = (
     <>
@@ -412,7 +472,7 @@ export function TermModal({ t, text, x }: { t: TaskView; text: string; x: Action
       <p style={{ marginBottom: '12px' }}>
         {projectName(t)}，{placeOf(t)}
       </p>
-      <Term text={text || `${code(t)} 还没有终端输出`} live={live} />
+      <Term text={d?.term || `${code(t)} 还没有终端输出`} live={live} />
     </Modal>
   )
 }

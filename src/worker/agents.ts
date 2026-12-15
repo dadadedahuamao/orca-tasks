@@ -1,4 +1,4 @@
-// 通过扫描 PATH 判断 Agent 是否已安装，不启动任何进程
+// 判断 Agent 是否已安装。优先采用 Orca 的检测结果，它还认得桌面应用自带的命令行
 import { access, constants } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -31,7 +31,14 @@ function searchDirs(env: NodeJS.ProcessEnv) {
   return [...new Set([...raw.split(path.delimiter).map((d) => d.replace(/^"|"$/g, '')), ...extra].filter((d) => path.isAbsolute(d)))]
 }
 
-export async function detectAgents(env: NodeJS.ProcessEnv = process.env): Promise<Agent[]> {
+type Ask = () => Promise<{ agents: { id: string; name: string }[] }>
+export async function detectAgents(ask?: Ask, env: NodeJS.ProcessEnv = process.env): Promise<Agent[]> {
+  const known = await ask?.().catch(() => null)
+  if (known) {
+    const has = new Set(known.agents.map((a) => a.id))
+    const rest = known.agents.filter((a) => !KNOWN.some(([id]) => id === a.id))
+    return order([...KNOWN.map(([id, name]) => ({ id, name, installed: has.has(id) })), ...rest.map((a) => ({ id: a.id, name: a.name, installed: true }))])
+  }
   const dirs = searchDirs(env)
   const exts = process.platform === 'win32' ? ['.exe', '.cmd', '.bat', '.ps1'] : ['']
   const found = async (bins: string[]) => {
@@ -45,5 +52,6 @@ export async function detectAgents(env: NodeJS.ProcessEnv = process.env): Promis
     return false
   }
   const all = await Promise.all(KNOWN.map(async ([id, name, bins]) => ({ id, name, installed: await found(bins) })))
-  return all.filter((a) => a.installed || ALWAYS.has(a.id)).sort((a, b) => Number(b.installed) - Number(a.installed))
+  return order(all)
 }
+const order = (all: Agent[]) => all.filter((a) => a.installed || ALWAYS.has(a.id)).sort((a, b) => Number(b.installed) - Number(a.installed))

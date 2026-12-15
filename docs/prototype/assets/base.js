@@ -67,9 +67,9 @@ const useTick = (on) => {
 
 /* ---------- 基础组件 ---------- */
 const Icon = ({ n, s }) => html`<svg class=${'i' + (s ? ' s' : '')} viewBox="0 0 24 24" aria-hidden="true" dangerouslySetInnerHTML=${{ __html: ICONS[n] || '' }}></svg>`
-const Status = ({ s }) => html`<svg class=${'st ' + s} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+const Status = ({ s, idle }) => html`<svg class=${'st ' + s} viewBox="0 0 16 16" fill="none" aria-hidden="true">
   ${s === 'todo' && html`<circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.6" stroke-dasharray="2.1 2.6" />`}
-  ${s === 'running' && html`<circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.7" opacity=".25" /><path class="spin" d="M8 2a6 6 0 0 1 6 6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />`}
+  ${s === 'running' && html`<circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.7" opacity=".25" /><path class=${idle ? '' : 'spin'} d="M8 2a6 6 0 0 1 6 6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />`}
   ${s === 'pending' && html`<circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.6" /><path d="M8 4.6a3.4 3.4 0 0 1 0 6.8z" fill="currentColor" />`}
   ${s === 'done' && html`<circle cx="8" cy="8" r="6.8" fill="currentColor" /><path d="m5.2 8.2 1.9 1.9 3.7-4" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />`}
 </svg>`
@@ -125,12 +125,12 @@ function useSurface(ref, onClose) {
   }, [])
 }
 
-const Modal = ({ title, width = 460, onClose, foot, children }) => {
+const Modal = ({ title, sub, tools, cls = '', width = 460, onClose, foot, children }) => {
   const ref = useRef()
   useSurface(ref, onClose)
   return html`<div class="layer"><div class="scrim" onClick=${onClose}></div>
-    <div class="modal-wrap"><div class="modal" ref=${ref} tabindex="-1" role="dialog" aria-modal="true" aria-label=${title} style=${{ maxWidth: width + 'px' }}>
-      <div class="m-h"><h2>${title}</h2><button class="ib" aria-label="关闭" onClick=${onClose}><${Icon} n="x" /></button></div>
+    <div class="modal-wrap"><div class=${'modal' + (cls && ' ' + cls)} ref=${ref} tabindex="-1" role="dialog" aria-modal="true" aria-label=${title} style=${{ maxWidth: width + 'px' }}>
+      <div class="m-h"><h2>${title}${sub && html`<small class="trunc">${sub}</small>`}</h2>${tools}<button class="ib" aria-label="关闭" onClick=${onClose}><${Icon} n="x" /></button></div>
       <div class="m-b">${children}</div>
       ${foot && html`<div class="m-f">${foot}</div>`}
     </div></div></div>`

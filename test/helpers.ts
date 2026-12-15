@@ -1,3 +1,4 @@
+import type { ChatApi } from '../src/worker/chat.ts'
 import { Service, type StatusEvent, type ToolEvent } from '../src/worker/service.ts'
 import { Store, type KV } from '../src/worker/store.ts'
 import type { TaskInput } from '../src/shared/types.ts'
@@ -23,7 +24,7 @@ export function memory(data = new Map<string, unknown>()): KV & { data: Map<stri
 }
 export const wait = (ms = 15) => new Promise((r) => setTimeout(r, ms))
 
-export async function setup(opt: { kv?: ReturnType<typeof memory>; now?: number } = {}) {
+export async function setup(opt: { kv?: ReturnType<typeof memory>; now?: number; chat?: ChatApi } = {}) {
   const kv = opt.kv ?? memory()
   const clock = { t: opt.now ?? new Date(2026, 0, 14, 10).getTime() }
   const calls: [string, any][] = []
@@ -98,6 +99,7 @@ export async function setup(opt: { kv?: ReturnType<typeof memory>; now?: number 
   const store = new Store(kv)
   const s = new Service({
     host, store, git, pace: 0.005, now: () => clock.t,
+    chat: opt.chat,
     post: (e, p) => posts.push([e, p]),
     detect: async () => [{ id: 'claude', name: 'Claude Code', installed: true }]
   })

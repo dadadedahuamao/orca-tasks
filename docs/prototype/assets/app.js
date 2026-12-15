@@ -14,6 +14,18 @@ const wsIn = (projectId) => D.workspaces.find((w) => w.projectId === projectId).
 const agentOf = (t) => D.agents.find((a) => a.id === t.agent) || { id: t.agent, name: t.agent }
 const wsLabel = (w) => `${w.name} · ${w.branch}`
 const agentOpts = () => D.agents.map((a) => ({ id: a.id, name: a.name, sub: a.installed ? '' : '未安装', mark: html`<${AgentMark} id=${a.id} name=${a.name} />` }))
+/** 表单里连同模型一起选择 */
+const agentChoices = () =>
+  agentOpts().flatMap((o) => {
+    const { models } = D.agents.find((a) => a.id === o.id)
+    return models ? [{ ...o, sub: o.sub || '默认模型' }, ...models.map((m) => ({ ...o, sub: '', id: `${o.id}@${m.id}`, name: `${o.name} · ${m.name}` }))] : [o]
+  })
+const choiceOf = (v) => (v.model ? `${v.agent}@${v.model}` : v.agent)
+const choose = (id) => ({ agent: id.split('@')[0], model: id.split('@')[1] })
+const agentLabel = (t) => {
+  const a = agentOf(t)
+  return t.model ? `${a.name} · ${a.models.find((m) => m.id === t.model).name}` : a.name
+}
 const EMPTY = { q: '', project: [], agent: [], status: [], priority: [], updated: 0 }
 const has = (t, q) => (code(t) + t.title + projectOf(t).name).toLowerCase().includes(q.trim().toLowerCase())
 const matches = (t, f) =>
@@ -96,7 +108,7 @@ function Board({ list, f, sel, x, dragging }) {
         setOver(null)
         if (can) x.drop(dragging, s)
       }}>
-      <header class="col-h"><${Status} s=${s} /><h2>${STATUS[s]}</h2><span class="num">${items.length}</span><span class="grow"></span>
+      <header class="col-h"><${Status} s=${s} idle=${!items.length} /><h2>${STATUS[s]}</h2><span class="num">${items.length}</span><span class="grow"></span>
         ${s === 'todo' && html`<button class="ib sm" aria-label="快速新建" title="快速新建" onClick=${(e) => x.pop({ type: 'quick', anchor: rectOf(e) })}><${Icon} n="plus" /></button>`}</header>
       <div class="col-b">${items.map((t) => html`<${Card} key=${t.id} t=${t} q=${f.q.trim()} sel=${sel === t.id} x=${x} />`)}
         ${!items.length && html`<div class="empty">${x.filtered ? '没有符合条件的任务' : EMPTY_TEXT[s]}</div>`}</div></section>`
@@ -162,9 +174,31 @@ function Timeline({ list, week, x }) {
 /* ---------- 详情 ---------- */
 const Feed = ({ items, live }) => html`<ul class="feed">${items.map((e, i) => html`<li class=${live && i === 0 ? 'cur' : ''}>
   <span class="ic"><${Icon} n=${FEED_ICON[e.kind] || 'wrench'} /></span><div class="tx">${e.text}${e.detail && html`<span class="mono">${e.detail}</span>`}</div><time class="num">${hm(e.at)}</time></li>`)}</ul>`
-const lineClass = (l) => (/^\s*✓/.test(l) ? 'ok' : /^\s*(✗|×|error\b|Error\b)/.test(l) ? 'no' : /^\s*\$/.test(l) ? 'dm' : '')
-const Term = ({ text, live }) => html`<div class="term" tabindex="0" aria-label="终端输出">
-  ${text.split('\n').map((l, i) => html`${i ? '\n' : ''}<span class=${lineClass(l)}>${l}</span>`)}${live && html`${' '}<span class="caret"></span>`}</div>`
+/** 会话内容里的常用 Markdown：代码、加粗、标题和列表 */
+const inline = (s) =>
+  s.split(/(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\([^)]*\))/).map((p) => {
+    if (/^`.+`$/.test(p)) return html`<code>${p.slice(1, -1)}</code>`
+    if (/^\*\*.+\*\*$/.test(p)) return html`<strong>${p.slice(2, -2)}</strong>`
+    const link = /^\[([^\]]+)\]\(/.exec(p)
+    return link ? link[1] : p
+  })
+const Rich = ({ text }) =>
+  text.split(/```[\w-]*\n([\s\S]*?)(?:\n```|$)/).map((p, i) => {
+    if (i % 2) return html`<pre>${p}</pre>`
+    return p.trim() && p.trim().split('\n').map((l, k) => {
+      const h = /^#+\s+(.*)/.exec(l)
+      return html`${k ? '\n' : ''}${h ? html`<strong>${inline(h[1])}</strong>` : inline(l.replace(/^(\s*)[-*]\s+/, '$1• '))}`
+    })
+  })
+const Talk = ({ items, live }) => html`<div class="talk rich" tabindex="0" aria-label="会话内容">${items.map((m) =>
+  m.role === 'tool'
+    ? html`<div class="tool"><${Icon} n=${FEED_ICON[m.kind] || 'wrench'} />${m.text}</div>`
+    : html`<div class=${m.role === 'user' ? 'me' : m.role === 'error' ? 'bad' : ''}><${Rich} text=${m.text} /></div>`)}${live && html`<div class="tool"><span class="pulse"></span>正在处理</div>`}</div>`
+/** 上方已经展示的结论不再重复 */
+const talkOf = (t, said) => {
+  const l = t.run.messages || []
+  return l.length && l[l.length - 1].text === said ? l.slice(0, -1) : l
+}
 const Files = ({ files }) =>
   files.length
     ? html`<ul class="files">${files.map((f) => html`<li><${Icon} n="file-code" /><span class="trunc grow" title=${f.path}>${f.path}</span><span class="mono add">+${f.add}</span><span class="mono del">−${f.del}</span></li>`)}</ul>`
@@ -173,13 +207,14 @@ const Files = ({ files }) =>
 function Activity({ t, x }) {
   const r = t.run
   const st = t.status
+  const talk = talkOf(t, st === 'pending' ? r.ask : r.result)
   return html`
     ${st === 'running' && html`<div class="nowbox"><div class="r"><span class="pulse"></span><span class="trunc grow">${r.now}</span></div>
       <div class="r" style="margin-top:8px;align-items:flex-end"><span class="clock"><${Elapsed} from=${r.startedAt} /></span><span class="grow"></span><${Spark} v=${r.spark} /></div></div>`}
-    ${st === 'pending' && html`<div class=${'askbox' + (BAD[t.reason] || '')}><b><${Icon} n=${t.reason === 'failed' ? 'triangle-alert' : t.reason === 'stopped' ? 'square' : 'message-square'} s />${REASON[t.reason]}</b><p>${r.ask}</p></div>`}
-    ${st === 'done' && html`<div class="okbox"><b><${Icon} n="circle-check" s />${ago(t.doneAt)} 完成，用时 ${span(r.endedAt - r.startedAt)}</b>${r.result && html`<p>${r.result}</p>`}</div>`}
-    ${r.term && st !== 'done' && html`<div class="sec"><div class="sec-h"><span class="grow">终端输出</span>
-      <button class="btn ghost sm" onClick=${() => x.modal({ type: 'terminal', id: t.id })}>展开</button></div><${Term} text=${r.term} live=${st === 'running'} /></div>`}
+    ${st === 'pending' && html`<div class=${'askbox' + (BAD[t.reason] || '')}><b><${Icon} n=${t.reason === 'failed' ? 'triangle-alert' : t.reason === 'stopped' ? 'square' : 'message-square'} s />${REASON[t.reason]}</b><p class="rich"><${Rich} text=${r.ask} /></p></div>`}
+    ${st === 'done' && html`<div class="okbox"><b><${Icon} n="circle-check" s />${ago(t.doneAt)} 完成，用时 ${span(r.endedAt - r.startedAt)}</b>${r.result && html`<p class="rich"><${Rich} text=${r.result} /></p>`}</div>`}
+    ${talk.length > 0 && html`<div class="sec"><div class="sec-h"><span class="grow">会话</span>
+      <button class="btn ghost sm" onClick=${() => x.modal({ type: 'terminal', id: t.id })}>展开</button></div><${Talk} items=${talk} live=${st === 'running'} /></div>`}
     <div class="sec"><div class="sec-h">动态</div><${Feed} items=${r.feed} live=${st === 'running'} /></div>`
 }
 function Description({ t, x }) {
@@ -189,22 +224,22 @@ function Description({ t, x }) {
       ${t.accept.length ? html`<ul class="checks">${t.accept.map((c, i) => html`<li><${Check} on=${c.done} label=${c.text} onClick=${() => flip(i)} /><span>${c.text}</span></li>`)}</ul>` : html`<p class="dim">没有填写验收标准。</p>`}</div>`
 }
 function DrawerFoot({ t, x }) {
-  const term = (cls, text) => html`<button class=${'btn ' + cls} onClick=${() => x.terminal(t)}><${Icon} n="square-terminal" s />${text}</button>`
+  const term = (cls, text, out) => html`<button class=${'btn ' + cls} onClick=${() => (out ? x.terminal(t) : x.modal({ type: 'terminal', id: t.id }))}><${Icon} n="message-square" s />${text}</button>`
   const run = (icon, text) => html`<button class="btn primary" onClick=${() => x.modal({ type: 'run', id: t.id })}><${Icon} n=${icon} s />${text}</button>`
   const halt = html`<button class="btn danger" onClick=${() => x.modal({ type: 'stop', id: t.id })}><${Icon} n="square" s />停止执行</button>`
   const ghostDone = html`<button class="btn ghost" onClick=${() => x.accept(t)}>标记完成</button>`
   const back = html`<button class="btn" onClick=${() => x.modal({ type: 'reject', id: t.id })}>退回修改</button>`
   if (t.status === 'todo') return run('play', '执行任务')
-  if (t.status === 'running') return html`${halt}${term('primary', '打开终端')}`
+  if (t.status === 'running') return html`${halt}${term('primary', '打开会话')}`
   if (t.status === 'done')
     return t.archivedAt
       ? html`<button class="btn primary" onClick=${() => x.modal({ type: 'restore', id: t.id })}><${Icon} n="archive-restore" s />恢复到看板</button>`
       : html`${term('', '打开会话')}<button class="btn primary" onClick=${() => x.modal({ type: 'move', id: t.id })}><${Icon} n="archive" s />移入归档</button>`
-  if (t.reason === 'question' && t.run.interactive) return html`${halt}${term('primary', '去终端回答')}`
-  if (t.reason === 'question') return html`${term('ghost', '打开终端')}${back}<button class="btn primary" onClick=${() => x.confirm(t)}><${Icon} n="check" s />确认方案</button>`
-  if (t.reason === 'review') return html`${term('ghost', '打开终端')}${back}<button class="btn primary" onClick=${() => x.accept(t)}><${Icon} n="check" s />验收通过</button>`
-  if (t.reason === 'permission') return html`${halt}${term('primary', '去终端授权')}`
-  if (t.reason === 'start') return html`${halt}${term('primary', '打开终端')}`
+  if (t.reason === 'question' && t.run.interactive) return html`${halt}${term('primary', '打开会话')}`
+  if (t.reason === 'question') return html`${term('ghost', '打开会话')}${back}<button class="btn primary" onClick=${() => x.confirm(t)}><${Icon} n="check" s />确认方案</button>`
+  if (t.reason === 'review') return html`${term('ghost', '打开会话')}${back}<button class="btn primary" onClick=${() => x.accept(t)}><${Icon} n="check" s />验收通过</button>`
+  if (t.reason === 'permission') return html`${halt}${term('primary', '去 Orca 处理', true)}`
+  if (t.reason === 'start') return html`${halt}${term('primary', '打开会话')}`
   if (t.run.sessionId) return html`${ghostDone}<button class="btn" onClick=${() => x.modal({ type: 'run', id: t.id })}>重新执行</button><button class="btn primary" onClick=${() => x.resume(t)}><${Icon} n="play" s />继续会话</button>`
   return html`<button class="btn" onClick=${() => x.accept(t)}>标记完成</button>${run('rotate-ccw', '重新执行')}`
 }
@@ -225,7 +260,7 @@ function Drawer({ t, tab, setTab, x }) {
         <div class="meta">
           <div><span>项目</span><div><${Icon} n="folder" s /><span class="trunc">${projectOf(t).name}</span></div></div>
           <div><span>工作区</span><div><${Icon} n="git-branch" s /><span class="trunc" title=${w && w.path}>${w ? w.branch : '工作区已移除'}</span></div></div>
-          <div><span>Agent</span><div><${AgentMark} id=${a.id} name=${a.name} /><span class="trunc">${a.name}</span></div></div>
+          <div><span>Agent</span><div><${AgentMark} id=${a.id} name=${a.name} /><span class="trunc">${agentLabel(t)}</span></div></div>
           <div><span>优先级与排期</span><div><${Prio} p=${t.priority} /><span class="trunc">${PRIORITY[t.priority]}${t.start ? `，${range(t.start, t.due || t.start)}` : ''}</span></div></div></div>
         ${t.run && html`<div class="tabs" role="tablist">${tabs.map(([k, n]) => html`<button role="tab" aria-selected=${cur === k} onClick=${() => setTab(k)}>${n}${k === 'files' && t.run.files.length ? html`${' '}<span class="num dim">${t.run.files.length}</span>` : ''}</button>`)}</div>`}
         ${cur === 'activity' && html`<${Activity} t=${t} x=${x} />`}
@@ -308,7 +343,7 @@ function TaskForm({ t, init, scene, x }) {
     <div class="g2">
       <div class="fld"><span class="lb">项目</span><${Picker} label="项目" disabled=${locked} value=${v.projectId} onChange=${(id) => up({ projectId: id, workspaceId: wsIn(id) })} options=${D.projects.map((p) => ({ ...p, icon: 'folder' }))} /></div>
       <div class="fld"><span class="lb">工作区</span><${Picker} label="工作区" disabled=${locked} value=${v.workspaceId} onChange=${(id) => up({ workspaceId: id })} options=${wsOpts} /></div>
-      <div class="fld"><span class="lb">Agent</span><${Picker} label="Agent" disabled=${locked} value=${v.agent} onChange=${(id) => up({ agent: id })} options=${agentOpts()} /></div>
+      <div class="fld"><span class="lb">Agent</span><${Picker} label="Agent" disabled=${locked} value=${choiceOf(v)} onChange=${(id) => up(choose(id))} options=${agentChoices()} /></div>
       <div class="fld"><span class="lb">优先级</span><${Picker} label="优先级" value=${v.priority} onChange=${(id) => up({ priority: id })} options=${Object.entries(PRIORITY).map(([id, name]) => ({ id, name, mark: html`<${Prio} p=${id} />` }))} /></div>
     </div>
     <div class="acc"><div class="sec-h"><span class="grow">验收标准</span>
@@ -335,21 +370,21 @@ function RunModal({ t, all, x }) {
   const here = mode === 'here'
   const busy = here ? all.filter((o) => o.id !== t.id && o.status === 'running' && o.workspaceId === t.workspaceId).length : 0
   const warn = !a.installed ? `没有在这台电脑上找到 ${a.name}。如果还没有安装，请先安装并登录。` : busy ? `这个工作区已有 ${busy} 个任务在执行，同时修改容易互相覆盖，建议新建工作树。` : ''
-  const foot = html`<${Check} on=${focus} onClick=${() => setFocus(!focus)}>启动后打开终端<//><span class="grow"></span><button class="btn" onClick=${x.closeModal}>取消</button>
+  const foot = html`<${Check} on=${focus} onClick=${() => setFocus(!focus)}>启动后打开会话<//><span class="grow"></span><button class="btn" onClick=${x.closeModal}>取消</button>
     <button class="btn primary" onClick=${() => x.run(t, mode, focus)}><${Icon} n="play" s />开始执行</button>`
   return html`<${Modal} title="执行任务" width=${480} onClose=${x.closeModal} foot=${foot}>
     <p style="color:var(--ink);font-weight:600">${t.title}</p>
     <div class="target"><div class="kv"><span>项目</span><div><${Icon} n="folder" s /><span class="trunc">${projectOf(t).name}</span></div></div>
       <div class="kv"><span>${here ? '分支' : '基于分支'}</span><div><${Icon} n="git-branch" s /><span class="trunc">${w.branch}</span></div></div>
       <div class="kv"><span>目录</span><div><span class="mono trunc">${here ? w.path : '由 Orca 创建新的工作树目录'}</span></div></div>
-      <div class="kv"><span>Agent</span><div><${AgentMark} id=${a.id} name=${a.name} />${a.name}</div></div></div>
+      <div class="kv"><span>Agent</span><div><${AgentMark} id=${a.id} name=${a.name} />${agentLabel(t)}</div></div></div>
     <div class="radio" role="radiogroup" aria-label="执行位置">
       <button role="radio" aria-checked=${here} onClick=${() => setMode('here')}><b>当前工作区</b><span>直接在这份代码上修改</span></button>
       <button role="radio" aria-checked=${!here} onClick=${() => setMode('new')}><b>新建工作树</b><span>使用单独的分支，互不影响</span></button></div>
     ${warn && html`<div class="warn" role="status"><${Icon} n="circle-alert" s /><span>${warn}</span></div>`}<//>`
 }
 const CONFIRM = {
-  stop: ['停止执行', '会关闭这个任务的终端并中断 Agent。已经写入的文件改动会保留，任务移到「待处理」等你检查。', '停止执行', 'danger-fill', '任务已停止'],
+  stop: ['停止执行', '会让 Agent 停下当前工作，会话仍然保留。已经写入的文件改动不会撤回，任务移到「待处理」等你检查。', '停止执行', 'danger-fill', '任务已停止'],
   move: ['移入归档', '任务会从看板隐藏，执行记录和会话关联都会保留，随时可以恢复。', '移入归档', 'primary', '已移入归档'],
   restore: ['恢复任务', '任务会重新显示在「已完成」列，保留原来的执行记录。', '恢复到看板', 'primary', '已恢复到看板'],
   delete: ['删除任务', '任务和它的执行记录会被永久删除，无法恢复。项目文件、工作树和原有会话不受影响。', '删除任务', 'danger-fill', '任务已删除']
@@ -376,11 +411,32 @@ function Reject({ t, text, x }) {
       set(e.target.value)
     }}></textarea>${bad && html`<p class="err" role="alert">请填写修改意见</p>`}<//>`
 }
-function TermModal({ t, x }) {
-  const foot = html`<span class="grow dim">${t.run.endedAt ? '会话已暂停，等待输入' : '每 2 秒更新一次'}</span><button class="btn" onClick=${x.closeModal}>关闭</button>
-    <button class="btn primary" onClick=${() => x.terminal(t)}><${Icon} n="arrow-up-right" s />切换到终端</button>`
-  return html`<${Modal} title=${`${agentOf(t).name} 的终端`} width=${680} onClose=${x.closeModal} foot=${foot}>
-    <p style="margin-bottom:12px">${projectOf(t).name}，${wsOf(t).branch}</p><${Term} text=${t.run.term} live=${t.status === 'running'} /><//>`
+/** 与 Agent 的完整对话，直接在看板里阅读和回复 */
+function ChatModal({ t, x }) {
+  const [v, set] = useState('')
+  const ref = useRef()
+  const { name } = agentOf(t)
+  const live = t.status === 'running'
+  const held = t.reason === 'permission'
+  const send = () => {
+    if (!v.trim()) return
+    x.send(t, v.trim())
+    set('')
+    ref.current.style.height = 'auto'
+  }
+  const go = (cls, text) => html`<button class=${'btn ' + cls} onClick=${() => x.terminal(t)}><${Icon} n="arrow-up-right" s />${text}</button>`
+  const foot = held
+    ? html`<span class="grow dim">${name} 在等你确认一项请求，需要在 Orca 的会话里处理。</span>${go('primary', '去 Orca 处理')}`
+    : html`<div class="composer"><textarea ref=${ref} class="bare" rows="1" aria-label=${`发送给 ${name}`} placeholder=${live ? '补充要求，Agent 会立即看到' : t.status === 'done' ? '继续对话，任务会回到「进行中」' : `回复 ${name}，按 Shift + Enter 换行`} value=${v} onInput=${(e) => {
+        grow(e.target)
+        set(e.target.value)
+      }} onKeyDown=${(e) => {
+        if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return
+        e.preventDefault()
+        send()
+      }}></textarea><button class="btn primary" aria-label="发送" title="发送" disabled=${!v.trim()} onClick=${send}><${Icon} n="send" s /></button></div>`
+  return html`<${Modal} cls="chat" title=${`${name} 的会话`} sub=${`${code(t)} ${t.title}`} tools=${!held && go('ghost sm', '在 Orca 中查看')} width=${760} onClose=${x.closeModal} foot=${foot}>
+    <${Talk} items=${t.run.messages || []} live=${live} /><//>`
 }
 const DAYS = [{ id: 3, name: '完成 3 天后' }, { id: 7, name: '完成 7 天后' }, { id: 30, name: '完成 30 天后' }, { id: 0, name: '从不自动归档' }]
 function Policy({ days, x }) {
@@ -453,7 +509,7 @@ function QuickPop({ p, x }) {
     }} onKeyDown=${(e) => e.key === 'Enter' && !e.isComposing && go()} />
     <div style="display:grid;gap:8px;margin:8px 0 12px">
       <${Picker} label="项目" value=${v.projectId} onChange=${(projectId) => set({ ...v, projectId })} options=${D.projects.map((o) => ({ ...o, icon: 'folder' }))} />
-      <${Picker} label="Agent" value=${v.agent} onChange=${(agent) => set({ ...v, agent })} options=${agentOpts()} /></div>
+      <${Picker} label="Agent" value=${choiceOf(v)} onChange=${(id) => set({ ...v, ...choose(id) })} options=${agentChoices()} /></div>
     <div style="display:flex;gap:8px"><button class="btn ghost" style="padding:0 8px" onClick=${() => x.modal({ type: 'new', init: full() })}>完整表单</button><span class="grow"></span><button class="btn primary" onClick=${go}>创建任务</button></div></div><//>`
 }
 const PrioPop = ({ t, p, x }) => html`<${Pop} anchor=${p.anchor} width=${168} align="end" label="设置优先级" onClose=${x.closePop}><div class="mh">设置优先级</div>
@@ -510,7 +566,7 @@ function App({ scene }) {
   const feed = (t, e) => [{ at: now(), ...e }, ...((t.run && t.run.feed) || [])]
   const begin = (t) => ({
     ...t, status: 'running', reason: null, updatedAt: now(),
-    run: { startedAt: now(), now: '正在启动 ' + agentOf(t).name, spark: Array(12).fill(0), feed: [{ at: now(), kind: 'start', text: '启动 ' + agentOf(t).name, detail: wsOf(t).branch }], files: [], term: '' }
+    run: { startedAt: now(), now: '正在启动 ' + agentOf(t).name, spark: Array(12).fill(0), feed: [{ at: now(), kind: 'start', text: '启动 ' + agentOf(t).name, detail: wsOf(t).branch }], files: [], messages: [] }
   })
   const x = {
     filtered: JSON.stringify(f) !== JSON.stringify(EMPTY),
@@ -557,7 +613,7 @@ function App({ scene }) {
     accept: (t) => {
       setPop(null)
       const e = { kind: 'done', text: t.run ? '验收通过' : '手动标记完成' }
-      const run = { startedAt: now(), spark: [], files: [], term: '', ...t.run, feed: feed(t, e) }
+      const run = { startedAt: now(), spark: [], files: [], ...t.run, feed: feed(t, e) }
       map(t.id, (o) => ({ ...o, status: 'done', reason: null, doneAt: now(), updatedAt: now(), run: { ...run, endedAt: run.endedAt || now() } }))
       say('任务已完成', () => map(t.id, () => t))
     },
@@ -570,10 +626,14 @@ function App({ scene }) {
     confirm: (t) => x.reply(t, '确认，按当前方案继续。', '已确认，Agent 继续执行'),
     reply: (t, text, msg = '意见已发送，Agent 继续处理') => {
       setModal(null)
-      map(t.id, (o) => ({ ...o, status: 'running', reason: null, updatedAt: now(), run: { ...o.run, endedAt: null, now: '正在处理你的回复', feed: feed(o, { kind: 'reply', text: '你回复了 Agent', detail: text }) } }))
+      map(t.id, (o) => ({ ...o, status: 'running', reason: null, updatedAt: now(), run: { ...o.run, endedAt: null, now: '正在处理你的回复', messages: [...(o.run.messages || []), { role: 'user', text }], feed: feed(o, { kind: 'reply', text: '你回复了 Agent', detail: text }) } }))
       say(msg)
     },
-    terminal: () => say('原型演示：插件会切换到对应终端'),
+    send: (t, text) => {
+      const live = t.status === 'running'
+      map(t.id, (o) => ({ ...o, status: 'running', reason: null, doneAt: null, updatedAt: now(), run: { ...o.run, endedAt: null, now: live ? o.run.now : '正在处理你的回复', messages: [...(o.run.messages || []), { role: 'user', text }], feed: feed(o, { kind: 'reply', text: live ? '你补充了要求' : '你回复了 Agent', detail: text }) } }))
+    },
+    terminal: () => say('原型演示：插件会打开对应的 Orca 会话'),
     sure: (type, t) => {
       setModal(null)
       if (type === 'delete') {
@@ -680,7 +740,7 @@ function App({ scene }) {
     ${t && modal.type === 'run' && html`<${RunModal} t=${t} all=${live} x=${x} />`}
     ${t && CONFIRM[modal.type] && html`<${Confirm} type=${modal.type} t=${t} x=${x} />`}
     ${t && modal.type === 'reject' && html`<${Reject} t=${t} text=${modal.text} x=${x} />`}
-    ${t && modal.type === 'terminal' && html`<${TermModal} t=${t} x=${x} />`}
+    ${t && modal.type === 'terminal' && html`<${ChatModal} t=${t} x=${x} />`}
     ${modal && modal.type === 'policy' && html`<${Policy} days=${days} x=${x} />`}
     ${pop && pop.type === 'project' && html`<${ProjectPop} f=${f} setF=${setF} p=${pop} all=${live} x=${x} />`}
     ${pop && pop.type === 'agent' && html`<${AgentPop} f=${f} setF=${setF} p=${pop} x=${x} />`}
@@ -756,14 +816,14 @@ function playScene(s, c) {
       c.setTab('files')
     },
     '28': () => {
-      const ask = '测试没有通过：缓存过期后仍返回旧值。Agent 已停止，终端仍保留完整输出。'
-      const term = '$ pnpm test cache\n\n ✓ 写入后可以读取\n ✗ 过期后返回空值\n   期望 undefined，实际 "v1"\n\n1 failed · 8 passed'
-      c.map('t33', (t) => ({ ...t, ...fail, updatedAt: now() - 12e4, run: { ...t.run, sessionId: 'demo', endedAt: now() - 12e4, ask, term, feed: [{ at: now() - 12e4, kind: 'fail', text: '执行失败', detail: 'pnpm test cache' }, ...t.run.feed] } }))
+      const ask = '测试没有通过：缓存过期后仍返回旧值。会话仍然保留，可以继续处理。'
+      const messages = [{ role: 'agent', text: '缓存读写已经合并到同一个入口，正在运行测试。' }, { role: 'tool', kind: 'run', text: '运行 1 条命令' }, { role: 'error', text: '8 项通过，1 项失败：过期后应返回空值，实际仍返回旧值。' }]
+      c.map('t33', (t) => ({ ...t, ...fail, updatedAt: now() - 12e4, run: { ...t.run, sessionId: 'demo', endedAt: now() - 12e4, ask, messages, feed: [{ at: now() - 12e4, kind: 'fail', text: '执行失败', detail: 'pnpm test cache' }, ...t.run.feed] } }))
       c.setDrawer('t33')
     },
     '30': () => {
-      const ask = 'Agent 想运行 git push origin fix/order-page，需要你在终端里决定是否允许。'
-      c.map('t29', (t) => ({ ...t, status: 'pending', reason: 'permission', updatedAt: now() - 6e4, run: { ...t.run, ask, term: '● Bash(git push origin fix/order-page)\n\n  是否允许运行这条命令？\n  1. 允许\n  2. 允许，并不再询问\n  3. 拒绝', feed: [{ at: now() - 6e4, kind: 'ask', text: '请求授权', detail: 'git push origin fix/order-page' }, ...t.run.feed] } }))
+      const ask = 'Claude Code 在等你确认一项请求，请到会话里处理。'
+      c.map('t29', (t) => ({ ...t, status: 'pending', reason: 'permission', updatedAt: now() - 6e4, run: { ...t.run, ask, feed: [{ at: now() - 6e4, kind: 'ask', text: '请求授权' }, ...t.run.feed] } }))
       c.setDrawer('t29')
     },
     '32': () => {

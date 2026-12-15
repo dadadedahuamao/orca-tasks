@@ -32,13 +32,14 @@ export const useTick = (on: boolean, ms = 1000) => {
 export const Icon = ({ n, s }: { n: string; s?: boolean }) => (
   <svg class={'i' + (s ? ' s' : '')} viewBox="0 0 24 24" aria-hidden="true" dangerouslySetInnerHTML={{ __html: ICONS[n] ?? '' }} />
 )
-export const Status = ({ s }: { s: S }) => (
+/** idle 用于没有任务的分组标题，避免看起来仍在执行 */
+export const Status = ({ s, idle }: { s: S; idle?: boolean }) => (
   <svg class={'st ' + s} viewBox="0 0 16 16" fill="none" aria-hidden="true">
     {s === 'todo' && <circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.6" stroke-dasharray="2.1 2.6" />}
     {s === 'running' && (
       <>
         <circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.7" opacity=".25" />
-        <path class="spin" d="M8 2a6 6 0 0 1 6 6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+        <path class={idle ? '' : 'spin'} d="M8 2a6 6 0 0 1 6 6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
       </>
     )}
     {s === 'pending' && (
@@ -151,16 +152,20 @@ export function useSurface(ref: RefObject<HTMLElement>, onClose: () => void) {
   }, [])
 }
 
-export const Modal = ({ title, width = 460, onClose, foot, children }: { title: string; width?: number; onClose: () => void; foot?: ComponentChildren } & Kids) => {
+export const Modal = ({ title, sub, tools, cls = '', width = 460, onClose, foot, children }: { title: string; sub?: string; tools?: ComponentChildren; cls?: string; width?: number; onClose: () => void; foot?: ComponentChildren } & Kids) => {
   const ref = useRef<HTMLDivElement>(null)
   useSurface(ref, onClose)
   return (
     <div class="layer">
       <div class="scrim" onClick={onClose} />
       <div class="modal-wrap">
-        <div class="modal" ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} style={{ maxWidth: width + 'px' }}>
+        <div class={'modal' + (cls && ' ' + cls)} ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} style={{ maxWidth: width + 'px' }}>
           <div class="m-h">
-            <h2>{title}</h2>
+            <h2>
+              {title}
+              {sub && <small class="trunc">{sub}</small>}
+            </h2>
+            {tools}
             <button class="ib" aria-label="关闭" onClick={onClose}>
               <Icon n="x" />
             </button>
@@ -286,4 +291,19 @@ export function Picker<T extends string | number>({ value, options, onChange, la
 }
 export const agentOptions = (): Option<string>[] =>
   db.agents.map((a) => ({ id: a.id, name: a.name, sub: a.installed ? '' : '未安装', mark: <AgentMark id={a.id} name={a.name} /> }))
+/** 表单里连同模型一起选择。only 用于已开始的任务，只能换模型 */
+export const agentChoices = (only?: string): Option<string>[] =>
+  db.agents
+    .filter((a) => !only || a.id === only)
+    .flatMap((a) => {
+      const mark = <AgentMark id={a.id} name={a.name} />
+      const own = { id: a.id, name: a.name, mark, sub: !a.installed ? '未安装' : a.badDefault ? '默认模型不可用' : a.models ? '默认模型' : '' }
+      const models = (a.models ?? []).map((m) => ({ id: `${a.id}@${m.id}`, name: `${a.name} · ${m.name}`, mark }))
+      return a.badDefault ? [...models, own] : [own, ...models]
+    })
+export const choiceOf = (v: { agent: string; model?: string }) => (v.model ? `${v.agent}@${v.model}` : v.agent)
+export const choose = (id: string) => {
+  const [agent, model] = id.split('@') as [string, string?]
+  return { agent, model }
+}
 export const projectOptions = (): Option<string>[] => db.projects.map((p) => ({ id: p.id, name: p.name, icon: 'folder' }))

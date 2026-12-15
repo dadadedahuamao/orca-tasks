@@ -12,22 +12,27 @@
 | --- | --- |
 | 原型中的 35 个界面，浅色、深色、窄窗口 | 多人协作、云端同步 |
 | 通过 Orca 启动、恢复、停止 Agent | 自动合并代码、自动推送 |
-| 实时动态、终端输出、文件变更统计 | SSH 与 WSL 工作区的文件变更统计（Orca 暂不提供这些主机的工具事件） |
-| 本机持久化、自动归档、重启恢复 | 在看板里代答终端里的选择题 |
+| 实时动态、会话内容与回复、文件变更统计 | SSH 与 WSL 工作区的文件变更统计（Orca 暂不提供这些主机的工具事件） |
+| 本机持久化、自动归档、重启恢复 | 在看板里代答选择题和授权请求 |
 
 ## 2. 宿主能力与取舍
 
 | 需求 | 采用的能力 | 实测结论与处理 |
 | --- | --- | --- |
-| 左下角入口 | `statusBarItems`，`alignment: "left"` | 已实测。侧栏卡片是 Orca 保留字段，插件不能使用，因此入口从项目树下方改为左下角状态栏 |
+| 主入口 | 项目树里的「任务中心」，用命令行 `repo add --kind folder` 添加 `~/.orca/任务中心` | 已实测。侧栏卡片是 Orca 保留字段，插件不能使用，因此用一个普通文件夹项目承载。点项目标题只会折叠，点下面的「任务看板」才打开看板。用户右键「固定」后，入口移到侧栏顶部，项目标题不再显示，重启后保留；插件接口和命令行都不能代为固定。名称显示待处理数量，没有时显示进行中数量，用户改名或移除后不再覆盖 |
+| 辅助入口 | `statusBarItems`，`alignment: "left"` | 已实测。左下角状态栏，与快捷键打开同一个看板 |
 | 中间标签页 | `customEditors`，`filenames: ["任务看板"]` | 已实测。打开一个名为「任务看板」的占位文件，标签名即文件名 |
-| 占位文件 | 写入 `<工作区>/.orca/tasks/任务看板`，同目录 `.gitignore` 内容为 `*` | 已实测，`git status` 保持干净 |
-| 启动 Agent | `agent.launch`；独立工作树用 `workspace.create({ agent, prompt })` | 已实测。命令行不存在时仍返回终端 ID，必须自己判断是否启动成功。工作树重名由 Orca 自动处理 |
+| 占位文件 | `~/.orca/任务中心/任务看板` | 已实测。任务中心不可用时，改为写入 `<工作区>/.orca/tasks/`，并用 `.gitignore` 忽略 |
+| 启动聊天会话 | Orca 命令行 `agent launch --surface chat`；独立工作树用 `worktree create --agent --surface chat` | 已实测。后台接口只能启动终端，所以调用安装包自带的命令行。只有确定没有启动时才改用终端，避免出现两个 Agent |
+| 读取与回复会话 | `agent read`、`agent send`，停止用 `agent send --now` | 已实测。停止是让 Agent 停下当前工作，会话保留 |
+| 选择模型 | `agent models` | 已实测。配置里的默认模型不可用时提前提示 |
+| 切到指定聊天标签 | 没有公开能力 | 已实测。会话直接显示在看板里；「在 Orca 中查看」只能打开工作区，独立工作树可准确到达，共用工作区时停在上次使用的标签 |
+| 启动终端（备用） | `agent.launch`；独立工作树用 `workspace.create({ agent, prompt })` | 已实测。命令行不存在时仍返回终端 ID，必须自己判断是否启动成功。工作树重名由 Orca 自动处理 |
 | 会话状态 | 事件 `agent.status.changed` | 已实测。启动后首先收到一次 `done`，不能当作完成 |
 | 执行动态 | 钩子 `agent.tool.before`、`agent.tool.after` | 已实测。带工具名和参数，提问类工具带完整问题与选项 |
 | 崩溃、关闭终端 | 轮询 `agents.list` | 已实测。这两种情况没有任何事件，只能主动对账 |
 | 重启恢复 | `agents.list` 的 `sessionId`，`agent.resume` | 已实测。重启后终端 ID 全部改变，只有会话 ID 稳定 |
-| 回复 Agent | `terminal.sendText` | 已实测。多行文本完整送达，回车单独发送 |
+| 回复终端（备用） | `terminal.sendText` | 已实测。多行文本完整送达，回车单独发送 |
 | 标签页切走 | 页面立即销毁 | 已实测。视图、筛选、打开的详情和草稿必须交给后台保存 |
 
 页面运行在隔离框架中，没有网络，也没有文件系统。所有副作用只在后台（worker）执行，页面只发请求和接收推送。
@@ -68,7 +73,7 @@ interface Task {
   accept: { text: string; done: boolean }[]
   projectId: string; projectName: string          // 名称冗余保存，项目移除后仍可显示
   workspaceId: string; branch: string; path: string
-  agent: string; priority: 'urgent' | 'high' | 'normal' | 'low'
+  agent: string; model?: string; priority: 'urgent' | 'high' | 'normal' | 'low'
   worktree: boolean; start?: string; due?: string // YYYY-MM-DD
   status: Status; reason?: Reason
   createdAt: number; updatedAt: number; doneAt?: number; archivedAt?: number
@@ -76,7 +81,7 @@ interface Task {
 }
 interface Run {
   workspaceId: string; branch: string; path: string; local: boolean
-  terminalId?: string; sessionId?: string
+  chat?: string; terminalId?: string; sessionId?: string  // chat 为聊天会话编号，没有时表示终端
   startedAt: number; endedAt?: number; seenWorking: boolean; confirmBy?: number
   now: string; calls: [minute: number, count: number][]
   feed: { at: number; kind: FeedKind; text: string; detail?: string }[]  // 最多 60 条
@@ -118,9 +123,9 @@ interface Run {
 | `done` | 本次执行从未出现 `working` | 忽略，这是启动时的空闲信号 |
 | `done` | 已出现过 `working`，结果为 `failure` | `failed` |
 | `done` | 已出现过 `working`，结果为 `interruption` 或 `cancellation` | `stopped`，说明执行被中断，会话仍可继续 |
-| `done` | 已出现过 `working`，其他结果 | 等 800 ms 让终端刷新，读取最后一段回复。以问号结尾记为 `question`，否则记为 `review` |
+| `done` | 已出现过 `working`，其他结果 | 读取最后一段回复（终端先等 800 ms 刷新）。末段含有提问记为 `question`，否则记为 `review`；代码和链接里的问号不算 |
 | `waiting`、`blocked` | 未结束的工具调用是提问或计划确认 | `question`，显示问题与选项，操作为「去终端回答」 |
-| `waiting`、`blocked` | 其他工具未结束，或没有工具信息 | `permission`，操作为「去终端授权」 |
+| `waiting`、`blocked` | 其他工具未结束，或没有工具信息 | `permission`，聊天会话的操作为「去 Orca 处理」，终端为「去终端授权」 |
 | 连续两次对账找不到会话 | 终端还在 | `failed`，Agent 已退出 |
 | 连续两次对账找不到会话 | 终端也不在 | `stopped`，终端已关闭 |
 | 启动后终端报告命令不存在 | | `failed`，几秒内提示先安装并登录 |
@@ -152,7 +157,7 @@ interface Run {
 | `task.run` | `id`、`mode: here \| new`、`focus` | 任务摘要 |
 | `task.stop` | `id` | 任务摘要 |
 | `task.reply` | `id`、`text` | 任务摘要 |
-| `task.focus` | `id` | 切到终端；终端已关闭时先恢复会话 |
+| `task.focus` | `id` | 聊天会话打开所在工作区；终端则切到终端，已关闭时先恢复会话 |
 | `task.accept`、`task.reopen`、`task.archive`、`task.restore`、`task.delete` | `id` | 任务摘要 |
 | `task.undo` | `token` | 撤销最近一次完成、移回或归档，30 秒内有效 |
 | `settings.save` | `autoArchiveDays` | 设置 |
@@ -165,8 +170,8 @@ interface Run {
 1. 用进行中的 ID 集合拦截重复点击。
 2. 重新读取 `workspace.list`，工作区已不存在则拒绝，并提示编辑任务重新选择。
 3. 记录 Git 基线（`HEAD` 与已有未提交改动），后续只统计这次执行产生的变化。
-4. 当前工作区：`agent.launch`。新建工作树：`workspace.create({ projectId, name: "orc-031", agent, prompt })`。非 Git 项目禁用该选项。
-5. 保存终端 ID，进入进行中，45 秒内等待信号。
+4. 先以聊天会话启动，不支持时改用终端。新建工作树以任务编号命名，例如 `orc-031`。非 Git 项目禁用该选项。
+5. 保存会话或终端 ID，进入进行中，45 秒内等待信号。
 
 发给 Agent 的内容依次为标题、描述、编号的验收标准，最后一句要求它结束时说明改动与验证方式、需要决定时直接提问。
 
@@ -251,9 +256,10 @@ interface Run {
 | --- | --- |
 | 检测不到已安装的 Agent（路径不在 PATH 中） | 只提示，不禁止执行，由 45 秒启动检查兜底 |
 | 终端文本是界面截取，提取最后回复可能不准 | 提取失败时显示通用说明，终端输出始终可看，不影响流程 |
+| 聊天会话默认可能是「完全访问」，不会触发授权 | 命令行没有指定权限的参数，沿用 Orca 的设置，在使用说明中写明如何收紧 |
 | 多个任务在同一工作区修改 | 执行前提示并建议新建工作树 |
 | Orca 插件接口仍是 Alpha | 锁定最低版本，调用前用 `orca.host.has` 检查，缺失时给出升级提示 |
-| Codex 的真实工具参数没有在本机验证 | 归类函数对未知结构降级为工具名，不抛错 |
+| 聊天会话依赖 Orca 命令行的输出格式 | 出错时保留原因并提示，确定没有启动时改用终端 |
 
 ## 12. 复核记录
 
@@ -270,10 +276,11 @@ interface Run {
 
 | 项目 | 结果 |
 | --- | --- |
-| 单元与后台测试 | 25 项全部通过 |
+| 单元与后台测试 | 50 项全部通过 |
 | 原型与插件逐屏比对 | 105 屏，差异像素 0。反向验证：标题字距改动 0.2 像素即可检出 |
 | 界面交互 | 原型与插件执行同一套操作，全部通过 |
-| 真实 Orca 清单 1 至 9 | 全部通过，使用模拟 Agent |
+| 真实 Orca 清单 1 至 9 | 全部通过，使用模拟 Agent 和终端方式，早于聊天会话改动 |
+| 真实 Codex（GPT-6-Luna，聊天会话） | 7 个任务全部走完：只读分析与追问、独立工作树改代码并退回修改、提问后确认、中途停止再继续、启动后打开会话、授权请求处理后自动继续、归档与恢复 |
 | 命令行不存在 | 约 5 秒给出原因 |
 
-尚未验证：真实的 Codex 与 Claude Code 命令行（验收电脑没有安装）、macOS 与 Linux、SSH 与 WSL 工作区。模拟 Agent 按 Claude Code 的格式触发 Orca 自己安装的钩子，覆盖了插件能收到的信号，但不能代替真实会话。
+尚未验证：真实的 Claude Code（验收电脑没有安装）、macOS 与 Linux、SSH 与 WSL 工作区。模拟 Agent 按 Claude Code 的格式触发 Orca 自己安装的钩子，覆盖了插件能收到的信号，真实会话的结果以上表 Codex 一行为准。

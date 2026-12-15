@@ -25,13 +25,13 @@ const tasks: Task[] = ['29', '31', '34'].includes(scene)
         branch: w.branch,
         path: w.path,
         worktree: false,
-        run: t.run && { terminalId: 'demo', calls: (spark as number[]).map((n, i) => [minute - 11 + i, n]), ...run }
+        run: t.run && { chat: 'demo', calls: (spark as number[]).map((n, i) => [minute - 11 + i, n]), ...run }
       }
     })
 const need = (id: string) => tasks.find((t) => t.id === id)!
 const view = ({ run: r, ...t }: Task): TaskView => ({
   ...t,
-  run: r && { startedAt: r.startedAt, endedAt: r.endedAt, now: r.now, calls: r.calls, ask: r.ask, interactive: r.interactive, hasSession: !!r.sessionId, hasTerminal: !!r.terminalId }
+  run: r && { startedAt: r.startedAt, endedAt: r.endedAt, now: r.now, calls: r.calls, ask: r.ask, interactive: r.interactive, chat: !!r.chat, hasSession: !!r.chat, hasTerminal: !!r.terminalId }
 })
 const feed = (t: Task, e: Omit<FeedItem, 'at'>) => t.run!.feed.unshift({ at: env.now(), ...e })
 const handlers = new Map<string, (v: any) => void>()
@@ -41,7 +41,7 @@ const push = (t: Task) => {
 }
 const name = (t: Task) => D.agents.find((a: any) => a.id === t.agent).name
 const begin = (t: Task) => {
-  const run = { terminalId: 'demo', startedAt: env.now(), now: '正在启动 ' + name(t), calls: [], feed: [], files: [], term: '' } as unknown as Run
+  const run = { chat: 'demo', messages: [], startedAt: env.now(), now: '正在启动 ' + name(t), calls: [], feed: [], files: [], term: '' } as unknown as Run
   Object.assign(t, { status: 'running', reason: undefined, updatedAt: env.now(), run })
   feed(t, { kind: 'start', text: '启动 ' + name(t), detail: t.branch })
   return push(t)
@@ -69,7 +69,7 @@ const calls: Record<string, (v: any) => unknown> = {
   },
   detail: (v) => {
     const r = need(v.id).run
-    return { id: v.id, feed: [...(r?.feed ?? [])], files: r?.files ?? [], term: r?.term ?? '', result: r?.result }
+    return { id: v.id, feed: [...(r?.feed ?? [])], files: r?.files ?? [], term: '', messages: r?.messages, result: r?.result }
   },
   tail: (v) => need(v.id).run?.term ?? '',
   'task.save': ({ run, ...v }) => {
@@ -91,9 +91,10 @@ const calls: Record<string, (v: any) => unknown> = {
   },
   'task.reply': (v) => {
     const t = need(v.id)
-    Object.assign(t, { status: 'running', reason: undefined, updatedAt: env.now() })
-    Object.assign(t.run!, { endedAt: undefined, now: '正在处理你的回复' })
-    feed(t, { kind: 'reply', text: '你回复了 Agent', detail: v.text })
+    const live = t.status === 'running'
+    Object.assign(t, { status: 'running', reason: undefined, doneAt: undefined, updatedAt: env.now() })
+    Object.assign(t.run!, { endedAt: undefined, now: live ? t.run!.now : '正在处理你的回复', messages: [...(t.run!.messages ?? []), { role: 'user', text: v.text }] })
+    feed(t, { kind: 'reply', text: live ? '你补充了要求' : '你回复了 Agent', detail: v.text })
     return push(t)
   },
   'task.focus': () => null,
@@ -177,8 +178,12 @@ function play(c: Stage) {
         {
           sessionId: 'demo',
           endedAt: D.now - 12e4,
-          ask: '测试没有通过：缓存过期后仍返回旧值。Agent 已停止，终端仍保留完整输出。',
-          term: '$ pnpm test cache\n\n ✓ 写入后可以读取\n ✗ 过期后返回空值\n   期望 undefined，实际 "v1"\n\n1 failed · 8 passed'
+          ask: '测试没有通过：缓存过期后仍返回旧值。会话仍然保留，可以继续处理。',
+          messages: [
+            { role: 'agent', text: '缓存读写已经合并到同一个入口，正在运行测试。' },
+            { role: 'tool', kind: 'run', text: '运行 1 条命令' },
+            { role: 'error', text: '8 项通过，1 项失败：过期后应返回空值，实际仍返回旧值。' }
+          ]
         },
         { at: D.now - 12e4, kind: 'fail', text: '执行失败', detail: 'pnpm test cache' }
       ),
@@ -186,11 +191,8 @@ function play(c: Stage) {
       mark(
         't29',
         { status: 'pending', reason: 'permission', updatedAt: D.now - 6e4 },
-        {
-          ask: 'Agent 想运行 git push origin fix/order-page，需要你在终端里决定是否允许。',
-          term: '● Bash(git push origin fix/order-page)\n\n  是否允许运行这条命令？\n  1. 允许\n  2. 允许，并不再询问\n  3. 拒绝'
-        },
-        { at: D.now - 6e4, kind: 'ask', text: '请求授权', detail: 'git push origin fix/order-page' }
+        { ask: 'Claude Code 在等你确认一项请求，请到会话里处理。' },
+        { at: D.now - 6e4, kind: 'ask', text: '请求授权' }
       ),
     '32': () => {
       D.agents.find((a: any) => a.id === 'codex').installed = false

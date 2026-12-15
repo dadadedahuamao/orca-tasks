@@ -5,7 +5,7 @@ import { addDays, code, dayKey, monday, range } from '../shared/util.ts'
 import { type Anchor, Icon, rectOf, surfaceOpen } from './base.tsx'
 import { Archive, Drawer, type Tab, useDetail } from './drawer.tsx'
 import { agentOf, type Api, db, env } from './env.ts'
-import { Confirm, CONFIRM, type ConfirmType, type Draft, Policy, Reject, RunModal, TaskForm, TermModal } from './forms.tsx'
+import { ChatModal, Confirm, CONFIRM, type ConfirmType, type Draft, Policy, Reject, RunModal, TaskForm, TermModal } from './forms.tsx'
 import { AgentPop, FilterPop, PrioPop, ProjectPop, QuickPop, TaskMenu } from './menus.tsx'
 import { Board, EMPTY, type Filter, List, matches, Timeline } from './views.tsx'
 
@@ -49,6 +49,9 @@ export interface Actions {
   confirm(t: TaskView): void
   resume(t: TaskView): void
   reply(t: TaskView, text: string, msg?: string): void
+  /** 在会话窗口里发送，返回是否成功 */
+  send(t: TaskView, text: string): Promise<boolean>
+  /** 切换到 Orca 里的会话或终端 */
   terminal(t: TaskView): void
   sure(type: ConfirmType, t: TaskView): void
   policy(days: number): void
@@ -287,7 +290,9 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
       void act(async () => {
         const r: { task: TaskView; error?: string } = await api.request('task.save', v, SLOW)
         put(r.task)
+        db.prefer.workspaceId = v.workspaceId
         db.prefer.agent = v.agent
+        db.prefer.model = v.model
         setPop(null)
         openModal(null)
         if (r.error) return fail({ message: `${code(r.task)} 已创建，但没有启动：${r.error}` })
@@ -309,6 +314,14 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
         openModal(null)
         say(msg)
       }),
+    send: async (t, text) => {
+      let ok = false
+      await act(async () => {
+        put(await api.request('task.reply', { id: t.id, text }, SLOW))
+        ok = true
+      })
+      return ok
+    },
     terminal: (t) => void act(() => api.request('task.focus', { id: t.id }, SLOW)),
     sure: (type, t) => {
       if (type === 'move')
@@ -527,7 +540,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
       {t && modal?.type === 'run' && <RunModal t={t} all={live} x={x} />}
       {t && confirmType && <Confirm type={confirmType} t={t} x={x} />}
       {t && modal?.type === 'reject' && <Reject t={t} text={modal.text} x={x} />}
-      {t && modal?.type === 'terminal' && <TermModal t={t} text={detail?.term ?? ''} x={x} />}
+      {t && modal?.type === 'terminal' && (t.run?.chat ? <ChatModal t={t} d={detail} x={x} /> : <TermModal t={t} d={detail} x={x} />)}
       {modal?.type === 'policy' && <Policy x={x} />}
       {pop?.type === 'project' && <ProjectPop f={f} setF={setF} p={pop} all={live} x={x} />}
       {pop?.type === 'agent' && <AgentPop f={f} setF={setF} p={pop} x={x} />}

@@ -2,7 +2,7 @@
 import { useRef, useState } from 'preact/hooks'
 import type { TaskView } from '../shared/types.ts'
 import type { Actions, PopState } from './app.tsx'
-import { agentOptions, Icon, MI, Picker, Pop, Prio, PRIORITIES, projectOptions, STATUS_IDS, STATUS } from './base.tsx'
+import { agentChoices, agentOptions, choiceOf, choose, Icon, MI, Picker, Pop, Prio, PRIORITIES, projectOptions, STATUS_IDS, STATUS } from './base.tsx'
 import { db, wsIn } from './env.ts'
 import { blank, inputOf } from './forms.tsx'
 import type { Filter } from './views.tsx'
@@ -128,7 +128,7 @@ export function QuickPop({ p, x }: { p: PopState; x: Actions }) {
         />
         <div style={{ display: 'grid', gap: '8px', margin: '8px 0 12px' }}>
           <Picker label="项目" value={v.projectId} onChange={(id) => set({ ...v, projectId: id, workspaceId: wsIn(id) })} options={projectOptions()} />
-          <Picker label="Agent" value={v.agent} onChange={(agent) => set({ ...v, agent })} options={agentOptions()} />
+          <Picker label="Agent" value={choiceOf(v)} onChange={(id) => set({ ...v, ...choose(id) })} options={agentChoices()} />
         </div>
         <div style={{ display: 'flex', gap: '8px' }}>
           <button class="btn ghost" style={{ padding: '0 8px' }} onClick={() => x.modal({ type: 'new', init: v })}>

@@ -13,11 +13,11 @@
     "commands": [{ "id": "open", "title": "打开任务看板" }],
     "keybindings": [{ "command": "open", "key": "Mod+Alt+T" }],
     "statusBarItems": [
-      { "id": "running", "text": "任务看板", "tooltip": "打开任务看板", "icon": "play", "tone": "accent", "alignment": "left", "command": "open" },
+      { "id": "running", "text": "任务看板", "tooltip": "打开任务看板", "icon": "activity", "tone": "accent", "alignment": "left", "command": "open" },
       { "id": "attention", "text": "待处理", "icon": "bell", "tone": "warning", "alignment": "left", "command": "open" }
     ],
-    "events": [{ "on": "agent.status.changed" }, { "on": "workspace.created" }, { "on": "workspace.removed" }],
-    "hooks": [{ "event": "agent.tool.before" }, { "event": "agent.tool.after" }]
+    "events": [{ "on": "agent.status.changed" }, { "on": "workspace.created" }, { "on": "workspace.removed" }, { "on": "workspace.changed" }],
+    "hooks": [{ "event": "agent.launch.before" }, { "event": "agent.tool.before" }, { "event": "agent.tool.after" }]
   },
   "capabilities": [
     { "kind": "workspace:read" },

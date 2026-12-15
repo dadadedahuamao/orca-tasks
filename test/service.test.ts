@@ -250,3 +250,10 @@ test('命令不存在时很快说明原因', async () => {
   assert.equal(x.task(t.id).reason, 'failed')
   assert.match(x.task(t.id).run!.ask!, /没有 Claude Code 的命令/)
 })
+test('默认选中最近一次任务的工作区', async () => {
+  const x = await setup()
+  await x.s.save(x.input({ projectId: 'p2', workspaceId: 'w2' }))
+  assert.equal((await x.s.snapshot()).prefer.workspaceId, 'w2')
+  x.s.onFocus('w1')
+  assert.equal((await x.s.snapshot()).prefer.workspaceId, 'w1')
+})

@@ -18,7 +18,7 @@
     { id: 'w7', projectId: 'kb', name: '主工作树', branch: 'main', path: 'D:\\work\\mbm-kb' }
   ]
   const agents = [
-    { id: 'codex', name: 'Codex', installed: true },
+    { id: 'codex', name: 'Codex', installed: true, models: [{ id: 'gpt-6-luna', name: 'GPT-6-Luna' }] },
     { id: 'claude', name: 'Claude Code', installed: true }
   ]
   const ac = (...a) => a.map((text) => ({ text, done: false }))
@@ -55,7 +55,13 @@
           { path: 'src/query/query.ts', add: 32, del: 4 },
           { path: 'src/agent-log/agent-log.test.ts', add: 17, del: 0 }
         ],
-        term: '$ pnpm test agent-log\n\n ✓ 按时间范围筛选日志\n ✓ 分页返回稳定顺序\n ✓ 空结果返回空数组\n\n 12 passed · 2 running'
+        messages: [
+          { role: 'tool', kind: 'read', text: '读取 8 个文件' },
+          { role: 'agent', text: '瓶颈在 `query.ts` 的深分页：越往后翻，扫描的记录越多。我改成按**时间和编号**定位，再补充按时间范围筛选的回归测试。' },
+          { role: 'tool', kind: 'edit', text: '修改 3 次文件' },
+          { role: 'tool', kind: 'run', text: '运行 1 条命令' },
+          { role: 'agent', text: '12 个用例已经通过，剩下 2 个正在执行。' }
+        ]
       }
     },
     {
@@ -71,7 +77,10 @@
           { at: at(16, 16, 12, 39), kind: 'start', text: '启动 Claude Code', detail: 'fix/order-page' }
         ],
         files: [{ path: 'src/order/page.ts', add: 9, del: 6 }],
-        term: '● 分页参数在切换筛选条件时没有重置，正在修改 page.ts'
+        messages: [
+          { role: 'tool', kind: 'read', text: '读取 5 个文件' },
+          { role: 'agent', text: '切换筛选条件时没有重置页码，所以翻页后仍在请求第一页。正在修改 `page.ts`。' }
+        ]
       }
     },
     {
@@ -86,7 +95,10 @@
           { at: at(16, 15, 59, 56), kind: 'start', text: '启动 Codex', detail: 'refactor/cache' }
         ],
         files: [],
-        term: '正在梳理缓存读写入口'
+        messages: [
+          { role: 'agent', text: '先梳理缓存的读写入口，找出重复请求来自哪里。' },
+          { role: 'tool', kind: 'read', text: '读取 6 个文件' }
+        ]
       }
     },
     {
@@ -104,7 +116,12 @@
           { at: at(16, 15, 41), kind: 'start', text: '启动 Claude Code', detail: 'main' }
         ],
         files: [{ path: 'docs/migration-plan.md', add: 86, del: 0 }],
-        term: '● 已完成方案初稿 docs/migration-plan.md\n\n  先核对字段映射和历史数据量，再分批验证。\n  保留旧字段，待核对通过后另行安排清理。\n\n  是否先在测试环境验证迁移方案？\n  确认后仅生成验证清单，不执行数据库变更。'
+        messages: [
+          { role: 'tool', kind: 'read', text: '读取 11 个文件' },
+          { role: 'agent', text: '方案初稿写在 `docs/migration-plan.md`：\n- 先核对字段映射和历史数据量，再分批验证\n- 保留旧字段，核对通过后另行安排清理' },
+          { role: 'tool', kind: 'edit', text: '修改 1 次文件' },
+          { role: 'agent', text: '是否先在测试环境验证迁移方案？确认后仅生成验证清单，不执行数据库变更。' }
+        ]
       }
     },
     {
@@ -121,7 +138,11 @@
           { at: at(16, 14, 2), kind: 'start', text: '启动 Codex', detail: 'main' }
         ],
         files: [{ path: 'docs/deploy.md', add: 41, del: 18 }],
-        term: '已补充环境依赖、配置示例和部署命令。'
+        messages: [
+          { role: 'agent', text: '对照构建配置核对了一遍，文档里缺少 Node 版本和两个环境变量。' },
+          { role: 'tool', kind: 'edit', text: '修改 1 次文件' },
+          { role: 'agent', text: '已补充环境依赖、配置示例和部署命令。' }
+        ]
       }
     },
     {
@@ -141,14 +162,18 @@
           { path: 'src/validation.ts', add: 63, del: 21 },
           { path: 'src/validation.test.ts', add: 48, del: 0 }
         ],
-        term: '已补充必填字段校验并验证边界值。'
+        messages: [
+          { role: 'agent', text: '错误提示分散在三处，我先合并到 `validation.ts`，再补充边界值用例。' },
+          { role: 'tool', kind: 'edit', text: '修改 2 次文件' },
+          { role: 'agent', text: '已补充必填字段校验并验证边界值。' }
+        ]
       }
     }
   ]
   const old = (no, title, projectId, workspaceId, agent, d, h, m) => ({
     id: 't' + no, no, title, status: 'done', projectId, workspaceId, agent, priority: 'normal', desc: '', accept: [],
     createdAt: at(d - 2, 9, 0), updatedAt: at(d, h, m), doneAt: at(d, h, m), archivedAt: at(d + 7, 0, 0),
-    run: { startedAt: at(d, h - 1, m), endedAt: at(d, h, m), spark: [], feed: [], files: [], term: '', result: '' }
+    run: { startedAt: at(d, h - 1, m), endedAt: at(d, h, m), spark: [], feed: [], files: [], messages: [], result: '' }
   })
   const archive = [
     old(23, '补充登录接口测试', 'platform', 'w1', 'claude', 9, 17, 20),

@@ -38,7 +38,24 @@ export function lastMessage(lines: string[], max = 600): string {
   const s = out.join('\n').replace(/\n{3,}/g, '\n\n').trim()
   return s.length > max ? '…' + s.slice(-max) : s
 }
-export const asksQuestion = (s: string) => /[?？]["'”’」）)]?\s*$/.test(s)
+export const asksQuestion = (s: string) => {
+  // 提问之后常跟一句补充说明，所以看整个末段；代码和链接里的问号不算
+  const last = s.replace(/```[\s\S]*?(```|$)/g, '').trim().split(/\n\s*\n/).at(-1)!
+  return /[?？]/.test(last.replace(/`[^`]*`|\]\([^)]*\)|https?:\S+/g, ''))
+}
 /** 各类命令解释器报告「命令不存在」的文字 */
 export const commandMissing = (s: string) =>
   /CommandNotFoundException|command not found|is not recognized as|不是内部或外部命令|无法将[“"'].+?[”"']项识别为|Unknown command:/.test(s.replace(/\n/g, ''))
+/** Codex 用「■」标出的错误。之后又有新的回复时不算 */
+export function errorLine(lines: string[]) {
+  const text = lines.map((x) => x.replace(/\s+$/, ''))
+  const at = text.findLastIndex((x) => /^\s*■\s/.test(x))
+  if (at < 0 || text.slice(at + 1).some((x) => MARK.test(x))) return ''
+  const out = [text[at]!.replace(/^\s*■\s+/, '')]
+  for (const x of text.slice(at + 1)) {
+    if (!x.trim() || /^\s*[>❯›]/.test(x)) break
+    out.push(x.trim())
+  }
+  return out.join(' ').slice(0, 400)
+}
+export const badModel = (s: string) => /model\b.*(?:not supported|not found|does not exist|no access|not have access)/i.test(s)

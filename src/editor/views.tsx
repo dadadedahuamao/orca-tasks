@@ -1,7 +1,7 @@
 // 看板、列表、时间线
 import { useState } from 'preact/hooks'
 import type { Priority, Status as S, TaskView } from '../shared/types.ts'
-import { addDays, ago, code, DAY, dayKey, keyDay, range, spark } from '../shared/util.ts'
+import { addDays, ago, code, DAY, dayKey, keyDay, plain, range, spark } from '../shared/util.ts'
 import type { Actions } from './app.tsx'
 import { AgentMark, Elapsed, Hit, Icon, Prio, PRIORITY, REASON, rectOf, Spark, Status, STATUS, STATUS_IDS } from './base.tsx'
 import { agentOf, env, projectName } from './env.ts'
@@ -105,7 +105,7 @@ function Card({ t, q, sel, x }: { t: TaskView; q: string; sel: boolean; x: Actio
       {t.status === 'pending' && (
         <div class={'ask' + (t.reason === 'failed' ? ' bad' : '')}>
           <b>{REASON[t.reason ?? 'review']}</b>
-          <span>{r?.ask}</span>
+          <span>{plain(r?.ask ?? '')}</span>
         </div>
       )}
       <div class="card-f">
@@ -165,7 +165,7 @@ export function Board({ list, f, sel, x, dragging }: { list: TaskView[]; f: Filt
             }}
           >
             <header class="col-h">
-              <Status s={s} />
+              <Status s={s} idle={!items.length} />
               <h2>{STATUS[s]}</h2>
               <span class="num">{items.length}</span>
               <span class="grow" />

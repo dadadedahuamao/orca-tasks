@@ -1567,6 +1567,117 @@
     opacity: 0;
   }
 }
+.ot .talk {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  border-radius: var(--r-l);
+  background: var(--sunken);
+  padding: 14px 16px;
+  max-height: 320px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.ot .chat .talk {
+  background: none;
+  border-radius: 0;
+  padding: 20px 24px;
+  gap: 16px;
+  align-content: start;
+  height: min(520px, 60vh);
+  max-height: none;
+}
+.ot .chat .m-h {
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.ot .chat .m-h h2 small {
+  display: block;
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 400;
+  margin-top: 1px;
+}
+.ot .chat .m-b {
+  padding: 0;
+  overflow: visible;
+}
+.ot .chat .m-f {
+  padding: 0 24px 20px;
+  border: 0;
+}
+.ot .composer {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 7px 7px 7px 14px;
+  border-radius: var(--r-l);
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--line-2);
+  transition: box-shadow 0.15s;
+}
+.ot .composer:focus-within {
+  box-shadow: 0 0 0 1px var(--ink-3), 0 0 0 4px var(--hover);
+}
+.ot .composer textarea {
+  flex: 1;
+  min-width: 0;
+  max-height: 140px;
+  padding: 5px 0;
+  line-height: 1.6;
+  overflow: auto;
+}
+.ot .composer .btn {
+  width: 32px;
+  padding: 0;
+  justify-content: center;
+}
+.ot .talk > * {
+  line-height: 1.75;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ot .talk .me {
+  justify-self: end;
+  max-width: 86%;
+  padding: 7px 12px;
+  border-radius: var(--r-l) var(--r-l) 4px var(--r-l);
+  background: var(--run-soft);
+}
+.ot .talk .tool {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.ot .talk .tool .i {
+  width: 13px;
+  height: 13px;
+}
+.ot .talk .bad {
+  color: var(--danger);
+}
+.ot .rich code {
+  font: 12px/1.5 var(--mono);
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--idle-soft);
+}
+.ot .rich strong {
+  font-weight: 600;
+}
+.ot .rich pre {
+  margin: 6px 0 0;
+  padding: 10px 12px;
+  border-radius: var(--r-m);
+  background: var(--idle-soft);
+  font: 12px/1.6 var(--mono);
+  white-space: pre-wrap;
+}
 .ot .files li {
   display: flex;
   align-items: center;
