@@ -1,0 +1,126 @@
+// 项目树里的「任务中心」。它是一个只含占位文件的普通文件夹项目，点击后直接显示看板
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import type { KV } from './store.ts'
+import type { Host } from './service.ts'
+
+const NAME = '任务中心'
+const BOARD = '任务看板'
+export const CENTER_DIR = path.join(os.homedir(), '.orca', NAME)
+/** 我们自己写过的名称。用户改成别的名字后不再覆盖 */
+const OURS = /^(任务中心|任务看板|(任务看板 · )?(\d+ 进行中|\d+ 待处理|\d+ 进行中 · \d+ 待处理))$/
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+export function samePath(a: string, b: string) {
+  const n = (p: string) => {
+    const s = path.resolve(p)
+    return process.platform === 'win32' ? s.toLowerCase() : s
+  }
+  return n(a) === n(b)
+}
+/** 固定到侧栏顶部后没有项目标题，所以名称里始终带上看板。位置有限，只显示最需要留意的数量 */
+export const labelOf = (running: number, pending: number) => (pending ? `${BOARD} · ${pending} 待处理` : running ? `${BOARD} · ${running} 进行中` : BOARD)
+
+type Row = { id: string; name: string; path: string; hostId: string | null }
+export interface CenterDeps {
+  host: Host
+  kv: KV
+  cli: <T>(args: string[]) => Promise<T>
+  log: (m: string) => void
+  dir?: string
+  pace?: number
+}
+
+export class Center {
+  id: string | undefined
+  private d: CenterDeps
+  private dir: string
+  private label = BOARD
+  private focused: string | undefined
+  /** 最近一次看到的终端，用来识别 Orca 自动新开的终端 */
+  private terms = new Set<string>()
+  private adding: Promise<string | undefined> | undefined
+  constructor(d: CenterDeps) {
+    this.d = d
+    this.dir = d.dir ?? CENTER_DIR
+  }
+  owns = (p: string) => samePath(p, this.dir)
+
+  /** force 为用户主动打开时的行为：入口被移除后重新加回 */
+  ensure(force = false) {
+    return (this.adding ??= this.find(force).finally(() => (this.adding = undefined)))
+  }
+  private async row() {
+    const { workspaces } = (await this.d.host.call('workspace.list')) as { workspaces: Row[] }
+    return workspaces.find((w) => (!w.hostId || w.hostId === 'local') && this.owns(w.path))
+  }
+  private async find(force: boolean) {
+    let row = await this.row()
+    if (!row) {
+      this.id = undefined
+      // 用户从项目树移除过，不擅自加回
+      if (!force && (await this.d.kv.get('center'))) return undefined
+      await mkdir(this.dir, { recursive: true })
+      const file = path.join(this.dir, BOARD)
+      const text = '这个文件用于在 Orca 中打开任务看板，任务数据不保存在这里。\n'
+      if ((await readFile(file, 'utf8').catch(() => null)) !== text) await writeFile(file, text)
+      await this.d.cli(['repo', 'add', '--path', this.dir, '--kind', 'folder'])
+      await this.d.kv.set('center', { added: true })
+      for (let i = 0; i < 10 && !(row = await this.row()); i++) await wait(300 * (this.d.pace ?? 1))
+      if (!row) throw new Error('任务中心没有出现在项目列表中')
+      this.id = row.id
+      // 先放好看板标签，首次点击时 Orca 就不会为空工作区新建终端
+      await this.show().catch((e) => this.d.log('预先打开看板失败：' + (e as Error).message))
+    }
+    this.id = row.id
+    await this.rename(row.name)
+    return row.id
+  }
+  private show() {
+    return this.d.host.call('editor.open', { workspaceId: this.id, path: BOARD })
+  }
+  async open() {
+    const id = await this.ensure(true)
+    if (!id) throw new Error('任务中心不可用')
+    await this.d.host.call('workspace.open', { workspaceId: id })
+    await this.show()
+  }
+  async status(running: number, pending: number) {
+    this.label = labelOf(running, pending)
+    if (!this.id) return
+    const row = await this.row()
+    if (row) await this.rename(row.name)
+  }
+  private async rename(now: string) {
+    if (now === this.label || !OURS.test(now)) return
+    await this.d.host.call('workspace.rename', { workspaceId: this.id, name: this.label })
+  }
+
+  /** 用户点击项目树里的任务中心时显示看板 */
+  async onFocus(ctx: { workspaceId?: string; terminals?: { id: string }[] } | null) {
+    const entered = !!this.id && ctx?.workspaceId === this.id && this.focused !== this.id
+    this.focused = ctx?.workspaceId
+    if (ctx?.workspaceId !== this.id || !this.id) return
+    if (!entered) {
+      this.terms = new Set(ctx?.terminals?.map((t) => t.id))
+      return
+    }
+    const before = this.terms
+    await this.show()
+    // 看板标签被关掉后再进来，Orca 会先补一个空终端，这里把它收掉
+    await wait(1200 * (this.d.pace ?? 1))
+    const { terminals } = (await this.d.host.call('terminal.list', { workspaceId: this.id })) as { terminals: { id: string }[] }
+    this.terms = new Set()
+    for (const t of terminals) {
+      if (before.has(t.id) || this.focused !== this.id) this.terms.add(t.id)
+      else await this.d.host.call('terminal.close', { terminalId: t.id }).catch(() => this.terms.add(t.id))
+    }
+  }
+  async init() {
+    await this.ensure()
+    if (!this.id) return
+    const { terminals } = (await this.d.host.call('terminal.list', { workspaceId: this.id })) as { terminals: { id: string }[] }
+    this.terms = new Set(terminals.map((t) => t.id))
+  }
+}

@@ -1,19 +1,63 @@
 # Orca Tasks
 
-面向 Orca 桌面客户端的跨项目任务看板。打开任务中心，就能看到哪些 Agent 正在工作、哪些任务需要人来决定，以及每项工作属于哪个项目。
+面向 Orca 桌面端的跨项目任务看板。写下要完成什么，交给 Codex 或 Claude Code 执行，然后在一块看板上查看进度、回答问题、验收结果。
 
-**当前阶段为设计原型。** 仓库还没有可安装的 Orca 插件。原型使用演示数据，不会启动 Agent、修改项目文件或保存操作结果。
+![任务看板](docs/prototype/screens/00.webp)
 
-![浅色紧凑版任务看板，左下角为单行任务中心入口](docs/prototype/screens/00.png)
+## 安装
 
-## 体验原型
+需要 Orca 1.4.310 或更高版本，并且已经安装、登录至少一个 Agent 命令行，例如 `codex` 或 `claude`。
 
-克隆仓库后，用浏览器打开 [交互原型](docs/prototype/Orca-Tasks.html) 或 [28 张效果图](docs/prototype/index.html)。无需安装依赖。离线分享时请保留整个 `docs/prototype` 目录。在 GitHub 上可直接阅读[设计说明与逐图索引](docs/design.md)。
+仓库已包含构建产物，克隆后在仓库目录执行：
 
-建议先点「新建任务」查看项目、工作区和 Agent 的选择方式。按 Esc 返回，点「优化智能体日志查询」查看执行动态，再点「确认数据迁移方案」体验人工确认。
+```powershell
+orca plugin install .
+```
+
+Orca 会列出插件需要的权限，并给出一条带 `--approve` 的命令，确认后执行它即可。如果提示找不到 `orca`，可以在 Windows 上使用完整路径 `%LOCALAPPDATA%\Programs\orca\resources\bin\orca.cmd`。
+
+卸载使用 `orca plugin uninstall local.task-center`。
+
+## 使用
+
+1. 点击项目树里「任务中心」下面的「任务看板」，也可以点左下角状态栏的「任务看板」，或按 `Ctrl+Alt+T`（macOS 为 `Cmd+Option+T`）。
+2. 点击「新建任务」，填写任务、工作区、Agent、模型和验收标准，选择「创建并执行」。
+3. Agent 停下来时，任务进入「待处理」，卡片上写明原因。点开后可以确认、退回修改，或点「打开会话」直接在看板里和 Agent 对话。
+4. 检查无误后点击「验收通过」。完成 7 天后自动归档，天数可以调整。
 
 | 创建任务 | 查看执行动态 |
 | --- | --- |
-| ![创建任务](docs/prototype/screens/01.png) | ![执行动态](docs/prototype/screens/04.png) |
+| ![创建任务](docs/prototype/screens/01.webp) | ![执行动态](docs/prototype/screens/04.webp) |
 
-原型使用 lucide-static 1.91.0 的图标，见[第三方许可](docs/prototype/LICENSE-lucide.txt)。
+几点说明：
+
+- 安装后会在项目树添加「任务中心」，对应文件夹 `~/.orca/任务中心`，里面只有一个用来打开看板的占位文件。不需要时可以从项目树移除。
+- 建议右键「任务看板」选择「固定」。它会移到侧栏最上方，不再随项目折叠，重启后仍然保留。Orca 没有向插件开放这个操作，需要手动点一次。
+- Agent 以 Orca 聊天会话运行，电脑上不支持聊天方式时改用终端。Agent 请求授权时，点击「去 Orca 处理」到会话里确认。
+- 会话的权限沿用 Orca 的设置。权限为「完全访问」时，Agent 不经询问就能改动工作区以外的文件；需要逐项确认的任务，请在 Orca 会话输入框左下角的盾牌按钮里改为「请求批准」。
+- 「在 Orca 中查看」会打开任务所在的工作区。多个任务共用一个工作区时，Orca 停在上次使用的标签，请按标签上的任务编号切换。
+- 任务数据保存在 Orca 的插件存储里，只在本机。
+- 重启 Orca 后，执行到一半的任务会显示「会话已断开」，点击「继续会话」即可接着做。
+- SSH 与 WSL 工作区可以执行任务，但没有执行动态和文件变更统计，因为 Orca 暂不提供这些主机的工具事件。
+
+## 开发
+
+```powershell
+npm install
+npm run check
+```
+
+| 命令 | 作用 |
+| --- | --- |
+| `npm run check` | 类型检查、单元测试，并生成安装包 `release/task-center` |
+| `npm run build` | 只更新 `dist` |
+| `npm run demo` | 生成 `.demo/index.html`，用演示数据在浏览器里查看界面 |
+| `orca plugin dev load .` | 以开发模式加载，`dist` 变化后自动重载 |
+
+样式、图标和字体只在 `docs/prototype/assets` 维护，原型与插件共用。
+
+- [开发方案](docs/development-plan.md)：能力取舍、状态机、接口和验收记录
+- [设计说明](docs/design.md)：布局决定与逐图索引
+- [交互原型](docs/prototype/Orca-Tasks.html)、[全部效果图](docs/prototype/index.html)
+
+第三方组件：Preact（MIT）、htm（Apache-2.0）、Lucide（ISC）、Geist（OFL-1.1）。许可文本随文件附带。

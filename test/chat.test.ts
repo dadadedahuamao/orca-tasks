@@ -1,0 +1,209 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { type ChatApi, chatApi, type Entry, NoChat, toMessages, turnOf } from '../src/worker/chat.ts'
+import { setup, wait } from './helpers.ts'
+
+const user = (text: string): Entry => ({ kind: 'message', role: 'user', text })
+const agent = (text: string): Entry => ({ kind: 'message', role: 'assistant', text })
+const shell: Entry = { kind: 'tool', name: 'shell', state: 'completed' }
+const error = (text: string): Entry => ({ kind: 'error', text })
+
+async function make() {
+  const log: any[][] = []
+  const box = { entries: [user('任务说明')] as Entry[], down: undefined as Error | undefined, sending: undefined as (() => void) | undefined }
+  const chat: ChatApi = {
+    async start(o) {
+      log.push(['start', o])
+      if (box.down) throw box.down
+      return { chat: 'c1' }
+    },
+    async create(o) {
+      log.push(['create', o])
+      x.world.workspaces.push({ id: 'wt9', projectId: 'p1', name: o.name, branch: o.name, path: 'D:\\wt\\orc-001', hostId: 'local' })
+      return { chat: 'c1', path: 'd:/wt/orc-001' }
+    },
+    read: async () => box.entries,
+    send: async (...a) => {
+      log.push(['send', ...a])
+      box.sending?.()
+    },
+    rename: async (...a) => void log.push(['rename', ...a]),
+    closeTerminal: async (...a) => void log.push(['closeTerminal', ...a])
+  }
+  const x = await setup({ chat })
+  const on = (state: 'working' | 'done' | 'blocked', outcome?: string) =>
+    x.s.onStatus({ paneKey: 'structured-agent-session-c1:leaf', sessionId: 'sess', workspaceListId: 'w1', state, mainAgent: { outcome } })
+  const run = async (v = {}) => {
+    const { task } = await x.s.save(x.input({ ...v, run: true }))
+    return task.id
+  }
+  return { ...x, log, box, on, run, names: () => log.map((l) => l[0]) }
+}
+
+test('任务在聊天会话里执行，说明保留换行', async () => {
+  const x = await make()
+  const id = await x.run({ model: 'm1' })
+  const [, o] = x.log[0]!
+  assert.equal(o.workspaceId, 'w1')
+  assert.equal(o.model, 'm1')
+  assert.match(o.prompt, /修复分页[\s\S]*\n[\s\S]*翻页不重复/)
+  assert.deepEqual(x.log[1], ['rename', 'c1', 'ORC-001 修复分页'])
+  assert.ok(!x.calls.some(([m]) => m === 'agent.launch'), '不再启动终端')
+  assert.equal(x.s.view(x.task(id)).run!.chat, true)
+})
+test('执行、完成、验收', async () => {
+  const x = await make()
+  const id = await x.run()
+  x.on('working')
+  x.box.entries.push(agent('先看代码'), shell, shell)
+  await wait(40)
+  const r = x.task(id).run!
+  assert.equal(r.now, '正在运行命令')
+  assert.deepEqual(r.messages!.map((m) => m.text), ['先看代码', '运行 2 条命令'])
+  assert.equal(r.calls.at(-1)![1], 2)
+  x.box.entries.push(agent('已经修好，测试通过。'))
+  x.on('done', 'success')
+  await wait(40)
+  assert.equal(x.task(id).status, 'pending')
+  assert.equal(x.task(id).reason, 'review')
+  assert.equal(r.ask, '已经修好，测试通过。')
+  await x.s.accept(id)
+  assert.equal(x.task(id).status, 'done')
+})
+test('Agent 提问后可以多行回复并继续', async () => {
+  const x = await make()
+  const id = await x.run()
+  x.on('working')
+  x.box.entries.push(agent('两种写法都可以，要不要保留旧接口？'))
+  x.on('done', 'success')
+  await wait(40)
+  assert.equal(x.task(id).reason, 'question')
+  await x.s.reply(id, '保留。\n另外补充测试')
+  assert.deepEqual(x.log.at(-1), ['send', 'c1', '保留。\n另外补充测试', false])
+  assert.equal(x.task(id).status, 'running')
+  x.box.entries.push(user('保留。\n另外补充测试'), agent('已补充。'))
+  x.on('working')
+  x.on('done', 'success')
+  await wait(40)
+  assert.equal(x.task(id).run!.ask, '已补充。')
+})
+test('发送返回之前就开始工作，仍记为看板里的回复', async () => {
+  const x = await make()
+  const id = await x.run()
+  x.on('working')
+  x.box.entries.push(agent('完成'))
+  x.on('done', 'success')
+  await wait(40)
+  x.box.sending = () => x.on('working')
+  await x.s.reply(id, '再改一处')
+  const t = x.task(id)
+  assert.deepEqual([t.status, t.run!.seenWorking, t.run!.confirmBy], ['running', true, undefined])
+  assert.deepEqual([t.run!.feed[0]!.text, t.run!.feed[1]!.text], ['你回复了 Agent', '本轮执行结束'])
+})
+test('发送失败时恢复原状', async () => {
+  const x = await make()
+  const id = await x.run()
+  x.on('working')
+  x.box.entries.push(agent('要不要继续？'))
+  x.on('done', 'success')
+  await wait(40)
+  const before = structuredClone(x.task(id))
+  x.box.sending = () => {
+    throw new Error('会话已关闭')
+  }
+  await assert.rejects(x.s.reply(id, '继续'), /发送失败：会话已关闭/)
+  const { updatedAt: _a, ...now } = x.task(id)
+  const { updatedAt: _b, ...old } = before
+  assert.deepEqual(now, old)
+})
+test('执行中可以补充要求，完成后可以继续对话', async () => {
+  const x = await make()
+  const id = await x.run()
+  x.on('working')
+  await x.s.reply(id, '顺便更新说明')
+  assert.deepEqual(x.log.at(-1), ['send', 'c1', '顺便更新说明', true])
+  assert.equal(x.task(id).status, 'running')
+  assert.equal(x.task(id).run!.messages!.at(-1)!.text, '顺便更新说明')
+  x.box.entries.push(agent('完成'))
+  x.on('done', 'success')
+  await wait(40)
+  await x.s.accept(id)
+  await x.s.reply(id, '再补一个测试')
+  assert.equal(x.task(id).status, 'running')
+  assert.equal(x.task(id).doneAt, undefined)
+})
+test('重启后仍能关闭以前的终端', async () => {
+  const x = await make()
+  x.box.down = new NoChat('unavailable')
+  const id = await x.run()
+  x.world.terminals.length = 0
+  await x.s.stop(id)
+  x.box.down = undefined
+  x.task(id).run!.terminalId = 'old'
+  await x.s.run(id, 'here', false)
+  assert.ok(x.log.some((l) => l[0] === 'closeTerminal' && l[1] === 'old'))
+})
+test('模型不可用时说明原因，不等待超时', async () => {
+  const x = await make()
+  const id = await x.run({ model: 'bad' })
+  x.box.entries.push(error("Codex couldn't use the selected model. Pick another model and send again."))
+  x.on('done')
+  await wait(40)
+  assert.equal(x.task(id).reason, 'failed')
+  assert.match(x.task(id).run!.ask!, /换一个模型/)
+})
+test('停止后收尾信号不会让任务重新开始', async () => {
+  const x = await make()
+  const id = await x.run()
+  x.on('working')
+  await x.s.stop(id)
+  assert.equal(x.log.at(-1)![0], 'send')
+  assert.equal(x.log.at(-1)![3], true)
+  x.on('working')
+  await wait(20)
+  assert.equal(x.task(id).reason, 'stopped')
+  x.on('done')
+  await wait(20)
+  assert.equal(x.task(id).reason, 'stopped')
+  await x.s.reply(id, '继续完成上面的任务。')
+  x.on('working')
+  assert.equal(x.task(id).status, 'running')
+})
+test('不支持聊天的 Agent 改用终端，其他错误不重复启动', async () => {
+  const x = await make()
+  x.box.down = new NoChat('unavailable')
+  const id = await x.run()
+  assert.ok(x.task(id).run!.terminalId)
+  assert.equal(x.s.view(x.task(id)).run!.chat, false)
+  const y = await make()
+  y.box.down = new Error('timeout')
+  await y.run().catch(() => {})
+  assert.ok(!y.calls.some(([m]) => m === 'agent.launch'))
+})
+test('独立工作树按路径找到，之后的执行信号对应到任务', async () => {
+  const x = await make()
+  const id = await x.run({ worktree: true })
+  assert.equal(x.log[0]![0], 'create')
+  assert.equal(x.task(id).run!.workspaceId, 'wt9')
+  x.s.onFocus('wt9')
+  assert.equal((await x.s.snapshot()).prefer.workspaceId, 'w1', '新任务回到来源的工作区')
+  x.on('working')
+  assert.equal(x.task(id).run!.seenWorking, true)
+})
+test('命令行参数与错误识别', async () => {
+  const seen: string[][] = []
+  const api = chatApi(async (args) => {
+    seen.push(args)
+    if (args.includes('gemini')) throw Object.assign(new Error('x'), { code: 'agent_launch_surface_unavailable' })
+    return { outcome: { kind: 'structured', sessionId: 's' } } as never
+  })
+  assert.deepEqual(await api.start({ agent: 'codex', model: 'm', prompt: 'a\nb', show: true, workspaceId: 'w' }), { chat: 's' })
+  assert.deepEqual(seen[0], ['agent', 'launch', '--worktree', 'w', '--agent', 'codex', '--surface', 'chat', '--model', 'm', '--prompt', 'a\nb', '--focus'])
+  await assert.rejects(api.start({ agent: 'gemini', prompt: 'a', show: false, workspaceId: 'w' }), NoChat)
+})
+test('整理会话内容', () => {
+  const m = toMessages([user('说明'), shell, shell, agent('好'), shell, error('断开'), agent('恢复')])
+  assert.deepEqual(m.map((x) => x.text), ['运行 2 条命令', '好', '运行 1 条命令', '断开', '恢复'])
+  assert.deepEqual(turnOf(m), { said: '恢复', error: '' })
+  assert.equal(turnOf(toMessages([user('说明'), agent('好'), error('断开')])).error, '断开')
+})

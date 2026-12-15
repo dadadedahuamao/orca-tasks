@@ -1,107 +1,43 @@
-<!doctype html><meta charset="utf-8" /><title>Orca Tasks · 效果图</title
-><style>
-  body {
-    background: #f4f5f9;
-    margin: 4%;
-    font:
-      15px Microsoft YaHei,
-      sans-serif;
-    color: #202132;
-  }
-  main {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr));
-    gap: 22px;
-  }
-  a {
-    color: #3432b6;
-    text-decoration: none;
-  }
-  main a {
-    background: white;
-    box-shadow: 0 3px 12px #1521510a;
-    border: 1px solid #e1e3ea;
-    border-radius: 14px;
-    overflow: hidden;
-    color: inherit;
-  }
-  img {
-    width: 100%;
-    display: block;
-  }
-  b {
-    display: block;
-    padding: 14px 18px;
-  }
-  p {
-    margin-bottom: 32px;
-    color: #697287;
-  }
-  main a:hover {
-    border-color: #625de1;
-  }
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orca Tasks 界面图集</title>
+<link rel="stylesheet" href="assets/tasks.css">
+<style>
+  body { margin: 0; background: #f7f6f4; }
+  .ot { height: auto; min-height: 100vh; overflow: visible; font-size: 14px; }
+  .wrap { max-width: 1360px; margin: 0 auto; padding: 56px 32px 80px; }
+  .ot h1 { font-size: 30px; line-height: 40px; font-weight: 600; }
+  .lead { color: var(--ink-2); margin: 8px 0 22px !important; max-width: 620px; line-height: 1.75; }
+  .ot a { color: inherit; text-decoration: none; }
+  .ot h2 { font-size: 17px; font-weight: 600; margin: 48px 0 16px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr)); gap: 28px 24px; }
+  .grid img { width: 100%; display: block; border-radius: 12px; box-shadow: var(--sh-1); transition: box-shadow .2s; aspect-ratio: 1440 / 900; object-fit: cover; object-position: top; }
+  .grid a:hover img { box-shadow: var(--sh-2); }
+  .grid span { display: block; margin-top: 10px; font-weight: 500; }
 </style>
-<h1>Orca Tasks　·　交互图集</h1>
-<p>
-  点击图片查看原尺寸　 /　 <a href="Orca-Tasks.html">打开可点击原型 ↗</a>　 /　
-  Esc 返回看板　 /　 所有操作仅作演示
-</p>
-<main>
-  <a href="screens/00.png"
-    ><img loading="lazy" src="screens/00.png" /><b>00　任务看板</b></a
-  ><a href="screens/01.png"
-    ><img loading="lazy" src="screens/01.png" /><b>01　新建任务</b></a
-  ><a href="screens/02.png"
-    ><img loading="lazy" src="screens/02.png" /><b>02　列头快速新建</b></a
-  ><a href="screens/03.png"
-    ><img loading="lazy" src="screens/03.png" /><b>03　执行任务</b></a
-  ><a href="screens/04.png"
-    ><img loading="lazy" src="screens/04.png" /><b>04　执行动态</b></a
-  ><a href="screens/05.png"
-    ><img loading="lazy" src="screens/05.png" /><b>05　等待确认</b></a
-  ><a href="screens/06.png"
-    ><img loading="lazy" src="screens/06.png" /><b>06　完成记录</b></a
-  ><a href="screens/07.png"
-    ><img loading="lazy" src="screens/07.png" /><b>07　任务归档</b></a
-  ><a href="screens/08.png"
-    ><img loading="lazy" src="screens/08.png" /><b>08　归档设置</b></a
-  ><a href="screens/09.png"
-    ><img loading="lazy" src="screens/09.png" /><b>09　项目选择</b></a
-  ><a href="screens/10.png"
-    ><img loading="lazy" src="screens/10.png" /><b>10　Agent 选择</b></a
-  ><a href="screens/11.png"
-    ><img loading="lazy" src="screens/11.png" /><b>11　搜索任务</b></a
-  ><a href="screens/12.png"
-    ><img loading="lazy" src="screens/12.png" /><b>12　高级筛选</b></a
-  ><a href="screens/13.png"
-    ><img loading="lazy" src="screens/13.png" /><b>13　更多操作</b></a
-  ><a href="screens/14.png"
-    ><img loading="lazy" src="screens/14.png" /><b>14　优先级</b></a
-  ><a href="screens/15.png"
-    ><img loading="lazy" src="screens/15.png" /><b>15　编辑任务</b></a
-  ><a href="screens/16.png"
-    ><img loading="lazy" src="screens/16.png" /><b>16　列表视图</b></a
-  ><a href="screens/17.png"
-    ><img loading="lazy" src="screens/17.png" /><b>17　时间线</b></a
-  ><a href="screens/18.png"
-    ><img loading="lazy" src="screens/18.png" /><b>18　未开始详情</b></a
-  ><a href="screens/19.png"
-    ><img loading="lazy" src="screens/19.png" /><b>19　任务说明</b></a
-  ><a href="screens/20.png"
-    ><img loading="lazy" src="screens/20.png" /><b>20　终端预览</b></a
-  ><a href="screens/21.png"
-    ><img loading="lazy" src="screens/21.png" /><b>21　停止执行</b></a
-  ><a href="screens/22.png"
-    ><img loading="lazy" src="screens/22.png" /><b>22　退回修改</b></a
-  ><a href="screens/23.png"
-    ><img loading="lazy" src="screens/23.png" /><b>23　移入归档</b></a
-  ><a href="screens/24.png"
-    ><img loading="lazy" src="screens/24.png" /><b>24　恢复任务</b></a
-  ><a href="screens/25.png"
-    ><img loading="lazy" src="screens/25.png" /><b>25　删除任务</b></a
-  ><a href="screens/26.png"
-    ><img loading="lazy" src="screens/26.png" /><b>26　文件变更</b></a
-  ><a href="screens/27.png"
-    ><img loading="lazy" src="screens/27.png" /><b>27　设置排期</b></a
-  >
-</main>
+</head>
+<body>
+<div class="ot"><div class="wrap">
+  <h1>Orca Tasks 界面图集</h1>
+  <p class="lead">全部界面由交互原型直接渲染。插件沿用同一份样式，因此图集也是实现的验收依据。点击图片查看原尺寸。</p>
+  <a class="btn primary" href="Orca-Tasks.html">打开交互原型</a>
+  <div id="list"></div>
+</div></div>
+<script>
+const G = [
+  ['视图', ['00 任务看板', '16 列表', '17 时间线', '29 首次使用', '31 还没有项目', '34 后台未连接']],
+  ['创建', ['01 新建任务', '02 快速新建', '27 设置排期', '15 编辑任务']],
+  ['执行', ['18 未开始详情', '03 执行确认', '32 Agent 未安装', '04 执行动态', '19 任务说明', '26 文件变更', '20 会话窗口', '21 停止执行']],
+  ['处理与验收', ['05 等你确认', '22 退回修改', '30 等你授权', '28 执行失败', '06 完成记录', '33 完成后可撤销']],
+  ['归档', ['23 移入归档', '07 归档列表', '08 归档设置', '24 恢复任务']],
+  ['筛选与菜单', ['09 项目', '10 Agent', '11 搜索', '12 更多筛选', '13 任务菜单', '14 优先级', '25 删除任务']],
+  ['深色主题', ['00-dark 任务看板', '04-dark 执行动态', '01-dark 新建任务', '16-dark 列表']],
+  ['窄窗口', ['00-narrow 任务看板', '04-narrow 执行动态', '16-narrow 列表', '17-narrow 时间线']]
+]
+document.getElementById('list').innerHTML = G.map(([h, o]) => `<h2>${h}</h2><div class="grid">${o.map((x) => [x.slice(0, x.indexOf(' ')), x.slice(x.indexOf(' ') + 1)]).map(([k, n]) => `<a href="screens/${k}.webp"><img loading="lazy" alt="${n}" src="screens/${k}.webp"><span>${n}</span></a>`).join('')}</div>`).join('')
+</script>
+</body>
+</html>
