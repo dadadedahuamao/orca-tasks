@@ -20,6 +20,8 @@ export interface Deps {
   store: Store
   post: (event: string, payload: unknown) => void
   log?: (m: string) => void
+  /** 写入文件的诊断记录，用于事后查看（例如为什么改用终端） */
+  trace?: (m: string) => void
   now?: () => number
   git?: typeof gitApi
   detect?: () => Promise<Agent[]>
@@ -396,7 +398,10 @@ export class Service {
   }
   /** 优先用聊天会话执行。远程工作区和不支持聊天的 Agent 返回空，改用终端 */
   private async openChat(t: Task, w: Workspace, mode: 'here' | 'new', show: boolean): Promise<Started | undefined> {
-    if (!this.d.chat || !w.local) return undefined
+    if (!this.d.chat || !w.local) {
+      this.d.trace?.(`${code(t)} ${t.agent} 改用终端：${!this.d.chat ? '没有聊天接口' : '远程工作区'}（${w.path}，${mode}）`)
+      return undefined
+    }
     const o = { agent: t.agent, model: t.model, prompt: this.brief(t), show }
     try {
       return mode === 'here'
@@ -405,6 +410,7 @@ export class Service {
     } catch (e) {
       if (!(e instanceof NoChat)) throw e
       this.log('改用终端执行：' + e.message)
+      this.d.trace?.(`${code(t)} ${t.agent} 改用终端：${e.message}（${w.path}，${mode}）`)
       return undefined
     }
   }

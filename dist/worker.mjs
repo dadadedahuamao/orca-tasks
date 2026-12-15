@@ -5,7 +5,8 @@ var __export = (target, all) => {
 };
 
 // src/worker/index.ts
-import { mkdir as mkdir2, readFile as readFile4, writeFile as writeFile2 } from "node:fs/promises";
+import { appendFile, mkdir as mkdir2, readFile as readFile4, writeFile as writeFile2 } from "node:fs/promises";
+import os4 from "node:os";
 import path6 from "node:path";
 
 // src/worker/agents.ts
@@ -848,13 +849,17 @@ var Service = class {
   }
   /** 优先用聊天会话执行。远程工作区和不支持聊天的 Agent 返回空，改用终端 */
   async openChat(t, w, mode, show) {
-    if (!this.d.chat || !w.local) return void 0;
+    if (!this.d.chat || !w.local) {
+      this.d.trace?.(`${code(t)} ${t.agent} 改用终端：${!this.d.chat ? "没有聊天接口" : "远程工作区"}（${w.path}，${mode}）`);
+      return void 0;
+    }
     const o = { agent: t.agent, model: t.model, prompt: this.brief(t), show };
     try {
       return mode === "here" ? await this.d.chat.start({ ...o, workspaceId: w.id }) : await this.d.chat.create({ ...o, cwd: w.path, name: code(t).toLowerCase(), base: w.branch || void 0 });
     } catch (e) {
       if (!(e instanceof NoChat)) throw e;
       this.log("改用终端执行：" + e.message);
+      this.d.trace?.(`${code(t)} ${t.agent} 改用终端：${e.message}（${w.path}，${mode}）`);
       return void 0;
     }
   }
@@ -1592,6 +1597,12 @@ async function activate(orca) {
     keys: async () => (await host.call("storage.keys")).keys
   };
   const log = (m) => orca.log(m);
+  const traceFile = path6.join(os4.homedir(), ".orca-tasks", "trace.log");
+  const trace = (m) => {
+    const line = `${(/* @__PURE__ */ new Date()).toISOString()} ${m}
+`;
+    void mkdir2(path6.dirname(traceFile), { recursive: true }).then(() => appendFile(traceFile, line)).catch((e) => log("写入诊断记录失败：" + e.message));
+  };
   const post = (event, payload) => {
     try {
       orca.panels.post(event, JSON.parse(JSON.stringify(payload)));
@@ -1608,6 +1619,7 @@ async function activate(orca) {
     host,
     store,
     log,
+    trace,
     post,
     chat: chatApi(orcaCli),
     detect: async () => withModels(await detectAgents(() => orcaCli(["agent", "installed"])), (id) => orcaCli(["agent", "models", "--agent", id])),

@@ -1,6 +1,7 @@
 // 插件后台入口：注册命令、请求、事件与钩子
 import type { OrcaWorkerApi } from 'orca/worker'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import type { TaskInput } from '../shared/types.ts'
 import { detectAgents } from './agents.ts'
@@ -25,6 +26,14 @@ export default async function activate(orca: OrcaWorkerApi) {
     keys: async () => ((await host.call('storage.keys')) as { keys: string[] }).keys
   }
   const log = (m: string) => orca.log(m)
+  // 诊断记录写到用户目录下，便于在 Orca 外查看。写入失败不影响任务
+  const traceFile = path.join(os.homedir(), '.orca-tasks', 'trace.log')
+  const trace = (m: string) => {
+    const line = `${new Date().toISOString()} ${m}\n`
+    void mkdir(path.dirname(traceFile), { recursive: true })
+      .then(() => appendFile(traceFile, line))
+      .catch((e) => log('写入诊断记录失败：' + (e as Error).message))
+  }
   const post = (event: string, payload: unknown) => {
     try {
       orca.panels.post(event, JSON.parse(JSON.stringify(payload)))
@@ -41,6 +50,7 @@ export default async function activate(orca: OrcaWorkerApi) {
     host,
     store,
     log,
+    trace,
     post,
     chat: chatApi(orcaCli),
     detect: async () => withModels(await detectAgents(() => orcaCli(['agent', 'installed'])), (id) => orcaCli(['agent', 'models', '--agent', id])),
