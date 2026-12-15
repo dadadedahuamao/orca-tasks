@@ -3,10 +3,11 @@
 export type Status = 'todo' | 'running' | 'pending' | 'done'
 export type Priority = 'urgent' | 'high' | 'normal' | 'low'
 /** 待处理的原因 */
-export type Reason = 'question' | 'permission' | 'start' | 'review' | 'failed' | 'stopped' | 'lost'
+export type Reason = 'question' | 'permission' | 'start' | 'review' | 'paused' | 'failed' | 'stopped' | 'lost'
 export type FeedKind = 'start' | 'read' | 'search' | 'edit' | 'run' | 'web' | 'ask' | 'reply' | 'done' | 'stop' | 'fail' | 'other'
 
-export interface Check { text: string; done: boolean }
+/** images 是图片编号，文件由后台保存 */
+export interface Check { text: string; done: boolean; images?: string[] }
 export interface FeedItem { at: number; kind: FeedKind; text: string; detail?: string; names?: string[]; n?: number }
 /** 会话里的一条内容。连续的同类操作合并成一条 tool */
 export interface Msg { role: 'user' | 'agent' | 'tool' | 'error'; text: string; kind?: FeedKind }
@@ -38,6 +39,10 @@ export interface Run {
   /** 提问来自终端里的选择题，只能到终端回答 */
   interactive?: boolean
   ask?: string
+  /** 任务说明里要求过完成标记。旧版本启动的执行没有 */
+  marks?: boolean
+  /** Agent 已经报告过完成，之后的补充对话不再要求标记 */
+  reported?: boolean
   result?: string
   term?: string
   messages?: Msg[]
@@ -52,6 +57,7 @@ export interface Task {
   no: number
   title: string
   desc: string
+  images?: string[]
   accept: Check[]
   projectId: string
   projectName: string
@@ -129,6 +135,7 @@ export interface TaskInput {
   id?: string
   title: string
   desc: string
+  images?: string[]
   accept: Check[]
   projectId: string
   workspaceId: string

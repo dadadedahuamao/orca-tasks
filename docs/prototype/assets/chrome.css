@@ -37,7 +37,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; }
 .orca .foot button { all: unset; display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .orca .foot button[hidden] { display: none; }
 .orca .foot button:focus-visible { outline: 2px solid #3355d1; border-radius: 3px; }
-.orca .foot .r { color: var(--fg); }
+.orca .foot .r { color: #147638; font-variant-numeric: tabular-nums; }
+.orca .foot .r b { font-weight: 400; }
+.dark .orca .foot .r { color: #5fc98a; }
 .orca .foot .w { color: #9a5b06; }
 .dark .orca .foot .w { color: #f0b961; }
 .bare-view .orca { display: block; }

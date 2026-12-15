@@ -12,7 +12,7 @@ const DAY = 864e5
 const STATUS = { todo: '未开始', running: '进行中', pending: '待处理', done: '已完成' }
 const STATUS_IDS = Object.keys(STATUS)
 const PRIORITY = { urgent: '紧急', high: '高', normal: '普通', low: '低' }
-const REASON = { question: '等你确认', permission: '等你授权', review: '交付待验收', failed: '执行失败', stopped: '已停止', start: '启动未响应', lost: '会话已断开' }
+const REASON = { question: '等你确认', permission: '等你授权', review: '交付待验收', paused: '未报告完成', failed: '执行失败', stopped: '已停止', start: '启动未响应', lost: '会话已断开' }
 const FEED_ICON = { start: 'play', read: 'eye', edit: 'pencil', run: 'square-terminal', search: 'search', web: 'globe', ask: 'message-square', done: 'check', stop: 'square', fail: 'triangle-alert', reply: 'send', other: 'wrench' }
 const pad = (n) => String(n).padStart(2, '0')
 const code = (t) => 'ORC-' + String(t.no).padStart(3, '0')
@@ -93,6 +93,65 @@ const Elapsed = ({ from, to }) => {
 }
 const Check = ({ on, onClick, label, children }) => html`<button type="button" class="ck" role="checkbox" aria-checked=${!!on} aria-label=${label} onClick=${onClick}>
   <span class=${'cb' + (on ? ' on' : '')}><${Icon} n="check" /></span>${children}</button>`
+/* ---------- 图片 ---------- */
+const PIC_MAX = { desc: 9, check: 4 }
+/** 剪贴板里有文字时优先粘贴文字，例如从表格复制的内容会同时带一张截图 */
+const pasted = (e) => {
+  const d = e.clipboardData
+  if (!d || d.getData('text/plain')) return []
+  const files = [...d.files].filter((f) => f.type.startsWith('image/'))
+  if (files.length) e.preventDefault()
+  return files
+}
+const upload = (file) =>
+  new Promise((ok, no) => {
+    const r = new FileReader()
+    r.onload = () => {
+      const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}.png`
+      D.images[id] = r.result
+      ok(id)
+    }
+    r.onerror = no
+    r.readAsDataURL(file)
+  })
+function Viewer({ list, at, onClose }) {
+  const ref = useRef()
+  useSurface(ref, onClose)
+  const [i, set] = useState(at)
+  const go = (n) => set((i + n + list.length) % list.length)
+  const many = list.length > 1
+  return html`<div class="layer viewer" ref=${ref} tabindex="-1" role="dialog" aria-modal="true" aria-label="查看图片" onClick=${(e) => {
+    // 经 Portal 渲染，点击仍会沿组件树冒泡到外层的标签
+    e.stopPropagation()
+    e.preventDefault()
+  }} onKeyDown=${(e) => {
+    if (many && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) go(e.key === 'ArrowLeft' ? -1 : 1)
+  }}>
+    <div class="scrim" onClick=${onClose}></div>
+    <img src=${D.images[list[i]]} alt=${`图片 ${i + 1}`} />
+    <button type="button" class="ib v-x" aria-label="关闭" onClick=${onClose}><${Icon} n="x" /></button>
+    ${many && html`<div class="v-nav"><button type="button" class="ib" aria-label="上一张" onClick=${() => go(-1)}><${Icon} n="chevron-left" /></button><span class="num">${i + 1} / ${list.length}</span><button type="button" class="ib" aria-label="下一张" onClick=${() => go(1)}><${Icon} n="chevron-right" /></button></div>`}</div>`
+}
+/** 缩略图。onRemove 不填时只读，busy 是正在处理的张数 */
+function Pics({ list = [], cls = '', busy = 0, onRemove, children }) {
+  const [at, setAt] = useState(-1)
+  if (!list.length && !busy && !children) return null
+  return html`<div class=${'pics' + (cls && ' ' + cls)}>
+    ${list.map((id, i) => html`<span class="pic" key=${id}><button type="button" aria-label=${`查看图片 ${i + 1}`} onClick=${() => setAt(i)}><img src=${D.images[id]} alt="" draggable=${false} /></button>
+      ${onRemove && html`<button type="button" class="pic-x" aria-label=${`移除图片 ${i + 1}`} onClick=${() => onRemove(id)}><${Icon} n="x" /></button>`}</span>`)}
+    ${Array.from({ length: busy }, (_, i) => html`<span class="pic wait" key=${'w' + i}></span>`)}
+    ${children}
+    ${at >= 0 && html`<${Portal}><${Viewer} list=${list} at=${at} onClose=${() => setAt(-1)} /><//>`}</div>`
+}
+/** 选择图片文件。粘贴之外的另一种添加方式 */
+const PicButton = ({ cls, label, onFiles, children }) => {
+  const ref = useRef()
+  return html`<button type="button" class=${cls} aria-label=${label} title=${label} onClick=${() => ref.current.click()}><${Icon} n="image-plus" />${children}</button>
+    <input ref=${ref} type="file" accept="image/*" multiple hidden onChange=${(e) => {
+      onFiles([...e.target.files])
+      e.target.value = ''
+    }} />`
+}
 const Hit = ({ text, q }) => {
   const i = q ? text.toLowerCase().indexOf(q.toLowerCase()) : -1
   return i < 0 ? text : html`${text.slice(0, i)}<mark>${text.slice(i, i + q.length)}</mark>${text.slice(i + q.length)}`
@@ -126,11 +185,15 @@ function useSurface(ref, onClose) {
   }, [])
 }
 
-const Modal = ({ title, sub, tools, cls = '', width = 460, onClose, foot, children }) => {
+const Modal = ({ title, sub, tools, cls = '', width = 460, onClose, onPaste, foot, children }) => {
   const ref = useRef()
   useSurface(ref, onClose)
+  // 正在操作的按钮被移除后焦点会丢失，收回到弹窗，键盘和粘贴才能继续使用
+  useLayoutEffect(() => {
+    if (document.activeElement === document.body && surfaces.at(-1).el === ref.current) ref.current.focus({ preventScroll: true })
+  })
   return html`<div class="layer"><div class="scrim" onClick=${onClose}></div>
-    <div class="modal-wrap"><div class=${'modal' + (cls && ' ' + cls)} ref=${ref} tabindex="-1" role="dialog" aria-modal="true" aria-label=${title} style=${{ maxWidth: width + 'px' }}>
+    <div class="modal-wrap"><div class=${'modal' + (cls && ' ' + cls)} ref=${ref} tabindex="-1" role="dialog" aria-modal="true" aria-label=${title} style=${{ maxWidth: width + 'px' }} onPaste=${onPaste}>
       <div class="m-h"><h2>${title}${sub && html`<small class="trunc">${sub}</small>`}</h2>${tools}<button class="ib" aria-label="关闭" onClick=${onClose}><${Icon} n="x" /></button></div>
       <div class="m-b">${children}</div>
       ${foot && html`<div class="m-f">${foot}</div>`}
@@ -210,6 +273,6 @@ const Picker = ({ value, options, onChange, label, disabled }) => {
 
 window.OT = {
   params, FROZEN, now, DAY, STATUS, STATUS_IDS, PRIORITY, REASON, FEED_ICON, pad, code, dayKey, keyDay, addDays, monday, md, range, hm, clock, span, ago,
-  Icon, Status, Chip, Prio, AgentMark, Spark, Elapsed, Check, Hit, useSurface, Modal, Pop, MI, Portal, Picker, rectOf
+  Icon, Status, Chip, Prio, AgentMark, Spark, Elapsed, Check, Hit, useSurface, Modal, Pop, MI, Portal, Picker, rectOf, PIC_MAX, pasted, upload, Pics, PicButton
 }
 })()

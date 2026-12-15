@@ -46,6 +46,7 @@ const begin = (t: Task) => {
   feed(t, { kind: 'start', text: '启动 ' + name(t), detail: t.branch })
   return push(t)
 }
+const uploads: Record<string, string[]> = {}
 const undos: Task[] = []
 const undoable = (t: Task, p: Partial<Task>) => {
   undos.push(structuredClone(t))
@@ -109,6 +110,18 @@ const calls: Record<string, (v: any) => unknown> = {
     return { task: push(t) }
   },
   'settings.save': (v) => v,
+  'image.put': (v) => {
+    const parts = (uploads[v.key] ??= [])
+    parts.push(v.data)
+    if (parts.length < v.n) return null
+    D.images[v.key] = `data:${v.type};base64,${parts.join('').split('\n')[1]}`
+    return v.key
+  },
+  'image.thumb': (v) => D.images[v.id],
+  'image.read': (v) => {
+    const [head, body] = D.images[v.id].split(/,(.*)/s)
+    return { n: 1, type: head.slice(5).split(';')[0], data: head.endsWith(';base64') ? body : btoa(decodeURIComponent(body)) }
+  },
   'ui.save': () => null
 }
 const api: Api = {
@@ -141,13 +154,14 @@ function play(c: Stage) {
     c.setDrawer(id)
   }
   const go: Record<string, () => void> = {
-    '01': () => c.setModal({ type: 'new', init: { ...draft, accept: [{ text: '导出行数与筛选结果一致', done: false }, { text: '中文内容无乱码', done: false }] } }),
+    '01': () => c.setModal({ type: 'new', init: { ...draft, images: ['log-list.png', 'export-dialog.png'], accept: [{ text: '导出行数与筛选结果一致', done: false, images: ['csv-result.png'] }, { text: '中文内容无乱码', done: false }] } }),
     '02': () => c.setPop({ type: 'quick', anchor: at('.col-h .ib') }),
     '03': () => c.setModal({ type: 'run', id: 't31' }),
     '04': () => c.setDrawer('t28'),
     '05': () => c.setDrawer('t30'),
     '06': () => c.setDrawer('t27'),
     '07': () => c.setDrawer('archive'),
+    '36': () => c.setModal({ type: 'about' }),
     '08': () => both('archive', { type: 'policy' }),
     '09': () => c.setPop({ type: 'project', anchor: at('[data-k=project]') }),
     '10': () => c.setPop({ type: 'agent', anchor: at('[data-k=agent]') }),
@@ -198,6 +212,10 @@ function play(c: Stage) {
       D.agents.find((a: any) => a.id === 'codex').installed = false
       handlers.get('meta')?.({ agents: D.agents })
       c.setModal({ type: 'run', id: 't31' })
+    },
+    '35': () => {
+      tabOf('desc')
+      setTimeout(() => c.root.querySelector<HTMLElement>('.drawer .pic button')!.click(), 60)
     },
     '33': () => c.x.accept(view(need('t30')))
   }

@@ -1,13 +1,14 @@
 // 任务与 Agent 会话的核心逻辑。所有宿主调用都从这里发出
-import type { Agent, FileChange, Meta, Project, Reason, Run, Settings, Snapshot, Task, TaskDetail, TaskInput, TaskView, Workspace } from '../shared/types.ts'
+import type { Agent, Check, FileChange, Meta, Project, Reason, Run, Settings, Snapshot, Task, TaskDetail, TaskInput, TaskView, Workspace } from '../shared/types.ts'
 import { code, DAY } from '../shared/util.ts'
 import { addActivity, describe, editedFiles, kindOf, permissionText, pushFeed, questionText } from './activity.ts'
 import { agentName, detectAgents, RESUMABLE } from './agents.ts'
 import { chatActivity, type ChatApi, NoChat, type Started, toMessages, turnOf } from './chat.ts'
 import { samePath } from './center.ts'
 import * as gitApi from './git.ts'
+import { Images } from './images.ts'
 import { withModelArg } from './models.ts'
-import { asksQuestion, badModel, cleanScreen, commandMissing, errorLine, lastMessage } from './screen.ts'
+import { asksQuestion, badModel, cleanScreen, commandMissing, DONE_MARK, errorLine, lastMessage, splitMark } from './screen.ts'
 import type { Store } from './store.ts'
 
 // 宿主返回值由 Orca 校验，这里按字段名直接读取
@@ -27,6 +28,8 @@ export interface Deps {
   chat?: ChatApi
   /** 看板自己占用的工作区，不作为任务目标 */
   hides?: (path: string) => boolean
+  /** 图片存放位置，默认在用户目录下 */
+  imageRoot?: string
   /** 等待时间的倍率，测试时缩短 */
   pace?: number
 }
@@ -44,6 +47,9 @@ export interface ToolEvent {
   input?: unknown
   callId?: string
 }
+
+const SPIN = '⣾⣽⣻⢿⡿⣟⣯⣷'
+const SPIN_MS = 140
 
 export class UserError extends Error {
   code: string
@@ -67,12 +73,14 @@ export class Service {
   projects: Project[] = []
   workspaces: Workspace[] = []
   agents: Agent[] = []
+  images!: Images
   /** 视图、筛选和未提交的表单。标签页切走后页面会销毁，由后台暂存 */
   ui: unknown = null
   private d: Deps
   private now: () => number
   private git: typeof gitApi
   private pace: number
+  private spinning: ReturnType<typeof setInterval> | undefined
   private bootAt = 0
   private agentsAt = 0
   private busy = new Set<string>()
@@ -119,6 +127,7 @@ export class Service {
   async init() {
     this.bootAt = this.now()
     await this.store.load()
+    this.images = new Images(this.store.scope, this.d.imageRoot)
     await this.refresh().catch((e) => this.log('读取项目失败：' + textOf(e)))
     this.sweep()
     await this.updateBar(true)
@@ -242,24 +251,51 @@ export class Service {
     this.bar = key
     try {
       // 「任务中心」始终显示，数量为零时只收起对应的数量
-      await this.call('statusBar.update', { id: 'running', text: `${run} 进行中`, tooltip: `${run} 项任务正在执行，点击打开任务看板`, visible: run > 0 })
+      this.spin(run)
+      await this.call('statusBar.update', { id: 'running', text: `${SPIN[0]} ${run} 进行中`, tooltip: `${run} 项任务正在执行，点击打开任务看板`, visible: run > 0 })
       await this.call('statusBar.update', { id: 'attention', text: `${wait} 待处理`, tooltip: `${wait} 项任务等你处理，点击打开任务看板`, visible: wait > 0 })
     } catch (e) {
       this.log('状态栏更新失败：' + textOf(e))
     }
   }
 
+  /** Orca 的状态栏没有动画选项，逐帧更换文字开头的图形，做出转动效果 */
+  private spin(run: number) {
+    clearInterval(this.spinning)
+    this.spinning = undefined
+    if (!run) return
+    let i = 0
+    let sending = false
+    this.spinning = setInterval(() => {
+      if (sending) return
+      sending = true
+      this.call('statusBar.update', { id: 'running', text: `${SPIN[++i % SPIN.length]} ${run} 进行中` }).then(() => (sending = false), () => this.spin(0))
+    }, SPIN_MS)
+    this.spinning.unref()
+  }
+  dispose() {
+    this.spin(0)
+  }
+
   /* ---------- 编辑 ---------- */
+  /** 整理界面传来的内容，只保留有效的图片编号 */
+  private pics(list: unknown, max: number) {
+    const ids = Array.isArray(list) ? [...new Set(list.filter(Images.valid))].slice(0, max) : []
+    return ids.length ? ids : undefined
+  }
+  private checks(list: Check[] | undefined): Check[] {
+    return (list ?? [])
+      .map((a) => ({ text: String(a?.text ?? '').trim().slice(0, 300), done: !!a?.done, images: this.pics(a?.images, 4) }))
+      .filter((a) => a.text || a.images)
+      .slice(0, 30)
+      .map((a) => ({ ...a, text: a.text || '与图片一致' }))
+  }
   async save(v: TaskInput): Promise<{ task: TaskView; error?: string }> {
     this.writable()
     const title = String(v.title ?? '').trim().slice(0, 120)
     if (!title) throw new UserError('请填写任务名称', 'invalid_params')
     const old = v.id ? this.need(v.id) : undefined
-    const accept = (v.accept ?? [])
-      .filter((a) => a?.text?.trim())
-      .slice(0, 30)
-      .map((a) => ({ text: a.text.trim().slice(0, 300), done: !!a.done }))
-    const common = { title, desc: String(v.desc ?? '').trim().slice(0, 2e4), accept, priority: v.priority, model: v.model || undefined, start: v.start || undefined, due: v.due || undefined }
+    const common = { title, desc: String(v.desc ?? '').trim().slice(0, 2e4), images: this.pics(v.images, 9), accept: this.checks(v.accept), priority: v.priority, model: v.model || undefined, start: v.start || undefined, due: v.due || undefined }
     if (old && old.status !== 'todo') return { task: this.view(this.touch(Object.assign(old, common))) }
 
     if (!this.workspaces.some((w) => w.id === v.workspaceId)) await this.refresh().catch(() => {})
@@ -288,7 +324,7 @@ export class Service {
     const t = this.need(id)
     const at = t.updatedAt
     if (p.priority) t.priority = p.priority
-    if (p.accept) t.accept = p.accept.map((a) => ({ text: a.text, done: !!a.done }))
+    if (p.accept) t.accept = this.checks(p.accept)
     this.touch(t)
     t.updatedAt = at
     return this.view(t)
@@ -305,17 +341,24 @@ export class Service {
       this.busy.delete(id)
     }
   }
-  /** 交给 Agent 的任务说明 */
-  brief(t: Task) {
+  /** 交给 Agent 的任务说明。图片写成文件路径，由 Agent 自己打开；远程工作区读不到本机文件，只说明数量 */
+  brief(t: Task, local = true) {
+    const file = (id: string) => this.images.file(id)
+    const total = (t.images?.length ?? 0) + t.accept.reduce((n, a) => n + (a.images?.length ?? 0), 0)
+    const pics = !!total && local
     const parts = [t.title]
     if (t.desc) parts.push(t.desc)
-    if (t.accept.length) parts.push('验收标准：\n' + t.accept.map((a, i) => `${i + 1}. ${a.text}`).join('\n'))
+    if (pics && t.images?.length) parts.push('任务图片：\n' + t.images.map((id) => '- ' + file(id)).join('\n'))
+    if (t.accept.length) parts.push('验收标准：\n' + t.accept.map((a, i) => `${i + 1}. ${a.text}` + (pics ? (a.images ?? []).map((id) => '\n   - 图片：' + file(id)).join('') : '')).join('\n'))
+    if (pics) parts.push('上面列出的图片是需求的一部分，动手前请先逐张打开查看。')
+    else if (total) parts.push(`任务里还有 ${total} 张图片，但你所在的工作区无法读取。如果文字说明不够清楚，请先提问。`)
     parts.push('完成后请用几句话说明改了什么、怎么验证的。如果需要我做决定，请直接提问并等待我的回复。')
+    parts.push(`只有全部要求都做完并验证过，才在回复的最后单独写一行「${DONE_MARK}」。只完成了其中一步，或者还要等我确认才能继续时，不要写这一行。`)
     return parts.join('\n\n')
   }
   /** 部分 Agent 的终端每遇换行就提交一次，合成一行才能保证是同一条消息 */
-  prompt(t: Task) {
-    return this.brief(t).split(/\r?\n/).map((x) => x.trim()).filter(Boolean).join(' ⏎ ')
+  prompt(t: Task, local = true) {
+    return this.brief(t, local).split(/\r?\n/).map((x) => x.trim()).filter(Boolean).join(' ⏎ ')
   }
   /** 启动前由钩子调用，为看板启动的会话加上选定的模型 */
   launchCommand(e: { agent: string; workspaceId: string | null; command: string }) {
@@ -342,6 +385,7 @@ export class Service {
         local: w.local,
         startedAt: this.now(),
         seenWorking: false,
+        marks: true,
         confirmBy: this.now() + START_WAIT,
         now: `正在启动 ${name}`,
         calls: [],
@@ -363,13 +407,13 @@ export class Service {
           run.terminalId = chat.terminalId
           if (chat.path) await this.place(run, (x) => samePath(x.path, chat.path!))
         } else if (mode === 'here') {
-          run.terminalId = (await this.call('agent.launch', { workspaceId: w.id, agent: t.agent, prompt: this.prompt(t) })).terminalId
+          run.terminalId = (await this.call('agent.launch', { workspaceId: w.id, agent: t.agent, prompt: this.prompt(t, w.local) })).terminalId
         } else {
           const made = await this.call('workspace.create', {
             projectId: w.projectId,
             name: code(t).toLowerCase(),
             agent: t.agent,
-            prompt: this.prompt(t),
+            prompt: this.prompt(t, w.local),
             ...(w.branch ? { baseBranch: w.branch } : {})
           })
           run.workspaceId = made.workspaceId
@@ -624,12 +668,24 @@ export class Service {
   }
   delete(id: string) {
     this.writable()
-    this.need(id)
+    const t = this.need(id)
     this.store.remove(id)
+    void this.cleanImages(this.imagesOf(t))
     this.missing.delete(id)
     this.d.post('removed', { id })
     void this.updateBar()
     return null
+  }
+  private imagesOf(t: Pick<Task, 'images' | 'accept'>) {
+    return [...(t.images ?? []), ...(t.accept ?? []).flatMap((a) => a?.images ?? [])]
+  }
+  /** 清理没有任务使用的图片。复制出来的任务、可撤销的旧内容和未提交的表单也算在用 */
+  async cleanImages(only?: string[]) {
+    if (this.store.readOnly || only?.length === 0) return
+    const used = new Set([...this.store.tasks.values(), ...[...this.undos.values()].map((u) => u.before)].flatMap((t) => this.imagesOf(t)))
+    const draft = (this.ui as { modal?: { init?: Partial<TaskInput> & { line?: Check } } } | null)?.modal?.init
+    if (draft) for (const id of this.imagesOf({ images: draft.images, accept: [...(draft.accept ?? []), ...(draft.line ? [draft.line] : [])] })) used.add(id)
+    await this.images.clean(used, only).catch((e) => this.log('清理图片失败：' + textOf(e)))
   }
   saveSettings(days: number): Settings {
     this.writable()
@@ -662,7 +718,7 @@ export class Service {
       list.find((x) => e.sessionId && x.run!.sessionId === e.sessionId) ??
       list.find((x) => e.terminalId && x.run!.terminalId === e.terminalId) ??
       list.find((x) => e.workspaceListId && !x.run!.terminalId && !x.run!.chat && x.run!.confirmBy && x.run!.workspaceId === e.workspaceListId && x.run!.workspaceId !== x.workspaceId)
-    if (!t) return undefined
+    if (!t) return e.state === 'working' ? this.resumed(e) : undefined
     const r = t.run!
     if (e.terminalId) r.terminalId = e.terminalId
     if (e.sessionId && r.sessionId !== e.sessionId) {
@@ -670,6 +726,10 @@ export class Service {
       this.touch(t, true)
     }
     return t
+  }
+  /** 验收以后又在原来的会话里继续：任务重新开始。终端可能已经挪作他用，所以只看聊天会话 */
+  private resumed(e: StatusEvent) {
+    return [...this.store.tasks.values()].find((x) => x.status === 'done' && !x.archivedAt && x.run?.chat && e.paneKey?.includes(x.run.chat))
   }
   /** 启动请求返回前就可能收到信号，先暂存再补放 */
   private park(apply: () => boolean) {
@@ -728,7 +788,7 @@ export class Service {
     this.worked.set(t.id, this.now())
     r.confirmBy = undefined
     r.seenWorking = true
-    if (t.status === 'pending') {
+    if (t.status === 'pending' || t.status === 'done') {
       const at = r.chat ? '会话' : '终端'
       const how: Partial<Record<Reason, string>> = { permission: `你在${at}里处理了请求`, start: 'Agent 已启动' }
       pushFeed(r, {
@@ -737,7 +797,7 @@ export class Service {
         text: r.interactive ? `你在${at}里回答了问题` : (how[t.reason!] ?? `你在${at}里继续了工作`)
       })
       Object.assign(r, { endedAt: undefined, ask: undefined, interactive: undefined, now: '正在思考' })
-      Object.assign(t, { status: 'running', reason: undefined })
+      Object.assign(t, { status: 'running', reason: undefined, doneAt: undefined })
       this.touch(t)
     } else if (waited) {
       if (/^(正在启动|正在处理|Agent 已就绪)/.test(r.now)) r.now = '正在思考'
@@ -797,6 +857,8 @@ export class Service {
     // 等待期间用户可能已经停止、重新执行或继续对话
     const waiting = t.status === 'pending' && (r.interactive || t.reason === 'permission')
     if (t.run !== r || (t.status !== 'running' && !waiting) || (this.worked.get(t.id) ?? 0) > at) return
+    const mark = splitMark(msg)
+    msg = mark.text
     r.result = msg || r.result
     r.interactive = undefined
     if (error) {
@@ -804,8 +866,11 @@ export class Service {
       this.pend(t, 'failed', [how, error].filter(Boolean).join('\n'), { kind: 'fail', text: '执行失败' })
     } else if (forced === 'failed') this.pend(t, 'failed', msg || `Agent 报告执行失败，请查看${r.chat ? '会话' : '终端输出'}。`, { kind: 'fail', text: '执行失败' })
     else if (forced === 'stopped') this.pend(t, 'stopped', '执行被中断，会话仍然保留，可以继续。', { kind: 'stop', text: '执行被中断' })
-    else if (asksQuestion(msg)) this.pend(t, 'question', msg, { kind: 'ask', text: '等你确认' })
+    else if (!mark.done && asksQuestion(msg)) this.pend(t, 'question', msg, { kind: 'ask', text: '等你确认' })
+    // 停下来却没有报告完成，多半只做完了其中一步，不能提示验收
+    else if (!mark.done && msg && r.marks && !r.reported) this.pend(t, 'paused', msg, { kind: 'ask', text: 'Agent 停下了，没有报告任务完成' })
     else this.pend(t, 'review', msg || '本轮执行已结束，请检查结果。', { kind: 'done', text: '本轮执行结束' })
+    if (mark.done && !error && !forced) r.reported = true
     void this.collectFiles(t)
   }
 

@@ -20,10 +20,11 @@ const icons = {
     })
   }
 }
+const { version } = JSON.parse(await readFile(at('package.json'), 'utf8'))
 const editor = (entry, out) =>
   build({
     entryPoints: [at('src/editor', entry)], outfile: out, bundle: true, format: 'iife', target: 'chrome120', minify: true, charset: 'utf8',
-    jsx: 'automatic', jsxImportSource: 'preact', plugins: [icons], legalComments: 'none', logLevel: 'warning'
+    jsx: 'automatic', jsxImportSource: 'preact', plugins: [icons], define: { APP_VERSION: JSON.stringify(version) }, legalComments: 'none', logLevel: 'warning'
   })
 const copyAssets = async (dir) => {
   await mkdir(dir, { recursive: true })
@@ -44,7 +45,7 @@ if (process.argv.includes('--demo')) {
   await copyAssets(at('dist/editor'))
   await cp(at('src/editor/index.html'), at('dist/editor/index.html'))
   await editor('main.tsx', at('dist/editor/main.js'))
-  const licenses = [['Preact (MIT)', at('node_modules/preact/LICENSE')], ['Lucide (ISC)', at('docs/prototype/LICENSE-lucide.txt')]]
+  const licenses = [['Preact (MIT)', at('node_modules/preact/LICENSE')], ['Lucide (ISC)', at('docs/prototype/LICENSE-lucide.txt')], ['Geist (OFL)', at('docs/prototype/assets/fonts/LICENSE-geist.txt')]]
   const texts = await Promise.all(licenses.map(async ([name, file]) => `${name}\n\n${(await readFile(file, 'utf8')).trim()}\n`))
   await writeFile(at('dist/editor/LICENSES.txt'), texts.join('\n---\n\n'))
   await build({

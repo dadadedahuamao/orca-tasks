@@ -48,10 +48,50 @@ test('以问号结尾的回复需要确认，回复后继续执行', async () =>
   x.clock.t += 1000
   x.status(term, 'working')
   x.clock.t += 1000
-  x.world.screen = ['● 已保留。']
+  x.world.screen = ['● 已保留。', '  任务已完成']
   x.status(term, 'done')
   await wait()
   assert.equal(x.task(id).reason, 'review')
+})
+
+test('停下但没有报告完成时不提示验收', async () => {
+  const x = await setup()
+  const { id, term } = await x.working()
+  x.world.screen = ['● 第一步已经做好，接下来写接口。']
+  x.status(term, 'done')
+  await wait()
+  assert.equal(x.task(id).reason, 'paused')
+  await x.s.reply(id, '继续')
+  x.clock.t += 1000
+  x.status(term, 'working')
+  x.clock.t += 1000
+  x.world.screen = ['● 全部做好。', '  任务已完成']
+  x.status(term, 'done')
+  await wait()
+  assert.deepEqual([x.task(id).reason, x.task(id).run!.ask], ['review', '全部做好。'])
+})
+test('旧版本启动的执行没有要求标记，结束后仍提示验收', async () => {
+  const x = await setup()
+  const { id, term } = await x.working()
+  x.task(id).run!.marks = undefined
+  x.world.screen = ['● 改好了。']
+  x.status(term, 'done')
+  await wait()
+  assert.equal(x.task(id).reason, 'review')
+})
+test('状态栏的进行中会转动，没有任务时停下', async () => {
+  const x = await setup()
+  const { id, term } = await x.working()
+  const texts = () => x.calls.filter((c) => c[0] === 'statusBar.update' && c[1].id === 'running' && c[1].text).map((c) => c[1].text as string)
+  await wait(400)
+  const seen = new Set(texts().filter((t) => t.endsWith(' 1 进行中')))
+  assert.ok(seen.size >= 2, [...seen].join())
+  x.status(term, 'done')
+  await wait(30)
+  assert.equal(x.task(id).status, 'pending')
+  const n = texts().length
+  await wait(400)
+  assert.equal(texts().length, n)
 })
 
 test('终端选择题只能到终端回答', async () => {

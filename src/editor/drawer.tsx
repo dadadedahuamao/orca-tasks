@@ -5,6 +5,7 @@ import { ago, code, dayKey, hm, md, range, span, spark } from '../shared/util.ts
 import type { Actions } from './app.tsx'
 import { AgentMark, Check, Chip, Elapsed, FEED_ICON, Icon, Prio, PRIORITY, REASON, rectOf, Spark, useSurface } from './base.tsx'
 import { agentLabel, agentOf, type Api, db, env, placeOf, projectName } from './env.ts'
+import { Pics } from './images.tsx'
 import { has } from './views.tsx'
 
 export type Tab = 'activity' | 'desc' | 'files'
@@ -237,7 +238,8 @@ function Description({ t, x }: { t: TaskView; x: Actions }) {
     <>
       <div class="sec">
         <div class="sec-h">任务描述</div>
-        <p class="prose">{t.desc || '没有填写描述。'}</p>
+        {(t.desc || !t.images?.length) && <p class="prose">{t.desc || '没有填写描述。'}</p>}
+        <Pics list={t.images} />
       </div>
       <div class="sec">
         <div class="sec-h">
@@ -255,7 +257,10 @@ function Description({ t, x }: { t: TaskView; x: Actions }) {
             {t.accept.map((c, i) => (
               <li>
                 <Check on={c.done} label={c.text} onClick={() => flip(i)} />
-                <span>{c.text}</span>
+                <div class="grow">
+                  {c.text}
+                  <Pics list={c.images} cls="sm" />
+                </div>
               </li>
             ))}
           </ul>
@@ -326,6 +331,19 @@ function DrawerFoot({ t, x }: { t: TaskView; x: Actions }) {
   if (t.reason === 'question' && r?.interactive) return <>{halt}{term('primary', '去终端回答')}</>
   if (t.reason === 'question' && reachable) return <>{term('ghost', `打开${at}`)}{back}{pass('确认方案', () => x.confirm(t))}</>
   if (t.reason === 'review' && reachable) return <>{term('ghost', `打开${at}`)}{back}{pass('验收通过', () => x.accept(t))}</>
+  if (t.reason === 'paused' && reachable)
+    return (
+      <>
+        {term('ghost', `打开${at}`)}
+        <button class="btn" disabled={busy} onClick={() => x.accept(t)}>
+          标记完成
+        </button>
+        <button class="btn primary" disabled={busy} onClick={() => x.resume(t)}>
+          <Icon n="play" s />
+          继续执行
+        </button>
+      </>
+    )
   if (t.reason === 'permission') return <>{halt}{term('primary', r?.chat ? '去 Orca 处理' : '去终端授权', true)}</>
   if (t.reason === 'start') return <>{halt}{term('primary', `打开${at}`)}</>
   if (r?.hasSession)

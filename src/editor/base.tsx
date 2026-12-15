@@ -12,7 +12,7 @@ export const STATUS_IDS = Object.keys(STATUS) as S[]
 export const PRIORITY: Record<Priority, string> = { urgent: '紧急', high: '高', normal: '普通', low: '低' }
 export const PRIORITIES = Object.entries(PRIORITY) as [Priority, string][]
 export const REASON: Record<Reason, string> = {
-  question: '等你确认', permission: '等你授权', review: '交付待验收', failed: '执行失败', stopped: '已停止', start: '启动未响应', lost: '会话已断开'
+  question: '等你确认', permission: '等你授权', review: '交付待验收', paused: '未报告完成', failed: '执行失败', stopped: '已停止', start: '启动未响应', lost: '会话已断开'
 }
 export const FEED_ICON: Record<FeedKind, string> = {
   start: 'play', read: 'eye', edit: 'pencil', run: 'square-terminal', search: 'search', web: 'globe', ask: 'message-square',
@@ -149,14 +149,18 @@ export function useSurface(ref: RefObject<HTMLElement>, onClose: () => void) {
   }, [])
 }
 
-export const Modal = ({ title, sub, tools, cls = '', width = 460, onClose, foot, children }: { title: string; sub?: string; tools?: ComponentChildren; cls?: string; width?: number; onClose: () => void; foot?: ComponentChildren } & Kids) => {
+export const Modal = ({ title, sub, tools, cls = '', width = 460, onClose, onPaste, foot, children }: { title: string; sub?: string; tools?: ComponentChildren; cls?: string; width?: number; onClose: () => void; onPaste?: (e: ClipboardEvent) => void; foot?: ComponentChildren } & Kids) => {
   const ref = useRef<HTMLDivElement>(null)
   useSurface(ref, onClose)
+  // 正在操作的按钮被移除后焦点会丢失，收回到弹窗，键盘和粘贴才能继续使用
+  useLayoutEffect(() => {
+    if (document.activeElement === document.body && surfaces.at(-1)?.el === ref.current) ref.current!.focus({ preventScroll: true })
+  })
   return (
     <div class="layer">
       <div class="scrim" onClick={onClose} />
       <div class="modal-wrap">
-        <div class={'modal' + (cls && ' ' + cls)} ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} style={{ maxWidth: width + 'px' }}>
+        <div class={'modal' + (cls && ' ' + cls)} ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} style={{ maxWidth: width + 'px' }} onPaste={onPaste}>
           <div class="m-h">
             <h2>
               {title}
