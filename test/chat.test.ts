@@ -235,6 +235,8 @@ test('命令行参数与错误识别', async () => {
   assert.deepEqual(seen[0], ['agent', 'launch', '--worktree', 'w', '--agent', 'codex', '--surface', 'chat', '--model', 'm', '--effort', 'high', '--prompt', 'a\nb', '--focus'])
   await api.start({ agent: 'codex', effort: 'high', prompt: 'x', show: false, workspaceId: 'w' })
   assert.deepEqual(seen[1], ['agent', 'launch', '--worktree', 'w', '--agent', 'codex', '--surface', 'chat', '--prompt', 'x'])
+  await api.activate!('id:w')
+  assert.deepEqual(seen[2], ['worktree', 'activate', '--worktree', 'id:w'])
   await assert.rejects(api.start({ agent: 'gemini', prompt: 'a', show: false, workspaceId: 'w' }), NoChat)
 })
 test('整理会话内容', () => {

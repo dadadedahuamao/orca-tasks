@@ -343,6 +343,8 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
         const res = await api.request('task.focus', { id: t.id }, SLOW)
         if (res?.remote) {
           say(`请在左侧栏「${res.envName} › ${res.projectName}」查看会话「${res.title}」`)
+        } else if (res?.fallback) {
+          say(`请在左侧栏「${res.projectName}${res.branch ? ` › ${res.branch}` : ''}」查看会话「${res.title}」`)
         }
       }),
     sure: (type, t) => {

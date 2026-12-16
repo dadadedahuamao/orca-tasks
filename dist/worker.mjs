@@ -387,6 +387,7 @@ function chatApi(cli) {
     send: (id, text, now, envId) => cli(["agent", "send", ref(id), text, ...now ? ["--now"] : [], ...envArgs(envId)]),
     rename: (id, name, envId) => cli(["chat", "rename", "--session", id, "--name", name, ...envArgs(envId)]),
     closeTerminal: (id, envId) => cli(["terminal", "close", "--terminal", id, ...envArgs(envId)]),
+    activate: (selector, envId) => cli(["worktree", "activate", "--worktree", selector, ...envArgs(envId)], { timeout: 1e4 }),
     listAgents: async (envId) => {
       const r = await cli(["agent", "list", ...envArgs(envId)], { timeout: 5e3 });
       return r.agents ?? [];
@@ -1408,6 +1409,21 @@ var Service = class {
     if (!ok) throw new UserError(`${agentName(t.agent)} 恢复后没有响应，请打开终端查看`);
     await this.sleep(600);
   }
+  /** 轮询确认宿主是否已切到目标工作区 */
+  async waitWorkspaceFocused(workspaceId) {
+    if (!workspaceId) return false;
+    if (this.lastFocus === workspaceId) return true;
+    for (let i = 0; i < 4; i++) {
+      if (i > 0) await this.sleep(50);
+      if (this.lastFocus === workspaceId) return true;
+      const ctx = await this.call("workspace.readContext").catch(() => null);
+      if (ctx?.workspaceId === workspaceId) {
+        this.lastFocus = workspaceId;
+        return true;
+      }
+    }
+    return false;
+  }
   async focus(id) {
     const t = this.need(id);
     const r = t.run;
@@ -1422,7 +1438,30 @@ var Service = class {
       };
     }
     if (r.chat) {
-      await this.call("workspace.open", { workspaceId: r.workspaceId });
+      await this.call("workspace.open", { workspaceId: r.workspaceId }).catch(() => {
+      });
+      const focused = await this.waitWorkspaceFocused(r.workspaceId);
+      if (!focused && this.d.chat?.activate) {
+        const selectors = [...new Set([r.workspaceId ? `id:${r.workspaceId}` : "", r.path ? `path:${r.path}` : ""].filter(Boolean))];
+        let ok = false;
+        for (const sel of selectors) {
+          try {
+            await this.d.chat.activate(sel);
+            ok = true;
+            break;
+          } catch (e) {
+            this.log(`通过命令行切换工作区失败（${sel}）：${textOf(e)}`);
+          }
+        }
+        if (!ok) {
+          return {
+            fallback: true,
+            projectName: this.projects.find((p) => p.id === t.projectId)?.name ?? t.projectName,
+            branch: r.branch || t.branch,
+            title: `${code(t)} ${t.title}`
+          };
+        }
+      }
       return null;
     }
     const show = () => this.call("terminal.focus", { terminalId: r.terminalId });

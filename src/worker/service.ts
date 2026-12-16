@@ -644,6 +644,21 @@ export class Service {
     if (!ok) throw new UserError(`${agentName(t.agent)} 恢复后没有响应，请打开终端查看`)
     await this.sleep(600)
   }
+  /** 轮询确认宿主是否已切到目标工作区 */
+  private async waitWorkspaceFocused(workspaceId: string) {
+    if (!workspaceId) return false
+    if (this.lastFocus === workspaceId) return true
+    for (let i = 0; i < 4; i++) {
+      if (i > 0) await this.sleep(50)
+      if (this.lastFocus === workspaceId) return true
+      const ctx = await this.call('workspace.readContext').catch(() => null)
+      if (ctx?.workspaceId === workspaceId) {
+        this.lastFocus = workspaceId
+        return true
+      }
+    }
+    return false
+  }
   async focus(id: string) {
     const t = this.need(id)
     const r = t.run
@@ -658,7 +673,30 @@ export class Service {
       }
     }
     if (r.chat) {
-      await this.call('workspace.open', { workspaceId: r.workspaceId })
+      await this.call('workspace.open', { workspaceId: r.workspaceId }).catch(() => {})
+      // 规避 Orca 在启用远程运行环境时静默忽略本机 workspace.open 的问题（stablyai/orca#70898）
+      const focused = await this.waitWorkspaceFocused(r.workspaceId)
+      if (!focused && this.d.chat?.activate) {
+        const selectors = [...new Set([r.workspaceId ? `id:${r.workspaceId}` : '', r.path ? `path:${r.path}` : ''].filter(Boolean))]
+        let ok = false
+        for (const sel of selectors) {
+          try {
+            await this.d.chat.activate(sel)
+            ok = true
+            break
+          } catch (e) {
+            this.log(`通过命令行切换工作区失败（${sel}）：${textOf(e)}`)
+          }
+        }
+        if (!ok) {
+          return {
+            fallback: true,
+            projectName: this.projects.find((p) => p.id === t.projectId)?.name ?? t.projectName,
+            branch: r.branch || t.branch,
+            title: `${code(t)} ${t.title}`
+          }
+        }
+      }
       return null
     }
     const show = () => this.call('terminal.focus', { terminalId: r.terminalId })

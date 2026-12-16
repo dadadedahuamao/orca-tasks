@@ -25,6 +25,7 @@ export interface ChatApi {
   send(id: string, text: string, now?: boolean, envId?: string): Promise<unknown>
   rename(id: string, name: string, envId?: string): Promise<unknown>
   closeTerminal(id: string, envId?: string): Promise<unknown>
+  activate?(selector: string, envId?: string): Promise<unknown>
   listAgents?(envId: string): Promise<RemoteAgentState[]>
   showAgent?(id: string, envId: string): Promise<RemoteAgentState | null>
 }
@@ -85,6 +86,7 @@ export function chatApi(cli: Cli): ChatApi {
     send: (id, text, now, envId) => cli(['agent', 'send', ref(id), text, ...(now ? ['--now'] : []), ...envArgs(envId)]),
     rename: (id, name, envId) => cli(['chat', 'rename', '--session', id, '--name', name, ...envArgs(envId)]),
     closeTerminal: (id, envId) => cli(['terminal', 'close', '--terminal', id, ...envArgs(envId)]),
+    activate: (selector, envId) => cli(['worktree', 'activate', '--worktree', selector, ...envArgs(envId)], { timeout: 1e4 }),
     listAgents: async (envId) => {
       const r = await cli<{ agents?: RemoteAgentState[] }>(['agent', 'list', ...envArgs(envId)], { timeout: 5e3 })
       return r.agents ?? []
