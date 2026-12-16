@@ -694,7 +694,7 @@ var Service = class {
     this.workspaces = w.workspaces.filter((x) => x.projectId && !hidden.has(x.projectId) && !(isLocal(x.hostId) && this.d.hides?.(x.path))).map((x) => ({ id: x.id, projectId: x.projectId, name: x.name, branch: x.branch ?? "", path: x.path, local: isLocal(x.hostId) }));
     const used = new Set(this.workspaces.map((x) => x.projectId));
     const seen = /* @__PURE__ */ new Set();
-    this.projects = p.projects.filter((x) => used.has(x.id) && !seen.has(x.id) && seen.add(x.id)).map((x) => ({ id: x.id, name: x.name, git: x.kind === "git", local: isLocal(x.hostId) }));
+    this.projects = p.projects.filter((x) => used.has(x.id) && !seen.has(x.id) && seen.add(x.id)).map((x) => ({ id: x.id, name: x.name, git: x.kind === "git", local: isLocal(x.hostId), dir: x.path?.split(/[\\/]/).filter(Boolean).at(-1) }));
     if (!this.agentsAt || this.now() - this.agentsAt > (this.agents.some((a) => a.installed) ? 5 * 6e4 : 15e3)) {
       this.agentsAt = this.now();
       this.agents = await (this.d.detect ?? detectAgents)();

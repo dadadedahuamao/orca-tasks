@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { Check as Criterion, TaskDetail, TaskInput, TaskView } from '../shared/types.ts'
 import { addDays, code, dayKey, md, monday, pad, range } from '../shared/util.ts'
 import type { Actions } from './app.tsx'
-import { agentChoices, type Anchor, AgentMark, Check, choiceOf, choose, Icon, Modal, Picker, Pop, Portal, Prio, PRIORITIES, projectOptions, rectOf } from './base.tsx'
+import { agentChoices, type Anchor, AgentMark, Check, choiceOf, choose, Icon, Modal, Picker, Pop, Portal, Prio, PRIORITIES, ProjectPicker, rectOf } from './base.tsx'
 import { Talk, Term } from './drawer.tsx'
 import { PIC_MAX, PicButton, Pics, pasted, upload } from './images.tsx'
 import { agentLabel, agentOf, db, defaultAgent, defaultModel, defaultProject, env, placeOf, projectName, wsIn, wsLabel, wsOf } from './env.ts'
@@ -215,7 +215,7 @@ export function TaskForm({ t, init, schedule, x }: { t?: TaskView; init?: Partia
   const spaces = db.workspaces.filter((w) => w.projectId === v.projectId).map((w) => ({ id: w.id, name: wsLabel(w), icon: 'git-branch' }))
   // 已开始的任务不能改执行位置，原工作区被移除后仍要能看到名称
   const keep = <T extends { id: string }>(list: T[], id: string, extra: T) => (t && !list.some((o) => o.id === id) && id === extra.id ? [...list, extra] : list)
-  const projects = t ? keep(projectOptions(), v.projectId, { id: t.projectId, name: t.projectName, icon: 'folder' }) : projectOptions()
+  const projects = t ? keep(db.projects, v.projectId, { id: t.projectId, name: t.projectName, git: false, local: true }) : db.projects
   const workspaces = t ? keep(spaces, v.workspaceId, { id: t.workspaceId, name: placeOf(t), icon: 'git-branch' }) : spaces
   return (
     <Modal
@@ -269,12 +269,9 @@ export function TaskForm({ t, init, schedule, x }: { t?: TaskView; init?: Partia
             {descPics ? (
               descPics < PIC_MAX.desc && <PicButton cls="pic add" label="添加图片" onFiles={(l) => void attach('desc', l, v.images)} />
             ) : (
-              <>
-                <PicButton cls="btn ghost sm" label="添加图片" onFiles={(l) => void attach('desc', l, v.images)}>
-                  添加图片
-                </PicButton>
-                <span class="dim">截图可以直接粘贴</span>
-              </>
+              <PicButton cls="btn ghost sm" label="添加图片" onFiles={(l) => void attach('desc', l, v.images)}>
+                添加图片
+              </PicButton>
             )}
           </Pics>
         </div>
@@ -283,7 +280,7 @@ export function TaskForm({ t, init, schedule, x }: { t?: TaskView; init?: Partia
       <div class="g2">
         <div class="fld">
           <span class="lb">项目</span>
-          <Picker label="项目" disabled={locked} value={v.projectId} onChange={(id) => up({ projectId: id, workspaceId: wsIn(id) })} options={projects} />
+          <ProjectPicker disabled={locked} value={v.projectId} onChange={(id) => up({ projectId: id, workspaceId: wsIn(id) })} list={projects} />
         </div>
         <div class="fld">
           <span class="lb">工作区</span>

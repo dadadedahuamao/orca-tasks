@@ -1,7 +1,7 @@
 // 应用根组件：载入数据、接收推送、执行操作、保存界面状态
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type { Meta, Snapshot, Status, Task, TaskInput, TaskView } from '../shared/types.ts'
-import { addDays, code, dayKey, monday, range } from '../shared/util.ts'
+import { addDays, code, dayKey, monday, range, recentProjects } from '../shared/util.ts'
 import { type Anchor, Icon, rectOf, surfaceOpen } from './base.tsx'
 import { Archive, Drawer, type Tab, useDetail } from './drawer.tsx'
 import { agentOf, type Api, db, env } from './env.ts'
@@ -183,6 +183,11 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
     return () => off.forEach((fn) => fn())
   }, [])
 
+  // 看板打开期间可能在 Orca 里添加了项目，新建时重新读取
+  const creating = modal?.type === 'new' || pop?.type === 'quick'
+  useEffect(() => {
+    if (creating && restored.current) void load(true)
+  }, [creating])
   // 时间文案每 30 秒刷新一次；标签页重新可见时补齐期间的变化
   useEffect(() => {
     if (env.frozen) return
@@ -391,6 +396,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
 
   /* ---------- 渲染 ---------- */
   const byId = (id?: string | null) => (id ? tasks.find((t) => t.id === id) : undefined)
+  db.recent = useMemo(() => recentProjects(tasks), [tasks])
   const live = useMemo(() => tasks.filter((t) => !t.archivedAt), [tasks])
   const list = live.filter((t) => matches(t, f))
   const nRun = live.filter((t) => t.status === 'running').length

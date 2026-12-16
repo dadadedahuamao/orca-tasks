@@ -271,8 +271,103 @@ const Picker = ({ value, options, onChange, label, disabled }) => {
       }}>${o.name}<//>`)}<//><//>`}`
 }
 
+/* ---------- 选择项目 ---------- */
+const recentProjects = () => [...new Set([...D.tasks].sort((a, b) => b.createdAt - a.createdAt).map((t) => t.projectId))]
+/* 依次为名称开头、名称包含、文件夹名包含 */
+const findProjects = (list, k) => {
+  const rank = (p) => {
+    const i = p.name.toLowerCase().indexOf(k)
+    return i === 0 ? 0 : i > 0 ? 1 : p.dir.toLowerCase().includes(k) ? 2 : 3
+  }
+  return [0, 1, 2].flatMap((n) => list.filter((p) => rank(p) === n))
+}
+/* 项目超过这个数量时，把最近用过的单独列在前面 */
+const LIMIT = 6
+const Found = ({ s, k }) => {
+  const i = k ? s.toLowerCase().indexOf(k) : -1
+  return i < 0 ? s : html`${s.slice(0, i)}<mark>${s.slice(i, i + k.length)}</mark>${s.slice(i + k.length)}`
+}
+function ProjectList({ anchor, value, list, onPick, onClose }) {
+  const ref = useRef()
+  const box = useRef()
+  const input = useRef()
+  const [q, setQ] = useState('')
+  const [at, setAt] = useState(-1)
+  const [more, setMore] = useState(false)
+  const [pos, setPos] = useState({ opacity: 0 })
+  const k = q.trim().toLowerCase()
+  const recent = list.length > LIMIT && !k ? recentProjects().flatMap((id) => list.find((p) => p.id === id) ?? []).slice(0, 3) : []
+  const rows = [...recent, ...(k ? findProjects(list, k) : list).filter((p) => !recent.includes(p))]
+  useSurface(ref, onClose)
+  // 始终贴着选择框展开，不遮住它。朝上展开时高度固定，输入时搜索框才不会移动
+  useLayoutEffect(() => {
+    const r = ref.current.closest('.ot').getBoundingClientRect()
+    const w = Math.min(Math.max(anchor.width ?? 0, 360), r.width - 16)
+    const h = Math.min(ref.current.offsetHeight, 368)
+    const below = r.bottom - anchor.bottom - 14
+    const above = anchor.top - r.top - 14
+    const down = below >= Math.min(h, 260) || below >= above
+    setPos({
+      left: Math.min(Math.max(8, anchor.left - r.left), r.width - w - 8) + 'px',
+      width: w + 'px',
+      opacity: 1,
+      ...(down ? { top: anchor.bottom - r.top + 6 + 'px', maxHeight: Math.min(368, below) + 'px' } : { bottom: r.bottom - anchor.top + 6 + 'px', height: Math.min(h, above) + 'px' })
+    })
+  }, [])
+  const measure = () => {
+    const b = box.current
+    setMore(b.scrollTop + b.clientHeight < b.scrollHeight - 4)
+  }
+  useLayoutEffect(measure, [q, pos])
+  const search = (s) => {
+    setQ(s)
+    setAt(s.trim() ? 0 : -1)
+    box.current.scrollTop = 0
+  }
+  const key = (e) => {
+    if (e.isComposing || e.target.tagName === 'BUTTON') return
+    const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
+    if (step) {
+      e.preventDefault()
+      if (!rows.length) return
+      const i = at < 0 ? (step > 0 ? 0 : rows.length - 1) : (at + step + rows.length) % rows.length
+      setAt(i)
+      box.current.querySelectorAll('.mi')[i].scrollIntoView({ block: 'nearest' })
+    } else if (e.key === 'Enter') {
+      e.preventDefault()
+      if (rows[at]) onPick(rows[at].id)
+    } else if (e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.metaKey && !e.altKey) input.current.focus()
+  }
+  const row = (p, i) => html`<button key=${p.id} id=${'proj-' + i} type="button" class=${'mi' + (i === at ? ' on' : '')} role="option" aria-selected=${p.id === value} tabindex="-1" onMouseMove=${() => i !== at && setAt(i)} onClick=${() => onPick(p.id)}>
+    <${Icon} n="folder" /><span class="nm"><${Found} s=${p.name} k=${k} /></span><span class="dir trunc">${p.dir && p.dir !== p.name && html`<${Found} s=${p.dir} k=${p.name.toLowerCase().includes(k) ? '' : k} />`}</span><span class="tick">${p.id === value && html`<${Icon} n="check" s />`}</span></button>`
+  const active = at < 0 ? undefined : 'proj-' + at
+  const clear = () => {
+    search('')
+    input.current.focus()
+  }
+  return html`<div class="layer" style="z-index:30"><div class="scrim clear" onClick=${onClose}></div>
+    <div class="pop proj" ref=${ref} tabindex="-1" role="dialog" aria-label="选择项目" aria-activedescendant=${active} style=${pos} onKeyDown=${key}>
+      <div class="psearch"><${Icon} n="search" /><input ref=${input} placeholder="搜索项目或文件夹名" aria-label="搜索项目" aria-activedescendant=${active} value=${q} onInput=${(e) => search(e.target.value)} />
+        ${q && html`<span class="num">${rows.length} 个</span><button type="button" class="ib sm" aria-label="清空" onClick=${clear}><${Icon} n="x" s /></button>`}</div>
+      <div class=${'plist' + (more ? ' more' : '')} ref=${box} role="listbox" aria-label="项目" onScroll=${measure}>
+        ${recent.length > 0 && html`<div class="mh">最近使用</div>`}${recent.map(row)}${recent.length > 0 && html`<div class="mh">全部项目</div>`}
+        ${rows.slice(recent.length).map((p, i) => row(p, i + recent.length))}
+        ${!rows.length && html`<div class="pnone">没有找到「${q.trim()}」<span>可以换个关键词，或先在 Orca 中添加这个项目</span></div>`}
+      </div></div></div>`
+}
+/** 选择项目，可按名称或文件夹名搜索 */
+function ProjectPicker({ value, onChange, disabled }) {
+  const [a, setA] = useState(null)
+  const cur = D.projects.find((p) => p.id === value)
+  return html`<button type="button" class="pick" disabled=${disabled} aria-haspopup="dialog" aria-expanded=${!!a} aria-label="项目" onClick=${(e) => setA(rectOf(e))}><${Icon} n="folder" s /><span class="trunc">${cur.name}</span><${Icon} n="chevron-down" s /></button>
+    ${a && html`<${Portal}><${ProjectList} anchor=${a} value=${value} list=${D.projects} onClose=${() => setA(null)} onPick=${(id) => {
+    setA(null)
+    onChange(id)
+  }} /><//>`}`
+}
+
 window.OT = {
   params, FROZEN, now, DAY, STATUS, STATUS_IDS, PRIORITY, REASON, FEED_ICON, pad, code, dayKey, keyDay, addDays, monday, md, range, hm, clock, span, ago,
-  Icon, Status, Chip, Prio, AgentMark, Spark, Elapsed, Check, Hit, useSurface, Modal, Pop, MI, Portal, Picker, rectOf, PIC_MAX, pasted, upload, Pics, PicButton
+  Icon, Status, Chip, Prio, AgentMark, Spark, Elapsed, Check, Hit, useSurface, Modal, Pop, MI, Portal, Picker, ProjectPicker, rectOf, PIC_MAX, pasted, upload, Pics, PicButton
 }
 })()

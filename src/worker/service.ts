@@ -144,7 +144,7 @@ export class Service {
     const seen = new Set<string>()
     this.projects = p.projects
       .filter((x: Any) => used.has(x.id) && !seen.has(x.id) && seen.add(x.id))
-      .map((x: Any) => ({ id: x.id, name: x.name, git: x.kind === 'git', local: isLocal(x.hostId) }))
+      .map((x: Any) => ({ id: x.id, name: x.name, git: x.kind === 'git', local: isLocal(x.hostId), dir: x.path?.split(/[\\/]/).filter(Boolean).at(-1) }))
     if (!this.agentsAt || this.now() - this.agentsAt > (this.agents.some((a) => a.installed) ? 5 * 6e4 : 15e3)) {
       this.agentsAt = this.now()
       this.agents = await (this.d.detect ?? detectAgents)()

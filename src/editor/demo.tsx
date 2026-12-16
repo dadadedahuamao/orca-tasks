@@ -162,6 +162,8 @@ function play(c: Stage) {
     '06': () => c.setDrawer('t27'),
     '07': () => c.setDrawer('archive'),
     '36': () => c.setModal({ type: 'about' }),
+    '37': () => choose(),
+    '38': () => choose('mbm'),
     '08': () => both('archive', { type: 'policy' }),
     '09': () => c.setPop({ type: 'project', anchor: at('[data-k=project]') }),
     '10': () => c.setPop({ type: 'agent', anchor: at('[data-k=agent]') }),
@@ -218,6 +220,16 @@ function play(c: Stage) {
       setTimeout(() => c.root.querySelector<HTMLElement>('.drawer .pic button')!.click(), 60)
     },
     '33': () => c.x.accept(view(need('t30')))
+  }
+  const choose = (q?: string) => {
+    c.setModal({ type: 'new', init: draft })
+    setTimeout(() => c.root.querySelector<HTMLElement>('.modal [aria-label=项目]')!.click(), 60)
+    if (q)
+      setTimeout(() => {
+        const el = c.root.querySelector<HTMLInputElement>('.psearch input')!
+        el.value = q
+        el.dispatchEvent(new Event('input', { bubbles: true }))
+      }, 120)
   }
   go[scene]?.()
 }

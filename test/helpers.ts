@@ -34,8 +34,8 @@ export async function setup(opt: { kv?: ReturnType<typeof memory>; now?: number;
   let n = 0
   const world = {
     projects: [
-      { id: 'p1', name: '平台', kind: 'git', hostId: 'local', hidden: false },
-      { id: 'p2', name: '文档', kind: 'folder', hostId: 'local', hidden: false }
+      { id: 'p1', name: '平台', kind: 'git', hostId: 'local', path: 'D:\\work\\app', hidden: false },
+      { id: 'p2', name: '文档', kind: 'folder', hostId: 'local', path: 'D:/work/docs/', hidden: false }
     ],
     workspaces: [
       { id: 'w1', projectId: 'p1', name: 'main', branch: 'main', path: 'D:/work/app', hostId: 'local' },
