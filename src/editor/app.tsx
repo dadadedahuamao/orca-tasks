@@ -4,11 +4,11 @@ import type { Meta, Snapshot, Status, Task, TaskInput, TaskView } from '../share
 import { addDays, code, dayKey, monday, range, recentProjects } from '../shared/util.ts'
 import { type Anchor, Icon, rectOf, surfaceOpen } from './base.tsx'
 import { Archive, Drawer, type Tab, useDetail } from './drawer.tsx'
-import { agentOf, type Api, db, env } from './env.ts'
+import { agentOf, type Api, db, env, hasRemoteEnvs, onlineEnvs } from './env.ts'
 import { bindImages } from './images.tsx'
 import { Help } from './help.tsx'
 import { ChatModal, Confirm, CONFIRM, type ConfirmType, type Draft, Policy, Reject, RunModal, TaskForm, TermModal } from './forms.tsx'
-import { AgentPop, FilterPop, PrioPop, ProjectPop, QuickPop, TaskMenu } from './menus.tsx'
+import { AgentPop, FilterPop, PrioPop, ProjectPop, TaskMenu } from './menus.tsx'
 import { Board, EMPTY, type Filter, List, matches, Timeline } from './views.tsx'
 
 export type ModalState =
@@ -18,7 +18,7 @@ export type ModalState =
   | { type: 'run' | 'terminal' | ConfirmType; id: string }
   | { type: 'policy' | 'about' | 'feedback' }
 export interface PopState {
-  type: 'project' | 'agent' | 'filter' | 'quick' | 'menu' | 'priority' | 'help'
+  type: 'project' | 'agent' | 'filter' | 'menu' | 'priority' | 'help'
   anchor: Anchor
   id?: string
   inDrawer?: boolean
@@ -45,6 +45,8 @@ export interface Actions {
   draft(v: unknown): void
   /** 提示一条问题，不影响当前操作 */
   warn(text: string): void
+  /** 弹出轻提示 */
+  say(text: string): void
   patch(t: TaskView, p: Partial<Pick<Task, 'priority' | 'accept'>>): void
   save(v: TaskInput): void
   run(t: TaskView, mode: 'here' | 'new', focus: boolean): void
@@ -185,7 +187,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
   }, [])
 
   // 看板打开期间可能在 Orca 里添加了项目，新建时重新读取
-  const creating = modal?.type === 'new' || pop?.type === 'quick'
+  const creating = modal?.type === 'new'
   useEffect(() => {
     if (creating && restored.current) void load(true)
   }, [creating])
@@ -290,6 +292,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
       saveUi()
     },
     warn: (text) => fail({ message: text }),
+    say: (text) => say(text),
     patch: (t, p) => {
       put({ ...t, ...p })
       api.request('task.patch', { id: t.id, ...p }).then(put, (e) => {
@@ -313,7 +316,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
       void act(async () => {
         put(await api.request('task.run', { id: t.id, mode, focus }, SLOW))
         openModal(null)
-        say(`${agentOf(t.agent).name} 已开始执行`)
+        say(`${agentOf(t.agent, t.envId).name} 已开始执行`)
       }),
     accept: (t) => void change('task.accept', t, '任务已完成'),
     reopen: (t) => void change('task.reopen', t, '已移回「未开始」'),
@@ -333,7 +336,13 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
       })
       return ok
     },
-    terminal: (t) => void act(() => api.request('task.focus', { id: t.id }, SLOW)),
+    terminal: (t) =>
+      void act(async () => {
+        const res = await api.request('task.focus', { id: t.id }, SLOW)
+        if (res?.remote) {
+          say(`请在左侧栏「${res.envName} › ${res.projectName}」查看会话「${res.title}」`)
+        }
+      }),
     sure: (type, t) => {
       if (type === 'move')
         return void change('task.archive', t, '已移入归档').then(() => setDrawer((d) => (d === t.id ? null : d)))
@@ -407,10 +416,26 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
   const dt = byId(drawer)
   const detail = useDetail(api, (modal?.type === 'terminal' ? t : dt) ?? null)
   const extra = f.status.length + f.priority.length + (f.updated ? 1 : 0)
-  const pName = f.project.length ? (db.projects.find((p) => p.id === f.project[0])?.name ?? '项目已移除') : '全部项目'
+  const pickedProj = f.project.length ? db.projects.find((p) => p.id === f.project[0]) : undefined
+  const pName = f.project.length
+    ? pickedProj
+      ? pickedProj.envName
+        ? `${pickedProj.name} · ${pickedProj.envName}`
+        : pickedProj.name
+      : '项目已移除'
+    : '全部项目'
   const aName = f.agent.length ? agentOf(f.agent[0]!).name : '全部 Agent'
+  const remotes = onlineEnvs()
+  const showRefreshEnvs = hasRemoteEnvs()
+  const refreshEnvs = () =>
+    void act(async () => {
+      const m: Meta = await api.request('meta.refresh', {}, SLOW)
+      applyMeta(m)
+      const online = (m.envs ?? []).filter((e) => e.online)
+      say(online.length ? `已刷新远程环境：${online.map((e) => e.name).join('、')} 在线` : '已刷新远程环境，当前没有在线的远程分区')
+    })
   const summary =
-    phase === 'loading' ? '' : phase === 'slow' ? '正在读取任务' : broken ? '后台未连接' : readOnly ? '数据来自更新版本的插件，当前只能查看' : !live.length ? '还没有任务' : nRun ? `${nRun} 项正在执行` : '当前没有任务在执行'
+    phase === 'loading' ? '' : phase === 'slow' ? '正在读取任务' : broken ? '后台未连接' : readOnly ? '数据来自更新版本的插件，当前只能查看' : !live.length ? '' : nRun ? `${nRun} 项正在执行` : '当前没有任务在执行'
   const drop = (type: 'project' | 'agent' | 'filter', icon: string, name: string, on: boolean) => (
     <button class={'btn ghost' + (on ? ' on' : '')} data-k={type} aria-haspopup="menu" title={name} onClick={(e) => setPop({ type, anchor: rectOf(e) })}>
       <Icon n={icon} s />
@@ -534,18 +559,33 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
                 <Icon n="chevron-down" />
               </button>
             </div>
-            <div class="sum">
-              <span>{summary}</span>
-              {waits.length ? (
-                <>
-                  <span>·</span>
-                  <button onClick={() => (waits.length === 1 ? x.open(waits[0]!.id) : setF({ status: ['pending'] }))}>{waits.length} 项等你处理</button>
-                </>
-              ) : (
-                ''
-              )}
-            </div>
+            {(summary || waits.length > 0 || remotes.length > 0) && (
+              <div class="sum">
+                {summary && <span>{summary}</span>}
+                {waits.length > 0 && (
+                  <>
+                    {summary && <span>·</span>}
+                    <button onClick={() => (waits.length === 1 ? x.open(waits[0]!.id) : setF({ status: ['pending'] }))}>{waits.length} 项等你处理</button>
+                  </>
+                )}
+                {remotes.length > 0 && (
+                  <>
+                    {(summary || waits.length > 0) && <span>·</span>}
+                    <span class="env-stat" title={remotes.map((e) => e.name).join('、')}>
+                      <Icon n="server" s />
+                      {remotes.length} 台远程在线
+                    </span>
+                  </>
+                )}
+              </div>
+            )}
           </div>
+          {showRefreshEnvs && (
+            <button class="btn ghost" disabled={busy} title="重新探测所有已配对远程分区" onClick={refreshEnvs}>
+              <Icon n="refresh-cw" s />
+              <span>刷新环境</span>
+            </button>
+          )}
           <button class="btn ghost" onClick={() => setDrawer('archive')}>
             <Icon n="archive" s />
             <span>归档</span>
@@ -570,7 +610,6 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
       {pop?.type === 'project' && <ProjectPop f={f} setF={setF} p={pop} all={live} x={x} />}
       {pop?.type === 'agent' && <AgentPop f={f} setF={setF} p={pop} x={x} />}
       {pop?.type === 'filter' && <FilterPop f={f} setF={setF} p={pop} x={x} />}
-      {pop?.type === 'quick' && <QuickPop p={pop} x={x} />}
       {pt && pop?.type === 'menu' && <TaskMenu t={pt} p={pop} x={x} />}
       {pt && pop?.type === 'priority' && <PrioPop key="prio" t={pt} p={pop} x={x} />}
       {toast && (

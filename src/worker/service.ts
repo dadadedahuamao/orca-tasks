@@ -1,13 +1,14 @@
 // 任务与 Agent 会话的核心逻辑。所有宿主调用都从这里发出
-import type { Agent, Check, FileChange, Meta, Project, Reason, Run, Settings, Snapshot, Task, TaskDetail, TaskInput, TaskView, Workspace } from '../shared/types.ts'
+import type { Agent, Check, FileChange, Meta, Project, Reason, RemoteEnv, Run, Settings, Snapshot, Task, TaskDetail, TaskInput, TaskView, Workspace } from '../shared/types.ts'
 import { code, DAY } from '../shared/util.ts'
 import { addActivity, describe, editedFiles, kindOf, permissionText, pushFeed, questionText } from './activity.ts'
 import { agentName, detectAgents, RESUMABLE } from './agents.ts'
-import { chatActivity, type ChatApi, NoChat, type Started, toMessages, turnOf } from './chat.ts'
-import { samePath } from './center.ts'
+import { chatActivity, type ChatApi, NoChat, type RemoteAgentState, type Started, toMessages, turnOf } from './chat.ts'
+import { samePath, sameRemotePath } from './center.ts'
 import * as gitApi from './git.ts'
 import { Images } from './images.ts'
 import { withModelArg } from './models.ts'
+import { type RemoteDiscovery, remoteId } from './remote.ts'
 import { asksQuestion, badModel, cleanScreen, commandMissing, DONE_MARK, errorLine, lastMessage, splitMark } from './screen.ts'
 import type { Store } from './store.ts'
 
@@ -26,6 +27,8 @@ export interface Deps {
   detect?: () => Promise<Agent[]>
   /** 聊天会话。没有时全部在终端里执行 */
   chat?: ChatApi
+  /** 远程运行环境发现与缓存。没有时仅管理本机项目 */
+  remote?: RemoteDiscovery
   /** 看板自己占用的工作区，不作为任务目标 */
   hides?: (path: string) => boolean
   /** 图片存放位置，默认在用户目录下 */
@@ -73,9 +76,12 @@ export class Service {
   projects: Project[] = []
   workspaces: Workspace[] = []
   agents: Agent[] = []
+  envs: RemoteEnv[] = []
   images!: Images
   /** 视图、筛选和未提交的表单。标签页切走后页面会销毁，由后台暂存 */
   ui: unknown = null
+  private localProjects: Project[] = []
+  private localWorkspaces: Workspace[] = []
   private d: Deps
   private now: () => number
   private git: typeof gitApi
@@ -134,22 +140,40 @@ export class Service {
   }
 
   /* ---------- 项目、工作区与 Agent ---------- */
-  async refresh() {
+  async refresh(opts: { waitRemote?: boolean; forceRemote?: boolean } = {}) {
     const [p, w] = await Promise.all([this.call('project.list'), this.call('workspace.list')])
     const hidden = new Set(p.projects.filter((x: Any) => x.hidden).map((x: Any) => x.id))
-    this.workspaces = w.workspaces
+    this.localWorkspaces = w.workspaces
       .filter((x: Any) => x.projectId && !hidden.has(x.projectId) && !(isLocal(x.hostId) && this.d.hides?.(x.path)))
       .map((x: Any) => ({ id: x.id, projectId: x.projectId, name: x.name, branch: x.branch ?? '', path: x.path, local: isLocal(x.hostId) }))
-    const used = new Set(this.workspaces.map((x) => x.projectId))
+    const used = new Set(this.localWorkspaces.map((x) => x.projectId))
     const seen = new Set<string>()
-    this.projects = p.projects
+    this.localProjects = p.projects
       .filter((x: Any) => used.has(x.id) && !seen.has(x.id) && seen.add(x.id))
       .map((x: Any) => ({ id: x.id, name: x.name, git: x.kind === 'git', local: isLocal(x.hostId), dir: x.path?.split(/[\\/]/).filter(Boolean).at(-1) }))
     if (!this.agentsAt || this.now() - this.agentsAt > (this.agents.some((a) => a.installed) ? 5 * 6e4 : 15e3)) {
       this.agentsAt = this.now()
       this.agents = await (this.d.detect ?? detectAgents)()
     }
-    const json = JSON.stringify([this.projects, this.workspaces, this.agents])
+    this.mergeMeta()
+    if (this.d.remote) {
+      if (opts.waitRemote) {
+        await this.d.remote.refresh(!!opts.forceRemote).catch((e) => this.log('刷新远程环境失败：' + textOf(e)))
+        this.mergeMeta()
+      } else if (opts.forceRemote || this.d.remote.stale()) {
+        // 异步刷新远程分区，完成后静默推送给界面，绝不阻塞本机看板首屏
+        void this.d.remote
+          .refresh(!!opts.forceRemote)
+          .then(() => this.mergeMeta(), (e) => this.log('刷新远程环境失败：' + textOf(e)))
+      }
+    }
+  }
+  private mergeMeta() {
+    const remote = this.d.remote?.cached()
+    this.envs = remote?.envs ?? []
+    this.projects = [...this.localProjects, ...(remote?.projects ?? [])]
+    this.workspaces = [...this.localWorkspaces, ...(remote?.workspaces ?? [])]
+    const json = JSON.stringify([this.projects, this.workspaces, this.agents, this.envs])
     if (json === this.metaJson) return
     this.metaJson = json
     this.d.post('meta', this.meta())
@@ -164,7 +188,7 @@ export class Service {
     return t && this.workspaces.some((w) => w.id === t.workspaceId) ? t.workspaceId : id
   }
   meta(): Meta {
-    return { projects: this.projects, workspaces: this.workspaces, agents: this.agents, settings: this.store.settings }
+    return { projects: this.projects, workspaces: this.workspaces, agents: this.agents, envs: this.envs, settings: this.store.settings }
   }
   async snapshot(): Promise<Snapshot> {
     await this.refresh()
@@ -298,11 +322,21 @@ export class Service {
     const common = { title, desc: String(v.desc ?? '').trim().slice(0, 2e4), images: this.pics(v.images, 9), accept: this.checks(v.accept), priority: v.priority, model: v.model || undefined, start: v.start || undefined, due: v.due || undefined }
     if (old && old.status !== 'todo') return { task: this.view(this.touch(Object.assign(old, common))) }
 
-    if (!this.workspaces.some((w) => w.id === v.workspaceId)) await this.refresh().catch(() => {})
+    if (!this.workspaces.some((w) => w.id === v.workspaceId)) {
+      await this.refresh({ waitRemote: v.workspaceId.startsWith('env:') }).catch(() => {})
+    }
     const w = this.workspaces.find((x) => x.id === v.workspaceId)
     if (!w && old?.workspaceId !== v.workspaceId) throw new UserError('请选择一个可用的工作区', 'invalid_params')
     const place = w
-      ? { projectId: w.projectId, projectName: this.projects.find((p) => p.id === w.projectId)?.name ?? w.name, workspaceId: w.id, branch: w.branch, path: w.path }
+      ? {
+          projectId: w.projectId,
+          projectName: this.projects.find((p) => p.id === w.projectId)?.name ?? w.name,
+          workspaceId: w.id,
+          envId: w.envId,
+          envName: w.envName,
+          branch: w.branch,
+          path: w.path
+        }
       : {}
     const extra = { ...common, ...place, agent: v.agent || 'codex', worktree: !!v.worktree }
     if (old) return { task: this.view(this.touch(Object.assign(old, extra))) }
@@ -370,21 +404,25 @@ export class Service {
     return this.exclusive(id, async () => {
       const t = this.need(id)
       if (t.status === 'running') throw new UserError('任务正在执行', 'conflict')
-      await this.refresh()
+      await this.refresh({ waitRemote: !!t.envId && !this.workspaces.some((x) => x.id === t.workspaceId) })
       const w = this.workspaces.find((x) => x.id === t.workspaceId)
       if (!w) throw new UserError(t.status === 'todo' ? '工作区已经不存在，请编辑任务重新选择' : '工作区已经不存在，可以移回「未开始」后重新选择')
       if (mode === 'new' && !this.projects.find((p) => p.id === w.projectId)?.git) throw new UserError('这个项目不是 Git 仓库，不能新建工作树')
       // 同一任务的旧会话先关掉，避免两个 Agent 同时修改
-      if (t.run?.terminalId) await this.closeTerminal(t.run.terminalId).catch(() => {})
+      if (t.run?.terminalId) await this.closeTerminal(t.run.terminalId, t.run.envId).catch(() => {})
 
       const name = agentName(t.agent)
       const run: Run = {
         workspaceId: w.id,
+        rawWorkspaceId: w.rawId,
+        envId: w.envId,
+        envName: w.envName,
         branch: w.branch,
         path: w.path,
         local: w.local,
         startedAt: this.now(),
         seenWorking: false,
+        turnBase: 0,
         marks: true,
         confirmBy: this.now() + START_WAIT,
         now: `正在启动 ${name}`,
@@ -401,11 +439,21 @@ export class Service {
           }
         }
         const chat = await this.openChat(t, w, mode, focus)
+        if (!chat && w.envId) {
+          throw new Error(`远程环境「${w.envName ?? w.envId}」暂不支持聊天会话方式执行 ${name}`)
+        }
         if (!chat && t.model) this.launching.push((launch = { at: this.now(), agent: t.agent, model: t.model, workspaceId: mode === 'here' ? w.id : undefined }))
         if (chat) {
           run.chat = chat.chat
           run.terminalId = chat.terminalId
-          if (chat.path) await this.place(run, (x) => samePath(x.path, chat.path!))
+          if (mode === 'new' && (chat.workspaceId || chat.path)) {
+            if (w.envId) {
+              const targetId = chat.workspaceId ? remoteId(w.envId, chat.workspaceId) : undefined
+              await this.place(run, (x) => (targetId ? x.id === targetId : x.envId === w.envId && !!chat.path && sameRemotePath(x.path, chat.path)))
+            } else if (chat.path) {
+              await this.place(run, (x) => !x.envId && samePath(x.path, chat.path!))
+            }
+          }
         } else if (mode === 'here') {
           run.terminalId = (await this.call('agent.launch', { workspaceId: w.id, agent: t.agent, prompt: this.prompt(t, w.local) })).terminalId
         } else {
@@ -427,25 +475,34 @@ export class Service {
         throw new UserError(`${name} 启动失败：${textOf(e)}`)
       }
       run.startedAt = this.now()
-      pushFeed(run, { at: run.startedAt, kind: 'start', text: `启动 ${name}`, detail: run.branch || run.path })
-      Object.assign(t, { status: 'running', reason: undefined, doneAt: undefined, run })
+      pushFeed(run, { at: run.startedAt, kind: 'start', text: `启动 ${name}`, detail: run.envName ? `${run.envName} · ${run.branch || run.path}` : run.branch || run.path })
+      Object.assign(t, { status: 'running', reason: undefined, doneAt: undefined, envId: w.envId, envName: w.envName, run })
       this.missing.delete(id)
       this.worked.delete(id)
       this.touch(t)
       this.replay()
-      if (run.chat) void this.d.chat!.rename(run.chat, `${code(t)} ${t.title}`.slice(0, 80)).catch((e) => this.log('会话改名失败：' + textOf(e)))
-      else if (focus && run.terminalId) await this.call('terminal.focus', { terminalId: run.terminalId }).catch(() => {})
+      if (run.chat) {
+        const title = `${code(t)} ${t.title}`.slice(0, 80)
+        void (run.envId ? this.d.chat!.rename(run.chat, title, run.envId) : this.d.chat!.rename(run.chat, title)).catch((e) => this.log('会话改名失败：' + textOf(e)))
+      }
+      else if (focus && run.terminalId && !run.envId) await this.call('terminal.focus', { terminalId: run.terminalId }).catch(() => {})
       return this.view(t)
     })
   }
-  /** 优先用聊天会话执行。远程工作区和不支持聊天的 Agent 返回空，改用终端 */
+  /** 优先用聊天会话执行。本机远程 SSH 工作区（无 envId）和不支持聊天的 Agent 返回空，改用终端；远程 Orca Server（有 envId）强制走远程 CLI chat */
   private async openChat(t: Task, w: Workspace, mode: 'here' | 'new', show: boolean): Promise<Started | undefined> {
-    if (!this.d.chat || !w.local) return undefined
-    const o = { agent: t.agent, model: t.model, prompt: this.brief(t), show }
+    if (!this.d.chat || (!w.local && !w.envId)) return undefined
+    const o = { agent: t.agent, model: t.model, prompt: this.brief(t, w.local), show: w.envId ? false : show, envId: w.envId }
+    const proj = this.projects.find((p) => p.id === w.projectId)
     try {
       return mode === 'here'
-        ? await this.d.chat.start({ ...o, workspaceId: w.id })
-        : await this.d.chat.create({ ...o, cwd: w.path, name: code(t).toLowerCase(), base: w.branch || undefined })
+        ? await this.d.chat.start({ ...o, workspaceId: w.rawId ?? w.id })
+        : await this.d.chat.create({
+            ...o,
+            ...(w.envId ? { repoId: proj?.rawId ?? proj?.id } : { cwd: w.path }),
+            name: code(t).toLowerCase(),
+            base: w.branch || undefined
+          })
     } catch (e) {
       if (!(e instanceof NoChat)) throw e
       this.log('改用终端执行：' + e.message)
@@ -454,10 +511,15 @@ export class Service {
   }
   /** 新建工作树后记录它的位置 */
   private async place(run: Run, is: (w: Workspace) => boolean) {
-    await this.refresh().catch(() => {})
+    if (run.envId && this.d.remote) {
+      await this.d.remote.refreshEnv(run.envId).catch(() => {})
+      this.mergeMeta()
+    } else {
+      await this.refresh().catch(() => {})
+    }
     const w = this.workspaces.find(is)
     if (!w) return
-    Object.assign(run, { workspaceId: w.id, branch: w.branch, path: w.path, local: w.local })
+    Object.assign(run, { workspaceId: w.id, rawWorkspaceId: w.rawId, envId: w.envId, envName: w.envName, branch: w.branch, path: w.path, local: w.local })
     if (w.local) run.base = await this.git.head(w.path)
   }
   stop(id: string) {
@@ -468,7 +530,10 @@ export class Service {
       if (r.chat) {
         const live = t.status === 'running'
         if (live)
-          await this.d.chat!.send(r.chat, '立即停止，不要再执行任何操作，也不要继续这个任务。', true).catch((e) => {
+          await (r.envId
+            ? this.d.chat!.send(r.chat, '立即停止，不要再执行任何操作，也不要继续这个任务。', true, r.envId)
+            : this.d.chat!.send(r.chat, '立即停止，不要再执行任何操作，也不要继续这个任务。', true)
+          ).catch((e) => {
             throw new UserError('停止失败：' + textOf(e))
           })
         if (live) r.halt = this.now() + HALT_WAIT
@@ -478,7 +543,7 @@ export class Service {
       }
       await this.tail(id)
       if (r.terminalId) {
-        await this.closeTerminal(r.terminalId).catch((e) => {
+        await this.closeTerminal(r.terminalId, r.envId).catch((e) => {
           if (!/no live terminal|no terminal/i.test(textOf(e))) throw new UserError('停止失败：' + textOf(e))
         })
         this.open.delete(r.terminalId)
@@ -489,7 +554,12 @@ export class Service {
       return this.view(t)
     })
   }
-  private async closeTerminal(terminalId: string) {
+  private async closeTerminal(terminalId: string, envId?: string) {
+    if (envId) {
+      if (!this.d.chat) return
+      await this.d.chat.closeTerminal(terminalId, envId)
+      return
+    }
     // 插件重启后不再拥有以前打开的终端，改用命令行关闭
     await this.call('terminal.close', { terminalId }).catch((e) => {
       if (!this.d.chat) throw e
@@ -508,6 +578,8 @@ export class Service {
       if (r.interactive || t.reason === 'permission') throw new UserError(`这一步需要在${r.chat ? '会话' : '终端'}里选择`)
       if (!r.chat && !(await this.isLive(r))) await this.revive(t)
       const live = t.status === 'running'
+      if (r.chat && r.envId && !live && !r.messages) await this.readChat(t).catch(() => {})
+      const prevUsers = (r.messages ?? []).filter((m) => m.role === 'user').length
       const now = this.now()
       // 先更新再发送：Agent 可能在发送返回之前就开始工作
       const old = { status: t.status, reason: t.reason, doneAt: t.doneAt, run: structuredClone(r) }
@@ -515,13 +587,17 @@ export class Service {
       if (r.chat) r.messages = [...(r.messages ?? []), { role: 'user', text: cut(msg, 4000) }]
       pushFeed(r, { at: now, kind: 'reply', text: live ? '你补充了要求' : '你回复了 Agent', detail: cut(msg, 160) })
       if (!live) {
-        Object.assign(r, { endedAt: undefined, seenWorking: false, confirmBy: now + START_WAIT, now: '正在处理你的回复', ask: undefined })
+        Object.assign(r, { endedAt: undefined, seenWorking: false, turnBase: prevUsers, confirmBy: now + START_WAIT, now: '正在处理你的回复', ask: undefined })
         Object.assign(t, { status: 'running', reason: undefined, doneAt: undefined })
         this.grace.set(id, now + 8e3)
       }
       this.touch(t)
       try {
-        await (r.chat ? this.d.chat!.send(r.chat, msg, live) : this.call('terminal.sendText', { terminalId: r.terminalId, text: msg, enter: true }))
+        await (r.chat
+          ? r.envId
+            ? this.d.chat!.send(r.chat, msg, live, r.envId)
+            : this.d.chat!.send(r.chat, msg, live)
+          : this.call('terminal.sendText', { terminalId: r.terminalId, text: msg, enter: true }))
       } catch (e) {
         if (t.run === r) {
           const { run, ...rest } = old
@@ -572,6 +648,15 @@ export class Service {
     const t = this.need(id)
     const r = t.run
     if (!r) throw new UserError('任务还没有执行过')
+    if (r.envId) {
+      return {
+        remote: true,
+        envName: r.envName ?? t.envName ?? r.envId,
+        projectName: this.projects.find((p) => p.id === t.projectId)?.name ?? t.projectName,
+        branch: r.branch || t.branch,
+        title: `${code(t)} ${t.title}`
+      }
+    }
     if (r.chat) {
       await this.call('workspace.open', { workspaceId: r.workspaceId })
       return null
@@ -889,7 +974,7 @@ export class Service {
   private async readChat(t: Task, done = false) {
     const r = t.run!
     this.readAt.set(t.id, this.now())
-    const entries = await this.d.chat!.read(r.chat!).catch(() => undefined)
+    const entries = await (r.envId ? this.d.chat!.read(r.chat!, r.envId) : this.d.chat!.read(r.chat!)).catch(() => undefined)
     if (!entries || t.run !== r) return r
     const before = JSON.stringify([r.messages, r.now])
     const now = r.now
@@ -899,6 +984,22 @@ export class Service {
     if (n) this.queueFiles(t)
     if (JSON.stringify([r.messages, r.now]) !== before) this.touch(t, true)
     return r
+  }
+  /** 远程 5 秒轮询下，若 Agent 在两次轮询间隙完成并回到 done，通过读取会话校验本轮确有新产出以打破快完成死锁 */
+  private async confirmRemoteFastDone(t: Task, r: Run) {
+    const beforeTools = r.calls.reduce((sum, [, c]) => sum + c, 0)
+    await this.readChat(t, true)
+    if (t.run !== r || t.status !== 'running') return false
+    const msgs = r.messages ?? []
+    const { said, error } = turnOf(msgs)
+    const afterTools = r.calls.reduce((sum, [, c]) => sum + c, 0)
+    const freshTools = afterTools - beforeTools
+    const replied = (r.turnBase ?? 0) > 0 || r.feed[0]?.kind === 'reply'
+    if (replied) {
+      const users = msgs.filter((m) => m.role === 'user').length
+      return users > (r.turnBase ?? 0) && !!(said || error)
+    }
+    return !!(said || error || freshTools > 0)
   }
 
   onTool(phase: 'before' | 'after', e: ToolEvent) {
@@ -994,13 +1095,23 @@ export class Service {
   }
   private async reconcile() {
     const settled: (Reason | undefined)[] = ['stopped', 'lost', 'failed', 'start']
-    const groups = new Map<string, Task[]>()
+    const localGroups = new Map<string, Task[]>()
+    const remoteGroups = new Map<string, Task[]>()
     for (const t of this.tracked()) {
       if (this.busy.has(t.id) || (t.status === 'pending' && ((!t.run!.terminalId && !t.run!.chat) || settled.includes(t.reason)))) continue
-      const key = t.run!.workspaceId
-      groups.set(key, [...(groups.get(key) ?? []), t])
+      const r = t.run!
+      if (r.envId) {
+        remoteGroups.set(r.envId, [...(remoteGroups.get(r.envId) ?? []), t])
+      } else {
+        localGroups.set(r.workspaceId, [...(localGroups.get(r.workspaceId) ?? []), t])
+      }
     }
-    for (const [workspaceId, list] of groups) {
+    // 已完成的远程聊天任务若在远端被用户继续对话，也纳入同批对账拉回「进行中」
+    for (const t of this.store.tasks.values()) {
+      if (t.status !== 'done' || t.archivedAt || !t.run?.chat || !t.run.envId || this.busy.has(t.id)) continue
+      remoteGroups.set(t.run.envId, [...(remoteGroups.get(t.run.envId) ?? []), t])
+    }
+    for (const [workspaceId, list] of localGroups) {
       let agents: Any[] = []
       try {
         agents = (await this.call('agents.list', { workspaceId })).agents
@@ -1015,6 +1126,69 @@ export class Service {
         else await this.gone(t, r, workspaceId)
       }
     }
+    for (const [envId, list] of remoteGroups) {
+      if (!this.d.chat?.listAgents) continue
+      let agents: RemoteAgentState[]
+      try {
+        agents = await this.d.chat.listAgents(envId)
+      } catch {
+        // 远程网络短暂抖动或离线，跳过本轮绝不误标断开
+        continue
+      }
+      for (const t of list) {
+        if (this.busy.has(t.id)) continue
+        const r = t.run!
+        const a = agents.find((x) => (r.chat && (x.orcaSessionId === r.chat || x.paneKey?.includes(r.chat))) || (r.sessionId && x.sessionId === r.sessionId))
+        if (t.status === 'done') {
+          if (a?.state === 'working') this.apply(t, 'working')
+          continue
+        }
+        if (a) {
+          if (t.status === 'running' && a.state === 'done' && !r.seenWorking) {
+            this.missing.delete(t.id)
+            if (await this.confirmRemoteFastDone(t, r)) {
+              r.seenWorking = true
+              r.confirmBy = undefined
+              void this.finish(t)
+            }
+          } else {
+            this.sync(t, r, a)
+          }
+        } else {
+          await this.goneRemote(t, r)
+        }
+      }
+    }
+  }
+  /** 远程会话暂未出现在 agent list 时，通过 showAgent / read 二次核实，不触碰本机 terminal.list */
+  private async goneRemote(t: Task, r: Run) {
+    if (r.confirmBy && t.status === 'running') return
+    const old = r.startedAt < this.bootAt
+    if (old && this.now() - this.bootAt < BOOT_WAIT) return
+    const n = (this.missing.get(t.id) ?? 0) + 1
+    this.missing.set(t.id, n)
+    if (n < 2) return
+    this.missing.delete(t.id)
+    if (r.chat && r.envId) {
+      const shown = await this.d.chat?.showAgent?.(r.chat, r.envId).catch(() => null)
+      if (shown) {
+        this.sync(t, r, shown)
+        return
+      }
+      const readable = await this.d.chat?.read(r.chat, r.envId).then((e) => e.length > 0, () => false)
+      if (readable) {
+        if (t.status === 'pending' && !r.interactive && t.reason !== 'permission') return
+        if (t.status === 'running' && (r.seenWorking || (await this.confirmRemoteFastDone(t, r)))) {
+          r.seenWorking = true
+          r.confirmBy = undefined
+          void this.finish(t)
+          return
+        }
+      }
+    }
+    if (t.status === 'pending' && !r.interactive && t.reason !== 'permission') return
+    if (old) this.pend(t, 'lost', 'Orca 重启后没有找到原来的远程会话，已经写入的改动还在。可以继续会话，或者重新执行。', { kind: 'stop', text: '会话已断开' })
+    else this.pend(t, 'stopped', '远程会话已经关闭，执行随之中断。已经写入的改动还在。', { kind: 'stop', text: '会话已关闭' })
   }
   /** 会话还在：补上漏掉的状态变化 */
   private sync(t: Task, r: Run, a: Any) {

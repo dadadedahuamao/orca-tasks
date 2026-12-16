@@ -1,5 +1,5 @@
-// 界面运行环境：时间、数据通道，以及按任务查询项目、工作区和 Agent
-import type { Agent, Meta, Snapshot, TaskView, Workspace } from '../shared/types.ts'
+// 界面运行环境：时间、数据通道，以及按任务和环境查询项目、工作区和 Agent
+import type { Agent, Meta, RemoteEnv, Snapshot, TaskView, Workspace } from '../shared/types.ts'
 
 export interface Api {
   request(name: string, input?: unknown, timeoutMs?: number): Promise<any>
@@ -9,11 +9,46 @@ export interface Api {
 export const env = { now: () => Date.now(), frozen: false }
 
 /** recent 是最近用过的项目编号 */
-export const db: Meta & Pick<Snapshot, 'prefer'> & { recent: string[] } = { projects: [], workspaces: [], agents: [], settings: { autoArchiveDays: 7 }, prefer: {}, recent: [] }
+export const db: Meta & Pick<Snapshot, 'prefer'> & { recent: string[]; envs: RemoteEnv[] } = {
+  projects: [],
+  workspaces: [],
+  agents: [],
+  envs: [],
+  settings: { autoArchiveDays: 7 },
+  prefer: {},
+  recent: []
+}
 
+/** 仅返回当前在线的远程运行环境（离线节点默认静默过滤） */
+export const onlineEnvs = () => (db.envs ?? []).filter((e) => e.online)
+export const hasRemoteEnvs = () => (db.envs ?? []).length > 0
+export const envOfProject = (projectId: string) => db.projects.find((p) => p.id === projectId)?.envId
+export const envNameOf = (t: Pick<TaskView, 'projectId' | 'envName'>) => db.projects.find((p) => p.id === t.projectId)?.envName ?? t.envName
 export const projectName = (t: TaskView) => db.projects.find((p) => p.id === t.projectId)?.name ?? t.projectName
 export const wsOf = (t: TaskView) => db.workspaces.find((w) => w.id === t.workspaceId)
-export const agentOf = (id: string) => db.agents.find((a) => a.id === id) ?? ({ id, name: id, installed: false } as Agent)
+
+/** 获取指定运行环境的 Agent 列表；不传 envId 时返回本机列表 */
+export const agentsOf = (envId?: string): Agent[] => {
+  if (!envId) return db.agents
+  const found = (db.envs ?? []).find((e) => e.id === envId)
+  return found?.agents.length ? found.agents : db.agents
+}
+/** 汇总本机与所有在线远程环境的 Agent（按 id 去重，供顶部筛选用） */
+export const allAgents = (): Agent[] => {
+  const map = new Map<string, Agent>()
+  for (const a of db.agents) map.set(a.id, a)
+  for (const e of onlineEnvs()) {
+    for (const a of e.agents) {
+      const old = map.get(a.id)
+      if (!old || (!old.installed && a.installed)) map.set(a.id, a)
+    }
+  }
+  return [...map.values()]
+}
+export const agentOf = (id: string, envId?: string) => {
+  const list = agentsOf(envId)
+  return list.find((a) => a.id === id) ?? db.agents.find((a) => a.id === id) ?? ({ id, name: id, installed: false } as Agent)
+}
 const base = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path
 /** 工作区显示分支名，没有分支的普通目录显示目录名 */
 export const placeOf = (t: TaskView) => t.branch || wsOf(t)?.name || base(t.path)
@@ -24,15 +59,29 @@ export const wsIn = (projectId: string) => {
   return (list.find((w) => w.id === db.prefer.workspaceId) ?? list[0])?.id ?? ''
 }
 export const defaultProject = () => db.workspaces.find((w) => w.id === db.prefer.workspaceId)?.projectId ?? db.projects[0]?.id ?? ''
-export const defaultAgent = () =>
-  (db.agents.find((a) => a.id === db.prefer.agent && a.installed) ?? db.agents.find((a) => a.installed) ?? db.agents[0])?.id ?? 'codex'
+export const defaultAgent = (envId?: string) => {
+  const list = agentsOf(envId)
+  return (list.find((a) => a.id === db.prefer.agent && a.installed) ?? list.find((a) => a.installed) ?? list[0])?.id ?? 'codex'
+}
 /** 沿用上次的模型；默认模型不可用时选第一个能用的 */
-export const defaultModel = (agent: string) => {
-  const a = agentOf(agent)
+export const defaultModel = (agent: string, envId?: string) => {
+  const a = agentOf(agent, envId)
   const last = db.prefer.agent === agent ? db.prefer.model : undefined
   return a.models?.some((m) => m.id === last) ? last : a.badDefault ? a.models?.[0]?.id : undefined
 }
-export const agentLabel = (t: { agent: string; model?: string }) => {
-  const a = agentOf(t.agent)
+/** 跨环境切换项目时，自动对齐目标环境可用的 Agent 与模型 */
+export const alignAgent = (curAgent: string, curModel: string | undefined, envId?: string) => {
+  const list = agentsOf(envId)
+  const keep = list.find((a) => a.id === curAgent && a.installed)
+  const agent = keep ? curAgent : defaultAgent(envId)
+  const a = agentOf(agent, envId)
+  const model =
+    curModel && a.models?.some((m) => m.id === curModel)
+      ? curModel
+      : defaultModel(agent, envId)
+  return { agent, model }
+}
+export const agentLabel = (t: { agent: string; model?: string; envId?: string }, envId = t.envId) => {
+  const a = agentOf(t.agent, envId)
   return t.model ? `${a.name} · ${a.models?.find((m) => m.id === t.model)?.name ?? t.model}` : a.name
 }

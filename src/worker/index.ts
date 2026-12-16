@@ -9,6 +9,7 @@ import { chatApi } from './chat.ts'
 import { orcaCli } from './cli.ts'
 import type { ImagePart } from './images.ts'
 import { withModels } from './models.ts'
+import { RemoteDiscovery } from './remote.ts'
 import { Service, UserError, type StatusEvent, type ToolEvent } from './service.ts'
 import { Store, type KV } from './store.ts'
 
@@ -38,12 +39,14 @@ export default async function activate(orca: OrcaWorkerApi) {
     post('notice', m)
   })
   const center = new Center({ host, kv, log, cli: orcaCli })
+  const remote = new RemoteDiscovery(orcaCli, { log })
   const s = (service = new Service({
     host,
     store,
     log,
     post,
     chat: chatApi(orcaCli),
+    remote,
     detect: async () => withModels(await detectAgents(() => orcaCli(['agent', 'installed'])), (id) => orcaCli(['agent', 'models', '--agent', id])),
     hides: center.owns
   }))
@@ -66,6 +69,10 @@ export default async function activate(orca: OrcaWorkerApi) {
     })
   type Id = { id: string }
   on('snapshot', () => s.snapshot())
+  on('meta.refresh', async () => {
+    await s.refresh({ waitRemote: true, forceRemote: true })
+    return s.meta()
+  })
   on('detail', (v: Id) => s.detail(v.id))
   on('tail', (v: Id) => s.tail(v.id))
   on('task.save', (v: TaskInput) => s.save(v))

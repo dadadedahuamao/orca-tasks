@@ -16,6 +16,11 @@ export interface FileChange { path: string; add: number; del: number }
 
 export interface Run {
   workspaceId: string
+  /** 远程工作区在远端机器上的原始 ID */
+  rawWorkspaceId?: string
+  /** 远程运行环境编号，空表示本机 */
+  envId?: string
+  envName?: string
   branch: string
   path: string
   local: boolean
@@ -27,6 +32,8 @@ export interface Run {
   endedAt?: number
   /** 本次执行是否出现过工作状态。启动时的空闲信号不能算完成 */
   seenWorking: boolean
+  /** 发出本轮回复前的用户发言数，用于远程轮询识别快完成而不误读上一轮旧回复 */
+  turnBase?: number
   /** 超过这个时间仍没有信号，提示启动未响应 */
   confirmBy?: number
   now: string
@@ -62,6 +69,9 @@ export interface Task {
   projectId: string
   projectName: string
   workspaceId: string
+  /** 远程运行环境编号，空表示本机 */
+  envId?: string
+  envName?: string
   branch: string
   path: string
   agent: string
@@ -105,9 +115,17 @@ export interface TaskDetail {
   result?: string
 }
 
+/** 远程运行环境摘要 */
+export interface RemoteEnv {
+  id: string
+  name: string
+  online: boolean
+  agents: Agent[]
+}
+
 /** dir 是项目所在文件夹的名称 */
-export interface Project { id: string; name: string; git: boolean; local: boolean; dir?: string }
-export interface Workspace { id: string; projectId: string; name: string; branch: string; path: string; local: boolean }
+export interface Project { id: string; rawId?: string; envId?: string; envName?: string; name: string; git: boolean; local: boolean; dir?: string }
+export interface Workspace { id: string; rawId?: string; envId?: string; envName?: string; projectId: string; name: string; branch: string; path: string; local: boolean }
 export interface Model { id: string; name: string }
 export interface Agent {
   id: string
@@ -124,13 +142,15 @@ export interface Snapshot {
   projects: Project[]
   workspaces: Workspace[]
   agents: Agent[]
+  /** 已配对远程运行环境及其可用 Agent */
+  envs?: RemoteEnv[]
   settings: Settings
   /** 新建任务的默认值：当前工作区和最近一次使用的 Agent */
   prefer: { workspaceId?: string; agent?: string; model?: string }
   ui: unknown
   readOnly?: boolean
 }
-export type Meta = Pick<Snapshot, 'projects' | 'workspaces' | 'agents' | 'settings'>
+export type Meta = Pick<Snapshot, 'projects' | 'workspaces' | 'agents' | 'envs' | 'settings'>
 
 export interface TaskInput {
   id?: string

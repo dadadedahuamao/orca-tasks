@@ -56,12 +56,12 @@ export const plain = (s: string) => s.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').re
 export const recentProjects = (tasks: { projectId: string; createdAt: number }[]) => [
   ...new Set([...tasks].sort((a, b) => b.createdAt - a.createdAt).map((t) => t.projectId))
 ]
-/** 按名称和文件夹名查找，依次为名称开头、名称包含、文件夹名包含 */
-export const findProjects = <T extends { name: string; dir?: string }>(list: T[], q: string) => {
+/** 按名称、文件夹名和远程环境名查找，依次为名称开头、名称包含、文件夹名包含、环境名包含 */
+export const findProjects = <T extends { name: string; dir?: string; envName?: string }>(list: T[], q: string) => {
   const k = q.trim().toLowerCase()
   const rank = (p: T) => {
     const i = p.name.toLowerCase().indexOf(k)
-    return i === 0 ? 0 : i > 0 ? 1 : p.dir?.toLowerCase().includes(k) ? 2 : 3
+    return i === 0 ? 0 : i > 0 ? 1 : p.dir?.toLowerCase().includes(k) ? 2 : p.envName?.toLowerCase().includes(k) ? 3 : 4
   }
-  return [0, 1, 2].flatMap((n) => list.filter((p) => rank(p) === n))
+  return [0, 1, 2, 3].flatMap((n) => list.filter((p) => rank(p) === n))
 }

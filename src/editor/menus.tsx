@@ -1,9 +1,9 @@
-// 筛选、快速新建与任务操作菜单
-import { useRef, useState } from 'preact/hooks'
+// 筛选与任务操作菜单
+import { useState } from 'preact/hooks'
 import type { TaskView } from '../shared/types.ts'
 import type { Actions, PopState } from './app.tsx'
-import { agentChoices, agentOptions, choiceOf, choose, Icon, MI, Picker, Pop, Prio, PRIORITIES, ProjectPicker, STATUS_IDS, STATUS } from './base.tsx'
-import { db, wsIn } from './env.ts'
+import { agentOptions, Icon, MI, Pop, Prio, PRIORITIES, STATUS_IDS, STATUS } from './base.tsx'
+import { db, onlineEnvs } from './env.ts'
 import { blank, inputOf } from './forms.tsx'
 import type { Filter } from './views.tsx'
 
@@ -19,23 +19,67 @@ export function ProjectPop({ f, setF, p, all, x }: FilterProps & { all: TaskView
     setF({ project })
     x.closePop()
   }
-  const items = db.projects.filter((o) => o.name.toLowerCase().includes(q.trim().toLowerCase()))
+  const k = q.trim().toLowerCase()
+  const items = db.projects.filter((o) => (o.name + ' ' + (o.envName ?? '本机')).toLowerCase().includes(k))
+  const remotes = onlineEnvs()
+  const hasRemote = !k && remotes.length > 0 && items.some((o) => !!o.envId)
+  const localItems = items.filter((o) => !o.envId)
+  const accGroups: { key: string; title: string; icon: string; remote?: boolean; items: typeof items }[] = []
+  if (hasRemote) {
+    if (localItems.length) accGroups.push({ key: 'local', title: '本机', icon: 'monitor', items: localItems })
+    for (const e of remotes) {
+      const ep = items.filter((o) => o.envId === e.id)
+      if (ep.length) accGroups.push({ key: 'env-' + e.id, title: e.name, icon: 'server', remote: true, items: ep })
+    }
+  }
+  const [openKey, setOpenKey] = useState<string>(() => (hasRemote ? (accGroups[0]?.key ?? 'local') : ''))
+  const row = (o: (typeof items)[number], showEnv = false) => {
+    const cnt = all.filter((t) => t.projectId === o.id).length
+    const on = f.project.includes(o.id)
+    return (
+      <MI key={o.id} sub={on ? 0 : showEnv ? (o.envName ?? '本机') : cnt} on={on} onClick={() => set([o.id])}>
+        {o.name}
+      </MI>
+    )
+  }
   return (
-    <Pop anchor={p.anchor} width={248} label="项目筛选" onClose={x.closePop}>
+    <Pop anchor={p.anchor} width={300} label="项目筛选" onClose={x.closePop}>
       <div class="msearch">
         <Icon n="search" s />
-        <input placeholder="搜索项目" aria-label="搜索项目" value={q} onInput={(e) => setQ(e.currentTarget.value)} />
+        <input placeholder={hasRemote ? '搜索项目或在线环境' : '搜索项目'} aria-label="搜索项目" value={q} onInput={(e) => setQ(e.currentTarget.value)} />
       </div>
-      {!q && (
+      {!k && (
         <MI icon="layers" on={!f.project.length} onClick={() => set([])}>
           全部项目
         </MI>
       )}
-      {items.map((o) => (
-        <MI key={o.id} icon="folder" sub={f.project.includes(o.id) ? 0 : all.filter((t) => t.projectId === o.id).length} on={f.project.includes(o.id)} onClick={() => set([o.id])}>
-          {o.name}
-        </MI>
-      ))}
+      {hasRemote ? (
+        <>
+          <div class="recent-sep" />
+          {accGroups.map((g) => {
+            const open = openKey === g.key
+            const containsSel = !open && g.items.some((o) => f.project.includes(o.id))
+            return (
+              <div class={'acc-sec' + (open ? ' open' : '')} key={g.key}>
+                <button type="button" class={'acc-hd' + (g.remote ? ' remote' : '')} aria-expanded={open} onClick={() => setOpenKey((cur) => (cur === g.key ? '' : g.key))}>
+                  <span class="arr">
+                    <Icon n="chevron-right" s />
+                  </span>
+                  <span class="env-ic">
+                    <Icon n={g.icon} s />
+                  </span>
+                  <span class="trunc">{g.title}</span>
+                  {containsSel && <span class="has-sel">当前已选</span>}
+                  <span class="cnt num">{g.items.length}</span>
+                </button>
+                {open && <div class="acc-body">{g.items.map((o) => row(o))}</div>}
+              </div>
+            )
+          })}
+        </>
+      ) : (
+        items.map((o) => row(o, !!k && remotes.length > 0))
+      )}
       {!items.length && <div class="mh">没有匹配的项目</div>}
     </Pop>
   )
@@ -50,7 +94,7 @@ export function AgentPop({ f, setF, p, x }: FilterProps) {
       <MI icon="bot" on={!f.agent.length} onClick={() => set([])}>
         全部 Agent
       </MI>
-      {agentOptions().map((a) => (
+      {agentOptions(true).map((a) => (
         <MI key={a.id} mark={a.mark} on={f.agent.includes(a.id)} onClick={() => set([a.id])}>
           {a.name}
         </MI>
@@ -97,48 +141,6 @@ export function FilterPop({ f, setF, p, x }: FilterProps) {
         <button class="btn sm" onClick={x.closePop}>
           完成
         </button>
-      </div>
-    </Pop>
-  )
-}
-export function QuickPop({ p, x }: { p: PopState; x: Actions }) {
-  const [v, set] = useState(blank)
-  const [bad, setBad] = useState(false)
-  const ref = useRef<HTMLInputElement>(null)
-  const go = () => {
-    if (v.title.trim()) return x.save({ ...v, title: v.title.trim() })
-    setBad(true)
-    ref.current!.focus()
-  }
-  return (
-    <Pop anchor={p.anchor} width={308} align="end" label="快速新建" onClose={x.closePop}>
-      <div style={{ padding: '9px 9px 6px' }}>
-        <input
-          ref={ref}
-          class={'inp' + (bad ? ' bad' : '')}
-          placeholder="任务名称"
-          aria-label="任务名称"
-          maxLength={120}
-          value={v.title}
-          onInput={(e) => {
-            setBad(false)
-            set({ ...v, title: e.currentTarget.value })
-          }}
-          onKeyDown={(e) => e.key === 'Enter' && !e.isComposing && go()}
-        />
-        <div style={{ display: 'grid', gap: '8px', margin: '8px 0 12px' }}>
-          <ProjectPicker value={v.projectId} onChange={(id) => set({ ...v, projectId: id, workspaceId: wsIn(id) })} />
-          <Picker label="Agent" value={choiceOf(v)} onChange={(id) => set({ ...v, ...choose(id) })} options={agentChoices()} />
-        </div>
-        <div style={{ display: 'flex', gap: '8px' }}>
-          <button class="btn ghost" style={{ padding: '0 8px' }} onClick={() => x.modal({ type: 'new', init: v })}>
-            完整表单
-          </button>
-          <span class="grow" />
-          <button class="btn primary" disabled={x.busy} onClick={go}>
-            创建任务
-          </button>
-        </div>
       </div>
     </Pop>
   )

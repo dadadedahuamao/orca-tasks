@@ -14,20 +14,22 @@
 
 /* ---------- 设计变量 ---------- */
 .ot {
-  --canvas: #f7f6f4;
+  --canvas: var(--orca-background, #ffffff);
+  --col-bg: color-mix(in srgb, var(--canvas) 97.2%, #0f172a);
   --surface: #ffffff;
   --raised: #ffffff;
-  --sunken: #f7f6f4;
-  --hover: rgba(28, 27, 25, 0.045);
-  --press: rgba(28, 27, 25, 0.08);
-  --ink: #1c1b19;
-  --ink-2: #5d5b56;
-  --ink-3: #76746e;
-  --ink-4: #b3b1aa;
-  --line: rgba(46, 42, 34, 0.08);
-  --line-2: rgba(46, 42, 34, 0.14);
-  --primary: #1f1e1c;
-  --primary-hover: #35332f;
+  --sunken: color-mix(in srgb, var(--canvas) 95.5%, #0f172a);
+  --hover: rgba(15, 23, 42, 0.045);
+  --press: rgba(15, 23, 42, 0.08);
+  --ink: var(--orca-foreground, #18181b);
+  --ink-2: #52525b;
+  --ink-3: var(--orca-muted-foreground, #71717a);
+  --ink-4: #a1a1aa;
+  --line: rgba(15, 23, 42, 0.075);
+  --line-2: rgba(15, 23, 42, 0.13);
+  --line-3: rgba(15, 23, 42, 0.22);
+  --primary: #18181b;
+  --primary-hover: #27272a;
   --on-primary: #ffffff;
   --run: #3355d1;
   --run-soft: #eef2fd;
@@ -39,7 +41,11 @@
   --done: #1d7a50;
   --done-dot: #35a06f;
   --done-soft: #ebf6f0;
-  --idle-soft: rgba(46, 42, 34, 0.06);
+  --done-line: rgba(49, 158, 107, 0.22);
+  --idle-soft: rgba(15, 23, 42, 0.05);
+  --env-bg: #f1f4fa;
+  --env-ink: #38507d;
+  --env-line: rgba(56, 80, 125, 0.16);
   --danger: #c0392f;
   --danger-soft: #fcefed;
   --term: #1b1c20;
@@ -47,15 +53,15 @@
   --term-dim: #8b8e99;
   --term-ok: #7fd1a6;
   --term-no: #f0958b;
-  --scrim: rgba(236, 234, 229, 0.66);
-  --sh-1: 0 0 0 1px rgba(46, 42, 34, 0.05), 0 1px 2px rgba(46, 42, 34, 0.05),
-    0 6px 16px -10px rgba(46, 42, 34, 0.12);
-  --sh-2: 0 0 0 1px rgba(46, 42, 34, 0.1), 0 2px 4px rgba(46, 42, 34, 0.05),
-    0 16px 30px -14px rgba(46, 42, 34, 0.24);
-  --sh-pop: 0 0 0 1px var(--line), 0 4px 10px rgba(28, 27, 25, 0.05),
-    0 18px 44px -12px rgba(28, 27, 25, 0.22);
-  --sh-modal: 0 0 0 1px var(--line), 0 12px 28px rgba(28, 27, 25, 0.08),
-    0 48px 100px -28px rgba(28, 27, 25, 0.38);
+  --scrim: rgba(244, 245, 247, 0.72);
+  --sh-1: 0 0 0 1px rgba(15, 23, 42, 0.065), 0 1px 2px rgba(15, 23, 42, 0.045),
+    0 6px 16px -10px rgba(15, 23, 42, 0.1);
+  --sh-2: 0 0 0 1px rgba(15, 23, 42, 0.11), 0 2px 4px rgba(15, 23, 42, 0.05),
+    0 16px 30px -14px rgba(15, 23, 42, 0.2);
+  --sh-pop: 0 0 0 1px var(--line), 0 4px 10px rgba(15, 23, 42, 0.05),
+    0 18px 44px -12px rgba(15, 23, 42, 0.18);
+  --sh-modal: 0 0 0 1px var(--line), 0 12px 28px rgba(15, 23, 42, 0.08),
+    0 48px 100px -28px rgba(15, 23, 42, 0.34);
   --r-s: 6px;
   --r-m: 9px;
   --r-l: 12px;
@@ -78,21 +84,23 @@
   color-scheme: light;
 }
 .dark .ot {
-  --canvas: #141413;
-  --surface: #1d1d1b;
-  --raised: #242422;
-  --sunken: #191918;
-  --hover: rgba(255, 253, 247, 0.055);
-  --press: rgba(255, 253, 247, 0.1);
-  --ink: #f1f0ec;
-  --ink-2: #b4b2ab;
-  --ink-3: #918f88;
-  --ink-4: #5e5c57;
-  --line: rgba(255, 253, 247, 0.085);
-  --line-2: rgba(255, 253, 247, 0.16);
-  --primary: #f1f0ec;
+  --canvas: var(--orca-background, #141415);
+  --col-bg: rgba(255, 255, 255, 0.025);
+  --surface: color-mix(in srgb, var(--canvas) 93%, #ffffff);
+  --raised: color-mix(in srgb, var(--canvas) 89%, #ffffff);
+  --sunken: color-mix(in srgb, var(--canvas) 96%, #ffffff);
+  --hover: rgba(255, 255, 255, 0.055);
+  --press: rgba(255, 255, 255, 0.1);
+  --ink: var(--orca-foreground, #f4f4f5);
+  --ink-2: #b4b4bc;
+  --ink-3: var(--orca-muted-foreground, #8e8e98);
+  --ink-4: #5c5c66;
+  --line: rgba(255, 255, 255, 0.085);
+  --line-2: rgba(255, 255, 255, 0.15);
+  --line-3: rgba(255, 255, 255, 0.24);
+  --primary: #f4f4f5;
   --primary-hover: #ffffff;
-  --on-primary: #1c1b19;
+  --on-primary: #18181b;
   --run: #93acff;
   --run-soft: rgba(110, 141, 255, 0.13);
   --run-line: rgba(110, 141, 255, 0.28);
@@ -103,11 +111,15 @@
   --done: #74c79c;
   --done-dot: #4fb383;
   --done-soft: rgba(79, 179, 131, 0.12);
-  --idle-soft: rgba(255, 253, 247, 0.07);
+  --done-line: rgba(79, 179, 131, 0.24);
+  --idle-soft: rgba(255, 255, 255, 0.065);
+  --env-bg: rgba(145, 171, 255, 0.11);
+  --env-ink: #b8c9f8;
+  --env-line: rgba(145, 171, 255, 0.22);
   --danger: #f08a80;
   --danger-soft: rgba(240, 138, 128, 0.12);
   --term: #0e0e0f;
-  --scrim: rgba(12, 12, 11, 0.6);
+  --scrim: rgba(10, 10, 12, 0.62);
   --sh-1: 0 0 0 1px var(--line), 0 1px 2px rgba(0, 0, 0, 0.25);
   --sh-2: 0 0 0 1px var(--line-2), 0 10px 24px -10px rgba(0, 0, 0, 0.6);
   --sh-pop: 0 0 0 1px var(--line-2), 0 18px 44px -10px rgba(0, 0, 0, 0.7);
@@ -225,7 +237,7 @@
   font-weight: 500;
   color: var(--ink);
   background: var(--surface);
-  box-shadow: 0 0 0 1px var(--line-2), 0 1px 1px rgba(28, 27, 25, 0.03);
+  box-shadow: 0 0 0 1px var(--line-2), 0 1px 1px rgba(15, 23, 42, 0.03);
   transition: background 0.15s, color 0.15s, box-shadow 0.15s;
 }
 .ot .btn:hover:not(:disabled) {
@@ -237,7 +249,7 @@
 .ot .btn.primary {
   background: var(--primary);
   color: var(--on-primary);
-  box-shadow: 0 1px 2px rgba(28, 27, 25, 0.16);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.16);
 }
 .ot .btn.primary:hover:not(:disabled) {
   background: var(--primary-hover);
@@ -364,7 +376,7 @@
 .ot .seg button[aria-selected="true"] {
   background: var(--raised);
   color: var(--ink);
-  box-shadow: 0 0 0 0.5px var(--line), 0 1px 3px rgba(28, 27, 25, 0.1);
+  box-shadow: 0 0 0 0.5px var(--line), 0 1px 3px rgba(15, 23, 42, 0.08);
 }
 .ot .search {
   position: relative;
@@ -1117,7 +1129,7 @@
   position: relative;
   height: 232px;
   overflow: hidden;
-  background: #1f1e1c;
+  background: #18181b;
   color: #fff;
 }
 .ot .cover .bars {
@@ -2144,8 +2156,8 @@
   max-width: calc(100% - 32px);
   padding: 8px 10px 8px 14px;
   border-radius: 11px;
-  background: #1f1e1c;
-  color: #f5f4f1;
+  background: #18181b;
+  color: #f4f4f5;
   box-shadow: 0 16px 40px -10px rgba(0, 0, 0, 0.4);
   animation: ot-toast 0.24s var(--ease);
 }
@@ -2364,4 +2376,422 @@
 .ot .plist.more {
   -webkit-mask-image: linear-gradient(#000 calc(100% - 44px), rgba(0, 0, 0, 0.12));
   mask-image: linear-gradient(#000 calc(100% - 44px), rgba(0, 0, 0, 0.12));
+}
+
+/* ---------- 远程运行环境与精修层次样式 ---------- */
+.ot .sum .env-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 6px;
+  background: var(--env-bg);
+  color: var(--env-ink);
+  box-shadow: inset 0 0 0 1px var(--env-line);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+.ot .sum .env-stat svg.i {
+  width: 11px;
+  height: 11px;
+}
+.ot .env-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  max-width: 126px;
+  height: 19px;
+  padding: 0 6.5px;
+  border-radius: 5.5px;
+  background: var(--env-bg);
+  color: var(--env-ink);
+  box-shadow: inset 0 0 0 1px var(--env-line);
+  font-size: 11px;
+  line-height: 19px;
+  font-weight: 500;
+}
+.ot .env-tag svg.i {
+  width: 10.5px;
+  height: 10.5px;
+  opacity: 0.85;
+}
+.ot .board {
+  gap: 10px;
+  padding: 0 22px 14px;
+}
+.ot .col {
+  background: var(--col-bg);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.ot .col-h {
+  padding: 8px 8px 6px 12px;
+  height: 42px;
+}
+.ot .col-h .cnt {
+  min-width: 19px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 99px;
+  background: var(--idle-soft);
+  color: var(--ink-3);
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+  font-weight: 500;
+}
+.ot .col-b {
+  padding: 2px 8px 16px;
+  gap: 9px;
+}
+.ot .card:hover {
+  transform: translateY(-1px);
+}
+.ot .card.sel {
+  box-shadow: 0 0 0 1.5px var(--run), var(--sh-2);
+}
+.ot .card .where {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 5px;
+  min-width: 0;
+}
+.ot .card .live {
+  box-shadow: inset 0 0 0 1px var(--run-line);
+}
+.ot .card .ask {
+  box-shadow: inset 0 0 0 1px var(--wait-line);
+}
+.ot .card-f {
+  margin-top: 11px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  height: 34px;
+}
+.ot .mh {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+.ot .mh svg.i {
+  width: 12px;
+  height: 12px;
+  color: var(--ink-3);
+}
+.ot .mh.env-hd {
+  color: var(--env-ink);
+}
+.ot .mh.env-hd svg.i {
+  color: var(--env-ink);
+  opacity: 0.85;
+}
+.ot .mh-cnt {
+  margin-left: auto;
+  min-width: 18px;
+  height: 17px;
+  padding: 0 5.5px;
+  border-radius: 99px;
+  background: var(--idle-soft);
+  color: var(--ink-3);
+  font-size: 10.5px;
+  line-height: 17px;
+  text-align: center;
+  font-weight: 500;
+}
+.ot .psearch {
+  background: var(--sunken);
+}
+.ot .plist .mi {
+  min-height: 34px;
+  padding: 5px 10px;
+  gap: 10px;
+}
+.ot .plist .mi.sel {
+  background: var(--run-soft);
+  color: var(--run);
+}
+.ot .plist .mi.sel .dir,
+.ot .plist .mi.sel .tick {
+  color: var(--run);
+}
+.ot .pfoot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 32px;
+  padding: 0 12px;
+  border-top: 1px solid var(--line);
+  background: var(--sunken);
+  color: var(--ink-3);
+  font-size: 11.5px;
+}
+.ot .pfoot .keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.ot .pfoot kbd {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--line-2);
+  font-family: inherit;
+  font-size: 10.5px;
+  color: var(--ink-2);
+  margin-right: 3px;
+}
+.ot .fld > .lb {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.ot .fld > .lb em {
+  font-style: normal;
+  font-size: 11px;
+  color: var(--ink-3);
+}
+.ot button.pick[aria-expanded="true"] {
+  box-shadow: 0 0 0 1.5px var(--run), 0 0 0 4px var(--run-soft);
+}
+.ot .target {
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.ot .radio button {
+  background: var(--surface);
+  border-radius: 11px;
+  transition: box-shadow 0.16s, background 0.16s;
+}
+.ot .radio button b {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 600;
+}
+.ot .radio button .rdot {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  flex: none;
+  box-shadow: inset 0 0 0 1.5px var(--line-3);
+}
+.ot .radio button[aria-checked="true"] .rdot {
+  box-shadow: inset 0 0 0 4.5px var(--primary);
+}
+.ot .warn {
+  box-shadow: inset 0 0 0 1px var(--wait-line);
+}
+.ot .remote-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.ot .meta {
+  padding: 12px 14px;
+  border-radius: var(--r-l);
+  background: var(--sunken);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.ot .nowbox {
+  box-shadow: inset 0 0 0 1px var(--run-line);
+}
+.ot .askbox {
+  box-shadow: inset 0 0 0 1px var(--wait-line);
+}
+.ot .okbox {
+  box-shadow: inset 0 0 0 1px var(--done-line);
+}
+.ot .talk .tool {
+  display: inline-flex;
+  justify-self: start;
+  padding: 4px 10px;
+  border-radius: 7px;
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--line);
+  color: var(--ink-2);
+}
+.ot .chat .m-b {
+  position: relative;
+}
+.ot .locate-card {
+  position: absolute;
+  top: 10px;
+  right: 18px;
+  width: 332px;
+  z-index: 5;
+  padding: 14px 15px;
+  border-radius: 13px;
+  background: var(--raised);
+  box-shadow: var(--sh-pop);
+  animation: ot-pop 0.16s var(--ease);
+}
+.ot .locate-card h4 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 5px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.ot .locate-card h4 svg.i {
+  color: var(--env-ink);
+}
+.ot .locate-card p {
+  font-size: 12px;
+  color: var(--ink-2);
+  line-height: 1.6;
+}
+.ot .locate-path {
+  margin: 10px 0 12px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: var(--sunken);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-size: 12px;
+  color: var(--ink);
+  display: grid;
+  gap: 6px;
+}
+.ot .locate-path span {
+  display: block;
+  color: var(--ink-3);
+  font-size: 11px;
+  margin-bottom: 1px;
+}
+.ot .locate-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+/* 分区手风琴折叠（项目选择器 & 顶部项目筛选） */
+.ot .recent-hd {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+.ot .recent-hd svg.i {
+  width: 12px;
+  height: 12px;
+}
+.ot .recent-sep {
+  height: 1px;
+  background: var(--line);
+  margin: 5px 6px 6px;
+}
+.ot .acc-sec {
+  border-radius: 9px;
+  transition: background 0.16s;
+}
+.ot .acc-sec + .acc-sec {
+  margin-top: 3px;
+}
+.ot .acc-sec.open {
+  background: var(--sunken);
+  box-shadow: inset 0 0 0 1px var(--line);
+  padding-bottom: 4px;
+}
+.ot .acc-hd {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  height: 34px;
+  padding: 0 9px;
+  border-radius: 8.5px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  font-weight: 600;
+  transition: background 0.14s, color 0.14s;
+}
+.ot .acc-hd:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.ot .acc-sec.open > .acc-hd {
+  color: var(--ink);
+}
+.ot .acc-hd.remote {
+  color: var(--env-ink);
+}
+.ot .acc-hd.remote:hover {
+  background: var(--env-bg);
+}
+.ot .acc-hd .arr {
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  color: var(--ink-3);
+  flex: none;
+  transition: transform 0.18s var(--ease);
+}
+.ot .acc-hd .arr svg.i {
+  width: 13px;
+  height: 13px;
+}
+.ot .acc-sec.open > .acc-hd .arr {
+  transform: rotate(90deg);
+  color: var(--ink-2);
+}
+.ot .acc-hd .env-ic {
+  display: grid;
+  place-items: center;
+  flex: none;
+  opacity: 0.85;
+}
+.ot .acc-hd .env-ic svg.i {
+  width: 13px;
+  height: 13px;
+}
+.ot .acc-hd .has-sel {
+  font-size: 10.5px;
+  font-weight: 500;
+  height: 17px;
+  line-height: 17px;
+  padding: 0 6px;
+  border-radius: 99px;
+  background: var(--run-soft);
+  color: var(--run);
+  flex: none;
+}
+.ot .acc-hd .cnt {
+  margin-left: auto;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 99px;
+  background: var(--idle-soft);
+  color: var(--ink-3);
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+  font-weight: 500;
+  flex: none;
+}
+.ot .acc-sec.open > .acc-hd .cnt {
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--line);
+}
+.ot .acc-body {
+  padding: 2px 4px;
+  max-height: 196px;
+  overflow-y: auto;
+}
+.ot .acc-sec.open .mi:hover:not(.sel) {
+  background: var(--surface);
 }

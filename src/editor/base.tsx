@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import ICONS from 'virtual:icons'
 import type { FeedKind, Priority, Project, Reason, Status as S } from '../shared/types.ts'
 import { clock, findProjects } from '../shared/util.ts'
-import { db, env } from './env.ts'
+import { agentsOf, allAgents, db, env, onlineEnvs } from './env.ts'
 
 export const STATUS: Record<S, string> = { todo: '未开始', running: '进行中', pending: '待处理', done: '已完成' }
 export const STATUS_IDS = Object.keys(STATUS) as S[]
@@ -304,6 +304,15 @@ const Found = ({ s, k }: { s: string; k: string }) => {
     </>
   )
 }
+/** 远程环境微标，仅远程任务/项目展示，本机不渲染 */
+export const EnvTag = ({ name, q = '' }: { name?: string; q?: string }) =>
+  name ? (
+    <span class="env-tag" title={'远程环境：' + name}>
+      <Icon n="server" s />
+      <span class="trunc">{q ? <Hit text={name} q={q} /> : name}</span>
+    </span>
+  ) : null
+
 function ProjectList({ anchor, value, list, onPick, onClose }: { anchor: Anchor; value: string; list: Project[]; onPick: (id: string) => void; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null)
   const box = useRef<HTMLDivElement>(null)
@@ -313,33 +322,71 @@ function ProjectList({ anchor, value, list, onPick, onClose }: { anchor: Anchor;
   const [more, setMore] = useState(false)
   const [pos, setPos] = useState<JSX.CSSProperties>({ opacity: 0 })
   const k = q.trim().toLowerCase()
+  const remotes = onlineEnvs()
+  const hasRemote = remotes.length > 0 && list.some((p) => !!p.envId)
   const recent = list.length > LIMIT && !k ? db.recent.flatMap((id) => list.find((p) => p.id === id) ?? []).slice(0, 3) : []
-  const rows = [...recent, ...(k ? findProjects(list, k) : list).filter((p) => !recent.includes(p))]
+  const recentSet = new Set(recent.map((p) => p.id))
+
+  // 分组构建：有在线远程分区时采用手风琴单展分组（默认展开本机，下方远程分区折叠且首屏可见）；纯本机保持简洁
+  type Group = { key: string; title?: string; icon?: string; remote?: boolean; count?: number; items: Project[]; showEnv?: boolean; accordion?: boolean }
+  const groups: Group[] = []
+  const accGroups: Group[] = []
+  if (k) {
+    groups.push({ key: 'search', items: findProjects(list, k), showEnv: hasRemote })
+  } else if (!hasRemote) {
+    if (recent.length) groups.push({ key: 'recent', title: '最近使用', icon: 'clock', items: recent })
+    groups.push({ key: 'all', title: recent.length ? '全部项目' : undefined, items: list.filter((p) => !recentSet.has(p.id)) })
+  } else {
+    const localItems = list.filter((p) => !p.envId)
+    if (localItems.length) accGroups.push({ key: 'local', title: '本机', icon: 'monitor', count: localItems.length, items: localItems, accordion: true })
+    const listedEnvs = new Set<string>()
+    for (const e of remotes) {
+      const ep = list.filter((p) => p.envId === e.id)
+      if (!ep.length) continue
+      listedEnvs.add(e.id)
+      accGroups.push({ key: 'env-' + e.id, title: e.name, icon: 'server', remote: true, count: ep.length, items: ep, accordion: true })
+    }
+    // 兜底保留已选中但当前不在在线列表中的远程项目（例如编辑历史任务）
+    const extra = list.filter((p) => p.envId && !listedEnvs.has(p.envId))
+    if (extra.length) accGroups.push({ key: 'env-extra', title: extra[0]!.envName ?? '其他环境', icon: 'server', remote: true, count: extra.length, items: extra, accordion: true })
+  }
+  const [openKey, setOpenKey] = useState<string>(() => (hasRemote ? (accGroups[0]?.key ?? 'local') : ''))
+  // 当前可见可键盘导航的项目列表
+  const rows =
+    hasRemote && !k
+      ? [...recent, ...accGroups.filter((g) => g.key === openKey).flatMap((g) => g.items)]
+      : groups.flatMap((g) => g.items)
+
   useSurface(ref, onClose)
   // 始终贴着选择框展开，不遮住它。朝上展开时高度固定，输入时搜索框才不会移动
   useLayoutEffect(() => {
     const r = ref.current!.closest('.ot')!.getBoundingClientRect()
-    const w = Math.min(Math.max(anchor.width ?? 0, 360), r.width - 16)
-    const h = Math.min(ref.current!.offsetHeight, 368)
+    const w = Math.min(Math.max(anchor.width ?? 0, 384), r.width - 16)
+    const maxH = hasRemote ? 432 : 384
+    const h = Math.min(ref.current!.offsetHeight, maxH)
     const below = r.bottom - anchor.bottom - 14
     const above = anchor.top - r.top - 14
-    const down = below >= Math.min(h, 260) || below >= above
+    const down = below >= Math.min(h, 280) || below >= above
     setPos({
       left: Math.min(Math.max(8, anchor.left - r.left), r.width - w - 8) + 'px',
       width: w + 'px',
       opacity: 1,
-      ...(down ? { top: anchor.bottom - r.top + 6 + 'px', maxHeight: Math.min(368, below) + 'px' } : { bottom: r.bottom - anchor.top + 6 + 'px', height: Math.min(h, above) + 'px' })
+      ...(down ? { top: anchor.bottom - r.top + 6 + 'px', maxHeight: Math.min(maxH, below) + 'px' } : { bottom: r.bottom - anchor.top + 6 + 'px', height: Math.min(h, above) + 'px' })
     })
   }, [])
   const measure = () => {
     const b = box.current!
     setMore(b.scrollTop + b.clientHeight < b.scrollHeight - 4)
   }
-  useLayoutEffect(measure, [q, pos])
+  useLayoutEffect(measure, [q, pos, openKey])
   const search = (s: string) => {
     setQ(s)
     setAt(s.trim() ? 0 : -1)
     box.current!.scrollTop = 0
+  }
+  const toggleGroup = (key: string) => {
+    setOpenKey((cur) => (cur === key ? '' : key))
+    setAt(-1)
   }
   const key = (e: KeyboardEvent) => {
     if (e.isComposing || (e.target as HTMLElement).tagName === 'BUTTON') return
@@ -355,16 +402,31 @@ function ProjectList({ anchor, value, list, onPick, onClose }: { anchor: Anchor;
       if (rows[at]) onPick(rows[at].id)
     } else if (e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.metaKey && !e.altKey) input.current!.focus()
   }
-  const row = (p: Project, i: number) => (
-    <button key={p.id} id={'proj-' + i} type="button" class={'mi' + (i === at ? ' on' : '')} role="option" aria-selected={p.id === value} tabIndex={-1} onMouseMove={() => i !== at && setAt(i)} onClick={() => onPick(p.id)}>
-      <Icon n="folder" />
-      <span class="nm">
-        <Found s={p.name} k={k} />
-      </span>
-      <span class="dir trunc">{p.dir && p.dir !== p.name && <Found s={p.dir} k={p.name.toLowerCase().includes(k) ? '' : k} />}</span>
-      <span class="tick">{p.id === value && <Icon n="check" s />}</span>
-    </button>
-  )
+  let idx = 0
+  const row = (p: Project, showEnv?: boolean) => {
+    const i = idx++
+    const sel = p.id === value
+    const rightText = showEnv ? (p.envName ?? '本机') : p.dir && p.dir !== p.name ? p.dir : ''
+    return (
+      <button
+        key={`${showEnv ? 'r-' : ''}${p.id}`}
+        id={'proj-' + i}
+        type="button"
+        class={'mi' + (sel ? ' sel' : '') + (i === at ? ' on' : '')}
+        role="option"
+        aria-selected={sel}
+        tabIndex={-1}
+        onMouseMove={() => i !== at && setAt(i)}
+        onClick={() => onPick(p.id)}
+      >
+        <span class="nm">
+          <Found s={p.name} k={k} />
+        </span>
+        <span class="dir trunc">{rightText && <Found s={rightText} k={p.name.toLowerCase().includes(k) ? '' : k} />}</span>
+        <span class="tick">{sel && <Icon n="check" s />}</span>
+      </button>
+    )
+  }
   const active = at < 0 ? undefined : 'proj-' + at
   return (
     <div class="layer" style={{ zIndex: 30 }}>
@@ -372,7 +434,7 @@ function ProjectList({ anchor, value, list, onPick, onClose }: { anchor: Anchor;
       <div class="pop proj" ref={ref} tabIndex={-1} role="dialog" aria-label="选择项目" aria-activedescendant={active} style={pos} onKeyDown={key}>
         <div class="psearch">
           <Icon n="search" />
-          <input ref={input} placeholder="搜索项目或文件夹名" aria-label="搜索项目" aria-activedescendant={active} value={q} onInput={(e) => search(e.currentTarget.value)} />
+          <input ref={input} placeholder={hasRemote ? '搜索项目、目录或在线环境名' : '搜索项目或文件夹名'} aria-label="搜索项目" aria-activedescendant={active} value={q} onInput={(e) => search(e.currentTarget.value)} />
           {q && (
             <>
               <span class="num">{rows.length} 个</span>
@@ -390,22 +452,74 @@ function ProjectList({ anchor, value, list, onPick, onClose }: { anchor: Anchor;
             </>
           )}
         </div>
-        <div class={'plist' + (more ? ' more' : '')} ref={box} role="listbox" aria-label="项目" onScroll={measure}>
-          {recent.length > 0 && <div class="mh">最近使用</div>}
-          {recent.map(row)}
-          {recent.length > 0 && <div class="mh">全部项目</div>}
-          {rows.slice(recent.length).map((p, i) => row(p, i + recent.length))}
-          {!rows.length && (
+        <div class={'plist' + (more && !hasRemote ? ' more' : '')} ref={box} role="listbox" aria-label="项目" onScroll={measure}>
+          {hasRemote && !k ? (
+            <>
+              {recent.length > 0 && (
+                <>
+                  <div class="recent-hd">
+                    <Icon n="clock" s />
+                    最近使用
+                  </div>
+                  {recent.map((p) => row(p, true))}
+                  <div class="recent-sep" />
+                </>
+              )}
+              {accGroups.map((g) => {
+                const open = openKey === g.key
+                const containsSel = !open && g.items.some((p) => p.id === value)
+                return (
+                  <div class={'acc-sec' + (open ? ' open' : '')} key={g.key}>
+                    <button type="button" class={'acc-hd' + (g.remote ? ' remote' : '')} aria-expanded={open} onClick={() => toggleGroup(g.key)}>
+                      <span class="arr">
+                        <Icon n="chevron-right" s />
+                      </span>
+                      {g.icon && (
+                        <span class="env-ic">
+                          <Icon n={g.icon} s />
+                        </span>
+                      )}
+                      <span class="trunc">{g.title}</span>
+                      {containsSel && <span class="has-sel">当前已选</span>}
+                      <span class="cnt num">{g.count}</span>
+                    </button>
+                    {open && <div class="acc-body">{g.items.map((p) => row(p, false))}</div>}
+                  </div>
+                )
+              })}
+            </>
+          ) : (
+            groups.map((g) => (
+              <>
+                {g.title && (
+                  <div class={'mh' + (g.remote ? ' env-hd' : '')} key={'h-' + g.key}>
+                    {g.icon && <Icon n={g.icon} s />}
+                    <span class="trunc">{g.title}</span>
+                    {g.count !== undefined && <span class="mh-cnt num">{g.count}</span>}
+                  </div>
+                )}
+                {g.items.map((p) => row(p, g.showEnv))}
+              </>
+            ))
+          )}
+          {!rows.length && k && (
             <div class="pnone">
               没有找到「{q.trim()}」<span>可以换个关键词，或先在 Orca 中添加这个项目</span>
             </div>
           )}
         </div>
+        <div class="pfoot">
+          <span class="keys">
+            <span><kbd>↑↓</kbd>切换</span>
+            <span><kbd>Enter</kbd>选择</span>
+          </span>
+          <span>{hasRemote ? `${accGroups.length} 个分区 · 共 ${list.length} 个项目` : `共 ${list.length} 个项目`}</span>
+        </div>
       </div>
     </div>
   )
 }
-/** 选择项目，可按名称或文件夹名搜索 */
+/** 选择项目，可按名称、文件夹名或在线环境名搜索 */
 export function ProjectPicker({ value, onChange, list = db.projects, disabled }: { value: string; onChange: (id: string) => void; list?: Project[]; disabled?: boolean }) {
   const [a, setA] = useState<Anchor | null>(null)
   const cur = list.find((p) => p.id === value)
@@ -414,8 +528,8 @@ export function ProjectPicker({ value, onChange, list = db.projects, disabled }:
       <button type="button" class="pick" disabled={disabled} aria-haspopup="dialog" aria-expanded={!!a} aria-label="项目" onClick={(e) => setA(rectOf(e))}>
         {cur ? (
           <>
-            <Icon n="folder" s />
             <span class="trunc">{cur.name}</span>
+            <EnvTag name={cur.envName} />
           </>
         ) : (
           <span class="dim">请选择</span>
@@ -440,11 +554,11 @@ export function ProjectPicker({ value, onChange, list = db.projects, disabled }:
   )
 }
 
-export const agentOptions = (): Option<string>[] =>
-  db.agents.map((a) => ({ id: a.id, name: a.name, sub: a.installed ? '' : '未安装', mark: <AgentMark id={a.id} name={a.name} /> }))
-/** 表单里连同模型一起选择。only 用于已开始的任务，只能换模型 */
-export const agentChoices = (only?: string): Option<string>[] =>
-  db.agents
+export const agentOptions = (all = false): Option<string>[] =>
+  (all ? allAgents() : db.agents).map((a) => ({ id: a.id, name: a.name, sub: a.installed ? '' : '未安装', mark: <AgentMark id={a.id} name={a.name} /> }))
+/** 表单里连同模型一起选择。only 用于已开始的任务，只能换模型；envId 指定目标运行环境 */
+export const agentChoices = (only?: string, envId?: string): Option<string>[] =>
+  agentsOf(envId)
     .filter((a) => !only || a.id === only)
     .flatMap((a) => {
       const mark = <AgentMark id={a.id} name={a.name} />

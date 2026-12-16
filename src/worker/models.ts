@@ -16,14 +16,22 @@ export function codexDefault(toml: string) {
 }
 
 type Ask = (agent: string) => Promise<{ models: { id: string; label?: string; name?: string }[] }>
-export async function withModels(agents: Agent[], ask: Ask, home = process.env.CODEX_HOME || path.join(os.homedir(), '.codex')): Promise<Agent[]> {
+export async function withModels(
+  agents: Agent[],
+  ask: Ask,
+  home = process.env.CODEX_HOME || path.join(os.homedir(), '.codex'),
+  checkLocalConfig = true
+): Promise<Agent[]> {
   return Promise.all(
     agents.map(async (a) => {
       if (!a.installed || !SUPPORTED.has(a.id)) return a
       const got = await ask(a.id).catch(() => null)
       const models: Model[] = (got?.models ?? []).filter((m) => ID.test(m.id)).map((m) => ({ id: m.id, name: m.label ?? m.name ?? m.id }))
       if (!models.length) return a
-      const own = a.id === 'codex' ? codexDefault(await readFile(path.join(home, 'config.toml'), 'utf8').catch(() => '')) : undefined
+      const own =
+        checkLocalConfig && a.id === 'codex'
+          ? codexDefault(await readFile(path.join(home, 'config.toml'), 'utf8').catch(() => ''))
+          : undefined
       // 配置里的模型不在账号可用列表中，直接启动会立刻报错
       return { ...a, models: models.slice(0, MAX), ...(own && !models.some((m) => m.id === own) ? { badDefault: own } : {}) }
     })

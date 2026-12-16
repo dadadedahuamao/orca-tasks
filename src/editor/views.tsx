@@ -3,8 +3,8 @@ import { useState } from 'preact/hooks'
 import type { Priority, Status as S, TaskView } from '../shared/types.ts'
 import { addDays, ago, code, DAY, dayKey, keyDay, plain, range, spark } from '../shared/util.ts'
 import type { Actions } from './app.tsx'
-import { AgentMark, Elapsed, Hit, Icon, Prio, PRIORITY, REASON, rectOf, Spark, Status, STATUS, STATUS_IDS } from './base.tsx'
-import { agentOf, env, projectName } from './env.ts'
+import { AgentMark, Elapsed, EnvTag, Hit, Icon, Prio, PRIORITY, REASON, rectOf, Spark, Status, STATUS, STATUS_IDS } from './base.tsx'
+import { agentOf, env, envNameOf, projectName } from './env.ts'
 
 export interface Filter {
   q: string
@@ -15,7 +15,7 @@ export interface Filter {
   updated: number
 }
 export const EMPTY: Filter = { q: '', project: [], agent: [], status: [], priority: [], updated: 0 }
-export const has = (t: TaskView, q: string) => (code(t) + t.title + projectName(t)).toLowerCase().includes(q.trim().toLowerCase())
+export const has = (t: TaskView, q: string) => (code(t) + t.title + projectName(t) + (envNameOf(t) ?? '')).toLowerCase().includes(q.trim().toLowerCase())
 export const matches = (t: TaskView, f: Filter) =>
   has(t, f.q) &&
   (!f.project.length || f.project.includes(t.projectId)) &&
@@ -43,7 +43,8 @@ const since = (ms = 0) => ago(ms, env.now())
 /* ---------- 看板 ---------- */
 function Card({ t, q, sel, x }: { t: TaskView; q: string; sel: boolean; x: Actions }) {
   const r = t.run
-  const a = agentOf(t.agent)
+  const a = agentOf(t.agent, t.envId)
+  const envName = envNameOf(t)
   const key = (e: KeyboardEvent) => {
     if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return
     e.preventDefault()
@@ -93,8 +94,11 @@ function Card({ t, q, sel, x }: { t: TaskView; q: string; sel: boolean; x: Actio
       <h3>
         <Hit text={t.title} q={q} />
       </h3>
-      <div class="where trunc">
-        <Hit text={projectName(t)} q={q} />
+      <div class="where">
+        <span class="trunc">
+          <Hit text={projectName(t)} q={q} />
+        </span>
+        <EnvTag name={envName} q={q} />
       </div>
       {t.status === 'running' && (
         <div class="live">
@@ -167,10 +171,10 @@ export function Board({ list, f, sel, x, dragging }: { list: TaskView[]; f: Filt
             <header class="col-h">
               <Status s={s} idle={!items.length} />
               <h2>{STATUS[s]}</h2>
-              <span class="num">{items.length}</span>
+              <span class="cnt num">{items.length}</span>
               <span class="grow" />
               {s === 'todo' && (
-                <button class="ib sm" aria-label="快速新建" title="快速新建" onClick={(e) => x.pop({ type: 'quick', anchor: rectOf(e) })}>
+                <button class="ib sm" aria-label="新建任务" title="新建任务" onClick={() => x.modal({ type: 'new' })}>
                   <Icon n="plus" />
                 </button>
               )}
@@ -192,7 +196,8 @@ export function Board({ list, f, sel, x, dragging }: { list: TaskView[]; f: Filt
 export function List({ list, f, x }: { list: TaskView[]; f: Filter; x: Actions }) {
   const q = f.q.trim()
   const row = (t: TaskView) => {
-    const a = agentOf(t.agent)
+    const a = agentOf(t.agent, t.envId)
+    const envName = envNameOf(t)
     return (
       <div class="tr" role="row" tabIndex={0} key={t.id} onClick={() => x.open(t.id)} onKeyDown={(e) => e.target === e.currentTarget && e.key === 'Enter' && x.open(t.id)}>
         <div>
@@ -207,6 +212,7 @@ export function List({ list, f, x }: { list: TaskView[]; f: Filter; x: Actions }
           <span class="trunc">
             <Hit text={projectName(t)} q={q} />
           </span>
+          <EnvTag name={envName} q={q} />
         </div>
         <div>
           <AgentMark id={a.id} name={a.name} />

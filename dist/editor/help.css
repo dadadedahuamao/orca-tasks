@@ -11,6 +11,11 @@
 .ot .help-trigger svg { transition: transform .18s; }
 .ot .help-trigger[aria-expanded=true] svg { transform: rotate(180deg); }
 .ot .help-trigger:hover { color: var(--ink); }
+.ot .help-trigger:focus-visible { outline: none; color: var(--ink); }
+.ot .help-trigger:focus-visible svg { stroke-width: 2.5; }
+@media (forced-colors: active) {
+  .ot .help-trigger:focus-visible { color: Highlight; }
+}
 .ot .pop:has(.help-menu) {
   max-width: calc(100% - 16px);
   padding: 7px;

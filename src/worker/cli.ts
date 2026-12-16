@@ -10,6 +10,10 @@ function find() {
 
 const failure = (message: string, code?: string) => Object.assign(new Error(message), { code })
 
+export type Cli = <T>(args: string[], opt?: { timeout?: number; cwd?: string }) => Promise<T>
+/** 为远程运行环境附加 CLI 参数 */
+export const envArgs = (envId?: string) => (envId ? ['--environment', envId] : [])
+
 export async function orcaCli<T>(args: string[], { timeout = 15e3, cwd }: { timeout?: number; cwd?: string } = {}): Promise<T> {
   const bin = find()
   if (!bin) throw failure('找不到 Orca 命令行', 'no_cli')

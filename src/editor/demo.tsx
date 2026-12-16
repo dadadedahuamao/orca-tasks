@@ -155,7 +155,7 @@ function play(c: Stage) {
   }
   const go: Record<string, () => void> = {
     '01': () => c.setModal({ type: 'new', init: { ...draft, images: ['log-list.png', 'export-dialog.png'], accept: [{ text: '导出行数与筛选结果一致', done: false, images: ['csv-result.png'] }, { text: '中文内容无乱码', done: false }] } }),
-    '02': () => c.setPop({ type: 'quick', anchor: at('.col-h .ib') }),
+    '02': () => c.setModal({ type: 'new' }),
     '03': () => c.setModal({ type: 'run', id: 't31' }),
     '04': () => c.setDrawer('t28'),
     '05': () => c.setDrawer('t30'),

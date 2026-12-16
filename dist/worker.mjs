@@ -80,6 +80,13 @@ function samePath(a, b) {
   };
   return n(a) === n(b);
 }
+function sameRemotePath(a, b) {
+  const norm = (p) => {
+    const s = p.replace(/\\/g, "/").replace(/\/+$/, "");
+    return /^[a-z]:/i.test(s) ? s.toLowerCase() : s;
+  };
+  return norm(a) === norm(b);
+}
 var Center = class {
   id;
   d;
@@ -299,6 +306,31 @@ function permissionText(tool, input, root) {
   return `Agent 想${describe(tool, input, root).now}，需要你在终端里决定是否允许。`;
 }
 
+// src/worker/cli.ts
+import { execFile } from "node:child_process";
+import path3 from "node:path";
+function find() {
+  const res = process.resourcesPath;
+  return res ? path3.join(res, "bin", process.platform === "win32" ? "orca.exe" : "orca") : void 0;
+}
+var failure = (message, code2) => Object.assign(new Error(message), { code: code2 });
+var envArgs = (envId) => envId ? ["--environment", envId] : [];
+async function orcaCli(args, { timeout = 15e3, cwd } = {}) {
+  const bin = find();
+  if (!bin) throw failure("找不到 Orca 命令行", "no_cli");
+  const env = { ...process.env };
+  delete env.ELECTRON_RUN_AS_NODE;
+  const out = await new Promise(
+    (ok, fail) => execFile(bin, [...args, "--json"], { env, cwd, timeout, windowsHide: true, maxBuffer: 4 << 20 }, (e, stdout, stderr) => {
+      if (e && !stdout.trim()) fail(failure(stderr.trim() || e.message, e.code === "ENOENT" ? "no_cli" : void 0));
+      else ok(stdout);
+    })
+  );
+  const r = JSON.parse(out);
+  if (!r.ok) throw failure(r.error?.message ?? "命令执行失败", r.error?.code);
+  return r.result;
+}
+
 // src/worker/chat.ts
 var NoChat = class extends Error {
 };
@@ -317,19 +349,48 @@ function chatApi(cli) {
   };
   const result = ({ outcome: o }) => o.kind === "structured" ? { chat: o.sessionId } : { terminalId: o.handle };
   return {
-    start: async (o) => result(await open(["agent", "launch", "--worktree", o.workspaceId, ...common(o), ...o.show ? ["--focus"] : []], { timeout: 6e4 })),
-    create: async (o) => {
-      const r = await open(
-        ["worktree", "create", "--name", o.name, "--no-parent", ...o.base ? ["--base-branch", o.base] : [], ...common(o), ...o.show ? ["--activate"] : []],
-        // 包含安装脚本的时间；命令行按所在目录判断仓库
-        { timeout: 6e5, cwd: o.cwd }
-      );
-      return { ...result(r.launch), path: r.worktree.path };
+    start: async (o) => {
+      const target = o.envId ? `id:${o.workspaceId}` : o.workspaceId;
+      const args = ["agent", "launch", "--worktree", target, ...common(o), ...!o.envId && o.show ? ["--focus"] : [], ...envArgs(o.envId)];
+      return result(await open(args, { timeout: 6e4 }));
     },
-    read: async (id) => (await cli(["agent", "read", ref(id), "--limit", String(LIMIT)])).entries,
-    send: (id, text, now) => cli(["agent", "send", ref(id), text, ...now ? ["--now"] : []]),
-    rename: (id, name) => cli(["chat", "rename", "--session", id, "--name", name]),
-    closeTerminal: (id) => cli(["terminal", "close", "--terminal", id])
+    create: async (o) => {
+      const repoArgs = o.repoId ? ["--repo", `id:${o.repoId}`] : [];
+      const args = [
+        "worktree",
+        "create",
+        ...repoArgs,
+        "--name",
+        o.name,
+        "--no-parent",
+        ...o.base ? ["--base-branch", o.base] : [],
+        ...common(o),
+        ...!o.envId && o.show ? ["--activate"] : [],
+        ...envArgs(o.envId)
+      ];
+      const r = await open(
+        args,
+        // 远程建工作树依赖 --repo id:<repoId>，不传本机 cwd
+        { timeout: 6e5, ...o.envId ? {} : { cwd: o.cwd } }
+      );
+      return { ...result(r.launch), path: r.worktree.path, workspaceId: r.worktree.id };
+    },
+    read: async (id, envId) => (await cli(["agent", "read", ref(id), "--limit", String(LIMIT), ...envArgs(envId)])).entries,
+    send: (id, text, now, envId) => cli(["agent", "send", ref(id), text, ...now ? ["--now"] : [], ...envArgs(envId)]),
+    rename: (id, name, envId) => cli(["chat", "rename", "--session", id, "--name", name, ...envArgs(envId)]),
+    closeTerminal: (id, envId) => cli(["terminal", "close", "--terminal", id, ...envArgs(envId)]),
+    listAgents: async (envId) => {
+      const r = await cli(["agent", "list", ...envArgs(envId)], { timeout: 5e3 });
+      return r.agents ?? [];
+    },
+    showAgent: async (id, envId) => {
+      try {
+        const r = await cli(["agent", "show", ref(id), ...envArgs(envId)], { timeout: 5e3 });
+        return r.agent ?? (r.state ? r : null);
+      } catch {
+        return null;
+      }
+    }
   };
 }
 var cut2 = (s, n) => s.length > n ? s.slice(0, n - 1) + "…" : s;
@@ -398,30 +459,6 @@ var nowOf = (tool) => {
   return { read: "正在读取文件", search: "正在搜索内容", edit: "正在修改文件", run: "正在运行命令", web: "正在查阅网页" }[kind] ?? "正在处理";
 };
 
-// src/worker/cli.ts
-import { execFile } from "node:child_process";
-import path3 from "node:path";
-function find() {
-  const res = process.resourcesPath;
-  return res ? path3.join(res, "bin", process.platform === "win32" ? "orca.exe" : "orca") : void 0;
-}
-var failure = (message, code2) => Object.assign(new Error(message), { code: code2 });
-async function orcaCli(args, { timeout = 15e3, cwd } = {}) {
-  const bin = find();
-  if (!bin) throw failure("找不到 Orca 命令行", "no_cli");
-  const env = { ...process.env };
-  delete env.ELECTRON_RUN_AS_NODE;
-  const out = await new Promise(
-    (ok, fail) => execFile(bin, [...args, "--json"], { env, cwd, timeout, windowsHide: true, maxBuffer: 4 << 20 }, (e, stdout, stderr) => {
-      if (e && !stdout.trim()) fail(failure(stderr.trim() || e.message, e.code === "ENOENT" ? "no_cli" : void 0));
-      else ok(stdout);
-    })
-  );
-  const r = JSON.parse(out);
-  if (!r.ok) throw failure(r.error?.message ?? "命令执行失败", r.error?.code);
-  return r.result;
-}
-
 // src/worker/models.ts
 import { readFile as readFile2 } from "node:fs/promises";
 import os3 from "node:os";
@@ -433,19 +470,175 @@ function codexDefault(toml) {
   const top = toml.split(/^\s*\[/m)[0];
   return /^\s*model\s*=\s*["']([^"']+)["']/m.exec(top)?.[1];
 }
-async function withModels(agents, ask, home = process.env.CODEX_HOME || path4.join(os3.homedir(), ".codex")) {
+async function withModels(agents, ask, home = process.env.CODEX_HOME || path4.join(os3.homedir(), ".codex"), checkLocalConfig = true) {
   return Promise.all(
     agents.map(async (a) => {
       if (!a.installed || !SUPPORTED.has(a.id)) return a;
       const got = await ask(a.id).catch(() => null);
       const models = (got?.models ?? []).filter((m) => ID.test(m.id)).map((m) => ({ id: m.id, name: m.label ?? m.name ?? m.id }));
       if (!models.length) return a;
-      const own = a.id === "codex" ? codexDefault(await readFile2(path4.join(home, "config.toml"), "utf8").catch(() => "")) : void 0;
+      const own = checkLocalConfig && a.id === "codex" ? codexDefault(await readFile2(path4.join(home, "config.toml"), "utf8").catch(() => "")) : void 0;
       return { ...a, models: models.slice(0, MAX), ...own && !models.some((m) => m.id === own) ? { badDefault: own } : {} };
     })
   );
 }
 var withModelArg = (command, model) => ID.test(model) && !/\s(?:--model|-m)[\s=]/.test(command) ? `${command} --model ${/[[\]]/.test(model) ? `"${model}"` : model}` : command;
+
+// src/worker/remote.ts
+var PROBE_TIMEOUT = 4e3;
+var FETCH_TIMEOUT = 6e3;
+var REFRESH_TTL = 3e4;
+var AGENTS_TTL = 5 * 6e4;
+var OFFLINE_COOLDOWN = 6e4;
+var remoteId = (envId, rawId) => `env:${envId}/${rawId}`;
+var stripRef = (branch) => (branch ?? "").replace(/^refs\/heads\//, "");
+var dirOf = (p) => p?.split(/[\\/]/).filter(Boolean).at(-1);
+var isRemoteCenter = (p) => !!p && /[\\/]\.orca[\\/]任务中心(?:[\\/]|$)/.test(p);
+var isLocalHost = (hostId) => !hostId || hostId === "local";
+var RemoteDiscovery = class {
+  cli;
+  now;
+  log;
+  nodes = /* @__PURE__ */ new Map();
+  envOrder = [];
+  lastRefresh = 0;
+  inflight;
+  constructor(cli, opts = {}) {
+    this.cli = cli;
+    this.now = opts.now ?? Date.now;
+    this.log = opts.log;
+  }
+  /** 读取当前内存中的远程快照（同步无阻塞，供看板首次打开立即可用） */
+  cached() {
+    const envs = [];
+    const projects = [];
+    const workspaces = [];
+    for (const id of this.envOrder) {
+      const node = this.nodes.get(id);
+      if (!node) continue;
+      envs.push({ id: node.id, name: node.name, online: node.online, agents: node.agents });
+      if (node.online) {
+        projects.push(...node.projects);
+        workspaces.push(...node.workspaces);
+      }
+    }
+    return { envs, projects, workspaces };
+  }
+  /** 判断常规刷新缓存是否已过期 */
+  stale() {
+    return !this.lastRefresh || this.now() - this.lastRefresh >= REFRESH_TTL;
+  }
+  /**
+   * 发现并刷新所有已配对远程环境。
+   * 单飞合并并发请求；离线节点进入 60s 冷却退避（force=true 时绕过冷却重新探测）。
+   */
+  refresh(force = false) {
+    if (!force && !this.stale()) return Promise.resolve(this.cached());
+    if (this.inflight) return this.inflight;
+    this.inflight = this.runRefresh(force).finally(() => {
+      this.inflight = void 0;
+    });
+    return this.inflight;
+  }
+  /** 刷新单个远程环境的仓库与工作区（用于远程新建独立工作树后快速回填） */
+  async refreshEnv(envId) {
+    const node = this.nodes.get(envId);
+    if (!node) return this.refresh(true);
+    await this.probeNode({ id: node.id, name: node.name }, true);
+    return this.cached();
+  }
+  async runRefresh(force) {
+    let list = [];
+    try {
+      const res = await this.cli(["environment", "list"], { timeout: PROBE_TIMEOUT });
+      list = (res?.environments ?? []).filter((e) => e?.id && e?.name);
+    } catch (e) {
+      this.log?.("读取远程运行环境失败：" + String(e?.message ?? e));
+      this.lastRefresh = this.now();
+      return this.cached();
+    }
+    this.envOrder = list.map((e) => e.id);
+    const activeIds = new Set(this.envOrder);
+    for (const oldId of this.nodes.keys()) if (!activeIds.has(oldId)) this.nodes.delete(oldId);
+    await Promise.allSettled(list.map((env) => this.probeNode(env, force)));
+    this.lastRefresh = this.now();
+    return this.cached();
+  }
+  async probeNode(env, force) {
+    const now = this.now();
+    const prev = this.nodes.get(env.id);
+    if (!force && prev && !prev.online && now - prev.failedAt < OFFLINE_COOLDOWN) {
+      prev.name = env.name;
+      return;
+    }
+    const args = envArgs(env.id);
+    let repos;
+    try {
+      const r = await this.cli(["repo", "list", ...args], { timeout: PROBE_TIMEOUT });
+      repos = (r?.repos ?? []).filter((x) => x?.id && !x.hiddenAt && !x.hidden && !isRemoteCenter(x.path));
+    } catch {
+      this.nodes.set(env.id, {
+        id: env.id,
+        name: env.name,
+        online: false,
+        projects: [],
+        workspaces: [],
+        agents: prev?.agents ?? [],
+        agentsAt: prev?.agentsAt ?? 0,
+        failedAt: now
+      });
+      return;
+    }
+    const needAgents = force || !prev?.agentsAt || now - prev.agentsAt >= AGENTS_TTL || !prev.agents.length;
+    const [wtRes, agentRes] = await Promise.allSettled([
+      this.cli(["worktree", "list", ...args], { timeout: FETCH_TIMEOUT }),
+      needAgents ? this.fetchAgents(env.id) : Promise.resolve(prev.agents)
+    ]);
+    const repoMap = new Map(repos.map((r) => [r.id, r]));
+    const rawWts = wtRes.status === "fulfilled" ? wtRes.value?.worktrees ?? [] : [];
+    const workspaces = rawWts.filter((w) => w?.id && w.repoId && repoMap.has(w.repoId) && !w.isArchived && isLocalHost(w.hostId) && !isRemoteCenter(w.path)).map((w) => {
+      const branch = stripRef(w.branch);
+      return {
+        id: remoteId(env.id, w.id),
+        rawId: w.id,
+        envId: env.id,
+        envName: env.name,
+        projectId: remoteId(env.id, w.repoId),
+        name: w.displayName || w.name || branch || dirOf(w.path) || w.id,
+        branch,
+        path: w.path ?? "",
+        local: false
+      };
+    });
+    const usedProjects = new Set(workspaces.map((w) => w.projectId));
+    const projects = repos.filter((r) => usedProjects.has(remoteId(env.id, r.id))).map((r) => ({
+      id: remoteId(env.id, r.id),
+      rawId: r.id,
+      envId: env.id,
+      envName: env.name,
+      name: r.displayName || r.name || dirOf(r.path) || r.id,
+      git: r.kind === "git",
+      local: false,
+      dir: dirOf(r.path)
+    }));
+    const agents = agentRes.status === "fulfilled" ? agentRes.value : prev?.agents ?? [];
+    this.nodes.set(env.id, {
+      id: env.id,
+      name: env.name,
+      online: true,
+      projects,
+      workspaces,
+      agents,
+      agentsAt: agentRes.status === "fulfilled" ? now : prev?.agentsAt ?? 0,
+      failedAt: 0
+    });
+  }
+  async fetchAgents(envId) {
+    const args = envArgs(envId);
+    const detected = await detectAgents(() => this.cli(["agent", "installed", ...args], { timeout: FETCH_TIMEOUT }));
+    return withModels(detected, (id) => this.cli(["agent", "models", "--agent", id, ...args], { timeout: FETCH_TIMEOUT }), void 0, false);
+  }
+};
 
 // src/worker/git.ts
 var git_exports = {};
@@ -665,9 +858,12 @@ var Service = class {
   projects = [];
   workspaces = [];
   agents = [];
+  envs = [];
   images;
   /** 视图、筛选和未提交的表单。标签页切走后页面会销毁，由后台暂存 */
   ui = null;
+  localProjects = [];
+  localWorkspaces = [];
   d;
   now;
   git;
@@ -723,18 +919,33 @@ var Service = class {
     await this.updateBar(true);
   }
   /* ---------- 项目、工作区与 Agent ---------- */
-  async refresh() {
+  async refresh(opts = {}) {
     const [p, w] = await Promise.all([this.call("project.list"), this.call("workspace.list")]);
     const hidden = new Set(p.projects.filter((x) => x.hidden).map((x) => x.id));
-    this.workspaces = w.workspaces.filter((x) => x.projectId && !hidden.has(x.projectId) && !(isLocal(x.hostId) && this.d.hides?.(x.path))).map((x) => ({ id: x.id, projectId: x.projectId, name: x.name, branch: x.branch ?? "", path: x.path, local: isLocal(x.hostId) }));
-    const used = new Set(this.workspaces.map((x) => x.projectId));
+    this.localWorkspaces = w.workspaces.filter((x) => x.projectId && !hidden.has(x.projectId) && !(isLocal(x.hostId) && this.d.hides?.(x.path))).map((x) => ({ id: x.id, projectId: x.projectId, name: x.name, branch: x.branch ?? "", path: x.path, local: isLocal(x.hostId) }));
+    const used = new Set(this.localWorkspaces.map((x) => x.projectId));
     const seen = /* @__PURE__ */ new Set();
-    this.projects = p.projects.filter((x) => used.has(x.id) && !seen.has(x.id) && seen.add(x.id)).map((x) => ({ id: x.id, name: x.name, git: x.kind === "git", local: isLocal(x.hostId), dir: x.path?.split(/[\\/]/).filter(Boolean).at(-1) }));
+    this.localProjects = p.projects.filter((x) => used.has(x.id) && !seen.has(x.id) && seen.add(x.id)).map((x) => ({ id: x.id, name: x.name, git: x.kind === "git", local: isLocal(x.hostId), dir: x.path?.split(/[\\/]/).filter(Boolean).at(-1) }));
     if (!this.agentsAt || this.now() - this.agentsAt > (this.agents.some((a) => a.installed) ? 5 * 6e4 : 15e3)) {
       this.agentsAt = this.now();
       this.agents = await (this.d.detect ?? detectAgents)();
     }
-    const json = JSON.stringify([this.projects, this.workspaces, this.agents]);
+    this.mergeMeta();
+    if (this.d.remote) {
+      if (opts.waitRemote) {
+        await this.d.remote.refresh(!!opts.forceRemote).catch((e) => this.log("刷新远程环境失败：" + textOf(e)));
+        this.mergeMeta();
+      } else if (opts.forceRemote || this.d.remote.stale()) {
+        void this.d.remote.refresh(!!opts.forceRemote).then(() => this.mergeMeta(), (e) => this.log("刷新远程环境失败：" + textOf(e)));
+      }
+    }
+  }
+  mergeMeta() {
+    const remote = this.d.remote?.cached();
+    this.envs = remote?.envs ?? [];
+    this.projects = [...this.localProjects, ...remote?.projects ?? []];
+    this.workspaces = [...this.localWorkspaces, ...remote?.workspaces ?? []];
+    const json = JSON.stringify([this.projects, this.workspaces, this.agents, this.envs]);
     if (json === this.metaJson) return;
     this.metaJson = json;
     this.d.post("meta", this.meta());
@@ -749,7 +960,7 @@ var Service = class {
     return t && this.workspaces.some((w) => w.id === t.workspaceId) ? t.workspaceId : id;
   }
   meta() {
-    return { projects: this.projects, workspaces: this.workspaces, agents: this.agents, settings: this.store.settings };
+    return { projects: this.projects, workspaces: this.workspaces, agents: this.agents, envs: this.envs, settings: this.store.settings };
   }
   async snapshot() {
     await this.refresh();
@@ -873,11 +1084,21 @@ var Service = class {
     const old = v.id ? this.need(v.id) : void 0;
     const common = { title, desc: String(v.desc ?? "").trim().slice(0, 2e4), images: this.pics(v.images, 9), accept: this.checks(v.accept), priority: v.priority, model: v.model || void 0, start: v.start || void 0, due: v.due || void 0 };
     if (old && old.status !== "todo") return { task: this.view(this.touch(Object.assign(old, common))) };
-    if (!this.workspaces.some((w2) => w2.id === v.workspaceId)) await this.refresh().catch(() => {
-    });
+    if (!this.workspaces.some((w2) => w2.id === v.workspaceId)) {
+      await this.refresh({ waitRemote: v.workspaceId.startsWith("env:") }).catch(() => {
+      });
+    }
     const w = this.workspaces.find((x) => x.id === v.workspaceId);
     if (!w && old?.workspaceId !== v.workspaceId) throw new UserError("请选择一个可用的工作区", "invalid_params");
-    const place = w ? { projectId: w.projectId, projectName: this.projects.find((p) => p.id === w.projectId)?.name ?? w.name, workspaceId: w.id, branch: w.branch, path: w.path } : {};
+    const place = w ? {
+      projectId: w.projectId,
+      projectName: this.projects.find((p) => p.id === w.projectId)?.name ?? w.name,
+      workspaceId: w.id,
+      envId: w.envId,
+      envName: w.envName,
+      branch: w.branch,
+      path: w.path
+    } : {};
     const extra = { ...common, ...place, agent: v.agent || "codex", worktree: !!v.worktree };
     if (old) return { task: this.view(this.touch(Object.assign(old, extra))) };
     const now = this.now();
@@ -941,20 +1162,24 @@ var Service = class {
     return this.exclusive(id, async () => {
       const t = this.need(id);
       if (t.status === "running") throw new UserError("任务正在执行", "conflict");
-      await this.refresh();
+      await this.refresh({ waitRemote: !!t.envId && !this.workspaces.some((x) => x.id === t.workspaceId) });
       const w = this.workspaces.find((x) => x.id === t.workspaceId);
       if (!w) throw new UserError(t.status === "todo" ? "工作区已经不存在，请编辑任务重新选择" : "工作区已经不存在，可以移回「未开始」后重新选择");
       if (mode === "new" && !this.projects.find((p) => p.id === w.projectId)?.git) throw new UserError("这个项目不是 Git 仓库，不能新建工作树");
-      if (t.run?.terminalId) await this.closeTerminal(t.run.terminalId).catch(() => {
+      if (t.run?.terminalId) await this.closeTerminal(t.run.terminalId, t.run.envId).catch(() => {
       });
       const name = agentName(t.agent);
       const run = {
         workspaceId: w.id,
+        rawWorkspaceId: w.rawId,
+        envId: w.envId,
+        envName: w.envName,
         branch: w.branch,
         path: w.path,
         local: w.local,
         startedAt: this.now(),
         seenWorking: false,
+        turnBase: 0,
         marks: true,
         confirmBy: this.now() + START_WAIT,
         now: `正在启动 ${name}`,
@@ -971,11 +1196,21 @@ var Service = class {
           }
         }
         const chat = await this.openChat(t, w, mode, focus);
+        if (!chat && w.envId) {
+          throw new Error(`远程环境「${w.envName ?? w.envId}」暂不支持聊天会话方式执行 ${name}`);
+        }
         if (!chat && t.model) this.launching.push(launch = { at: this.now(), agent: t.agent, model: t.model, workspaceId: mode === "here" ? w.id : void 0 });
         if (chat) {
           run.chat = chat.chat;
           run.terminalId = chat.terminalId;
-          if (chat.path) await this.place(run, (x) => samePath(x.path, chat.path));
+          if (mode === "new" && (chat.workspaceId || chat.path)) {
+            if (w.envId) {
+              const targetId = chat.workspaceId ? remoteId(w.envId, chat.workspaceId) : void 0;
+              await this.place(run, (x) => targetId ? x.id === targetId : x.envId === w.envId && !!chat.path && sameRemotePath(x.path, chat.path));
+            } else if (chat.path) {
+              await this.place(run, (x) => !x.envId && samePath(x.path, chat.path));
+            }
+          }
         } else if (mode === "here") {
           run.terminalId = (await this.call("agent.launch", { workspaceId: w.id, agent: t.agent, prompt: this.prompt(t, w.local) })).terminalId;
         } else {
@@ -996,24 +1231,32 @@ var Service = class {
         throw new UserError(`${name} 启动失败：${textOf(e)}`);
       }
       run.startedAt = this.now();
-      pushFeed(run, { at: run.startedAt, kind: "start", text: `启动 ${name}`, detail: run.branch || run.path });
-      Object.assign(t, { status: "running", reason: void 0, doneAt: void 0, run });
+      pushFeed(run, { at: run.startedAt, kind: "start", text: `启动 ${name}`, detail: run.envName ? `${run.envName} · ${run.branch || run.path}` : run.branch || run.path });
+      Object.assign(t, { status: "running", reason: void 0, doneAt: void 0, envId: w.envId, envName: w.envName, run });
       this.missing.delete(id);
       this.worked.delete(id);
       this.touch(t);
       this.replay();
-      if (run.chat) void this.d.chat.rename(run.chat, `${code(t)} ${t.title}`.slice(0, 80)).catch((e) => this.log("会话改名失败：" + textOf(e)));
-      else if (focus && run.terminalId) await this.call("terminal.focus", { terminalId: run.terminalId }).catch(() => {
+      if (run.chat) {
+        const title = `${code(t)} ${t.title}`.slice(0, 80);
+        void (run.envId ? this.d.chat.rename(run.chat, title, run.envId) : this.d.chat.rename(run.chat, title)).catch((e) => this.log("会话改名失败：" + textOf(e)));
+      } else if (focus && run.terminalId && !run.envId) await this.call("terminal.focus", { terminalId: run.terminalId }).catch(() => {
       });
       return this.view(t);
     });
   }
-  /** 优先用聊天会话执行。远程工作区和不支持聊天的 Agent 返回空，改用终端 */
+  /** 优先用聊天会话执行。本机远程 SSH 工作区（无 envId）和不支持聊天的 Agent 返回空，改用终端；远程 Orca Server（有 envId）强制走远程 CLI chat */
   async openChat(t, w, mode, show) {
-    if (!this.d.chat || !w.local) return void 0;
-    const o = { agent: t.agent, model: t.model, prompt: this.brief(t), show };
+    if (!this.d.chat || !w.local && !w.envId) return void 0;
+    const o = { agent: t.agent, model: t.model, prompt: this.brief(t, w.local), show: w.envId ? false : show, envId: w.envId };
+    const proj = this.projects.find((p) => p.id === w.projectId);
     try {
-      return mode === "here" ? await this.d.chat.start({ ...o, workspaceId: w.id }) : await this.d.chat.create({ ...o, cwd: w.path, name: code(t).toLowerCase(), base: w.branch || void 0 });
+      return mode === "here" ? await this.d.chat.start({ ...o, workspaceId: w.rawId ?? w.id }) : await this.d.chat.create({
+        ...o,
+        ...w.envId ? { repoId: proj?.rawId ?? proj?.id } : { cwd: w.path },
+        name: code(t).toLowerCase(),
+        base: w.branch || void 0
+      });
     } catch (e) {
       if (!(e instanceof NoChat)) throw e;
       this.log("改用终端执行：" + e.message);
@@ -1022,11 +1265,17 @@ var Service = class {
   }
   /** 新建工作树后记录它的位置 */
   async place(run, is) {
-    await this.refresh().catch(() => {
-    });
+    if (run.envId && this.d.remote) {
+      await this.d.remote.refreshEnv(run.envId).catch(() => {
+      });
+      this.mergeMeta();
+    } else {
+      await this.refresh().catch(() => {
+      });
+    }
     const w = this.workspaces.find(is);
     if (!w) return;
-    Object.assign(run, { workspaceId: w.id, branch: w.branch, path: w.path, local: w.local });
+    Object.assign(run, { workspaceId: w.id, rawWorkspaceId: w.rawId, envId: w.envId, envName: w.envName, branch: w.branch, path: w.path, local: w.local });
     if (w.local) run.base = await this.git.head(w.path);
   }
   stop(id) {
@@ -1037,7 +1286,7 @@ var Service = class {
       if (r.chat) {
         const live = t.status === "running";
         if (live)
-          await this.d.chat.send(r.chat, "立即停止，不要再执行任何操作，也不要继续这个任务。", true).catch((e) => {
+          await (r.envId ? this.d.chat.send(r.chat, "立即停止，不要再执行任何操作，也不要继续这个任务。", true, r.envId) : this.d.chat.send(r.chat, "立即停止，不要再执行任何操作，也不要继续这个任务。", true)).catch((e) => {
             throw new UserError("停止失败：" + textOf(e));
           });
         if (live) r.halt = this.now() + HALT_WAIT;
@@ -1047,7 +1296,7 @@ var Service = class {
       }
       await this.tail(id);
       if (r.terminalId) {
-        await this.closeTerminal(r.terminalId).catch((e) => {
+        await this.closeTerminal(r.terminalId, r.envId).catch((e) => {
           if (!/no live terminal|no terminal/i.test(textOf(e))) throw new UserError("停止失败：" + textOf(e));
         });
         this.open.delete(r.terminalId);
@@ -1058,7 +1307,12 @@ var Service = class {
       return this.view(t);
     });
   }
-  async closeTerminal(terminalId) {
+  async closeTerminal(terminalId, envId) {
+    if (envId) {
+      if (!this.d.chat) return;
+      await this.d.chat.closeTerminal(terminalId, envId);
+      return;
+    }
     await this.call("terminal.close", { terminalId }).catch((e) => {
       if (!this.d.chat) throw e;
       return this.d.chat.closeTerminal(terminalId);
@@ -1075,19 +1329,22 @@ var Service = class {
       if (r.interactive || t.reason === "permission") throw new UserError(`这一步需要在${r.chat ? "会话" : "终端"}里选择`);
       if (!r.chat && !await this.isLive(r)) await this.revive(t);
       const live = t.status === "running";
+      if (r.chat && r.envId && !live && !r.messages) await this.readChat(t).catch(() => {
+      });
+      const prevUsers = (r.messages ?? []).filter((m) => m.role === "user").length;
       const now = this.now();
       const old = { status: t.status, reason: t.reason, doneAt: t.doneAt, run: structuredClone(r) };
       r.halt = void 0;
       if (r.chat) r.messages = [...r.messages ?? [], { role: "user", text: cut3(msg, 4e3) }];
       pushFeed(r, { at: now, kind: "reply", text: live ? "你补充了要求" : "你回复了 Agent", detail: cut3(msg, 160) });
       if (!live) {
-        Object.assign(r, { endedAt: void 0, seenWorking: false, confirmBy: now + START_WAIT, now: "正在处理你的回复", ask: void 0 });
+        Object.assign(r, { endedAt: void 0, seenWorking: false, turnBase: prevUsers, confirmBy: now + START_WAIT, now: "正在处理你的回复", ask: void 0 });
         Object.assign(t, { status: "running", reason: void 0, doneAt: void 0 });
         this.grace.set(id, now + 8e3);
       }
       this.touch(t);
       try {
-        await (r.chat ? this.d.chat.send(r.chat, msg, live) : this.call("terminal.sendText", { terminalId: r.terminalId, text: msg, enter: true }));
+        await (r.chat ? r.envId ? this.d.chat.send(r.chat, msg, live, r.envId) : this.d.chat.send(r.chat, msg, live) : this.call("terminal.sendText", { terminalId: r.terminalId, text: msg, enter: true }));
       } catch (e) {
         if (t.run === r) {
           const { run, ...rest } = old;
@@ -1138,6 +1395,15 @@ var Service = class {
     const t = this.need(id);
     const r = t.run;
     if (!r) throw new UserError("任务还没有执行过");
+    if (r.envId) {
+      return {
+        remote: true,
+        envName: r.envName ?? t.envName ?? r.envId,
+        projectName: this.projects.find((p) => p.id === t.projectId)?.name ?? t.projectName,
+        branch: r.branch || t.branch,
+        title: `${code(t)} ${t.title}`
+      };
+    }
     if (r.chat) {
       await this.call("workspace.open", { workspaceId: r.workspaceId });
       return null;
@@ -1439,7 +1705,7 @@ var Service = class {
   async readChat(t, done = false) {
     const r = t.run;
     this.readAt.set(t.id, this.now());
-    const entries = await this.d.chat.read(r.chat).catch(() => void 0);
+    const entries = await (r.envId ? this.d.chat.read(r.chat, r.envId) : this.d.chat.read(r.chat)).catch(() => void 0);
     if (!entries || t.run !== r) return r;
     const before = JSON.stringify([r.messages, r.now]);
     const now = r.now;
@@ -1449,6 +1715,22 @@ var Service = class {
     if (n) this.queueFiles(t);
     if (JSON.stringify([r.messages, r.now]) !== before) this.touch(t, true);
     return r;
+  }
+  /** 远程 5 秒轮询下，若 Agent 在两次轮询间隙完成并回到 done，通过读取会话校验本轮确有新产出以打破快完成死锁 */
+  async confirmRemoteFastDone(t, r) {
+    const beforeTools = r.calls.reduce((sum, [, c]) => sum + c, 0);
+    await this.readChat(t, true);
+    if (t.run !== r || t.status !== "running") return false;
+    const msgs = r.messages ?? [];
+    const { said, error } = turnOf(msgs);
+    const afterTools = r.calls.reduce((sum, [, c]) => sum + c, 0);
+    const freshTools = afterTools - beforeTools;
+    const replied = (r.turnBase ?? 0) > 0 || r.feed[0]?.kind === "reply";
+    if (replied) {
+      const users = msgs.filter((m) => m.role === "user").length;
+      return users > (r.turnBase ?? 0) && !!(said || error);
+    }
+    return !!(said || error || freshTools > 0);
   }
   onTool(phase, e) {
     const id = e.terminalId;
@@ -1537,13 +1819,22 @@ var Service = class {
   }
   async reconcile() {
     const settled = ["stopped", "lost", "failed", "start"];
-    const groups = /* @__PURE__ */ new Map();
+    const localGroups = /* @__PURE__ */ new Map();
+    const remoteGroups = /* @__PURE__ */ new Map();
     for (const t of this.tracked()) {
       if (this.busy.has(t.id) || t.status === "pending" && (!t.run.terminalId && !t.run.chat || settled.includes(t.reason))) continue;
-      const key = t.run.workspaceId;
-      groups.set(key, [...groups.get(key) ?? [], t]);
+      const r = t.run;
+      if (r.envId) {
+        remoteGroups.set(r.envId, [...remoteGroups.get(r.envId) ?? [], t]);
+      } else {
+        localGroups.set(r.workspaceId, [...localGroups.get(r.workspaceId) ?? [], t]);
+      }
     }
-    for (const [workspaceId, list] of groups) {
+    for (const t of this.store.tasks.values()) {
+      if (t.status !== "done" || t.archivedAt || !t.run?.chat || !t.run.envId || this.busy.has(t.id)) continue;
+      remoteGroups.set(t.run.envId, [...remoteGroups.get(t.run.envId) ?? [], t]);
+    }
+    for (const [workspaceId, list] of localGroups) {
       let agents = [];
       try {
         agents = (await this.call("agents.list", { workspaceId })).agents;
@@ -1558,6 +1849,68 @@ var Service = class {
         else await this.gone(t, r, workspaceId);
       }
     }
+    for (const [envId, list] of remoteGroups) {
+      if (!this.d.chat?.listAgents) continue;
+      let agents;
+      try {
+        agents = await this.d.chat.listAgents(envId);
+      } catch {
+        continue;
+      }
+      for (const t of list) {
+        if (this.busy.has(t.id)) continue;
+        const r = t.run;
+        const a = agents.find((x) => r.chat && (x.orcaSessionId === r.chat || x.paneKey?.includes(r.chat)) || r.sessionId && x.sessionId === r.sessionId);
+        if (t.status === "done") {
+          if (a?.state === "working") this.apply(t, "working");
+          continue;
+        }
+        if (a) {
+          if (t.status === "running" && a.state === "done" && !r.seenWorking) {
+            this.missing.delete(t.id);
+            if (await this.confirmRemoteFastDone(t, r)) {
+              r.seenWorking = true;
+              r.confirmBy = void 0;
+              void this.finish(t);
+            }
+          } else {
+            this.sync(t, r, a);
+          }
+        } else {
+          await this.goneRemote(t, r);
+        }
+      }
+    }
+  }
+  /** 远程会话暂未出现在 agent list 时，通过 showAgent / read 二次核实，不触碰本机 terminal.list */
+  async goneRemote(t, r) {
+    if (r.confirmBy && t.status === "running") return;
+    const old = r.startedAt < this.bootAt;
+    if (old && this.now() - this.bootAt < BOOT_WAIT) return;
+    const n = (this.missing.get(t.id) ?? 0) + 1;
+    this.missing.set(t.id, n);
+    if (n < 2) return;
+    this.missing.delete(t.id);
+    if (r.chat && r.envId) {
+      const shown = await this.d.chat?.showAgent?.(r.chat, r.envId).catch(() => null);
+      if (shown) {
+        this.sync(t, r, shown);
+        return;
+      }
+      const readable = await this.d.chat?.read(r.chat, r.envId).then((e) => e.length > 0, () => false);
+      if (readable) {
+        if (t.status === "pending" && !r.interactive && t.reason !== "permission") return;
+        if (t.status === "running" && (r.seenWorking || await this.confirmRemoteFastDone(t, r))) {
+          r.seenWorking = true;
+          r.confirmBy = void 0;
+          void this.finish(t);
+          return;
+        }
+      }
+    }
+    if (t.status === "pending" && !r.interactive && t.reason !== "permission") return;
+    if (old) this.pend(t, "lost", "Orca 重启后没有找到原来的远程会话，已经写入的改动还在。可以继续会话，或者重新执行。", { kind: "stop", text: "会话已断开" });
+    else this.pend(t, "stopped", "远程会话已经关闭，执行随之中断。已经写入的改动还在。", { kind: "stop", text: "会话已关闭" });
   }
   /** 会话还在：补上漏掉的状态变化 */
   sync(t, r, a) {
@@ -1793,12 +2146,14 @@ async function activate(orca) {
     post("notice", m);
   });
   const center = new Center({ host, kv, log, cli: orcaCli });
+  const remote = new RemoteDiscovery(orcaCli, { log });
   const s = service = new Service({
     host,
     store,
     log,
     post,
     chat: chatApi(orcaCli),
+    remote,
     detect: async () => withModels(await detectAgents(() => orcaCli(["agent", "installed"])), (id) => orcaCli(["agent", "models", "--agent", id])),
     hides: center.owns
   });
@@ -1814,6 +2169,10 @@ async function activate(orca) {
     }
   });
   on("snapshot", () => s.snapshot());
+  on("meta.refresh", async () => {
+    await s.refresh({ waitRemote: true, forceRemote: true });
+    return s.meta();
+  });
   on("detail", (v) => s.detail(v.id));
   on("tail", (v) => s.tail(v.id));
   on("task.save", (v) => s.save(v));

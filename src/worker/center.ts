@@ -30,6 +30,15 @@ export function samePath(a: string, b: string) {
   return n(a) === n(b)
 }
 
+/** 跨平台路径等价比较（不调用本机 path.resolve，避免 Windows 宿主破坏远程 Linux/macOS 路径） */
+export function sameRemotePath(a: string, b: string) {
+  const norm = (p: string) => {
+    const s = p.replace(/\\/g, '/').replace(/\/+$/, '')
+    return /^[a-z]:/i.test(s) ? s.toLowerCase() : s
+  }
+  return norm(a) === norm(b)
+}
+
 type Row = { id: string; name: string; path: string; hostId: string | null; projectId?: string | null }
 export interface CenterDeps {
   host: Host

@@ -3,8 +3,8 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import type { FeedItem, FileChange, Msg, TaskDetail, TaskView } from '../shared/types.ts'
 import { ago, code, dayKey, hm, md, range, span, spark } from '../shared/util.ts'
 import type { Actions } from './app.tsx'
-import { AgentMark, Check, Chip, Elapsed, FEED_ICON, Icon, Prio, PRIORITY, REASON, rectOf, Spark, useSurface } from './base.tsx'
-import { agentLabel, agentOf, type Api, db, env, placeOf, projectName } from './env.ts'
+import { AgentMark, Check, Chip, Elapsed, EnvTag, FEED_ICON, Icon, Prio, PRIORITY, REASON, rectOf, Spark, useSurface } from './base.tsx'
+import { agentLabel, agentOf, type Api, db, env, envNameOf, placeOf, projectName } from './env.ts'
 import { Pics } from './images.tsx'
 import { has } from './views.tsx'
 
@@ -407,7 +407,8 @@ export function useDetail(api: Api, t: TaskView | null): TaskDetail | null {
 export function Drawer({ t, d, tab, setTab, x }: { t: TaskView; d: TaskDetail | null; tab: Tab; setTab: (t: Tab) => void; x: Actions }) {
   const ref = useRef<HTMLElement>(null)
   useSurface(ref, x.close)
-  const a = agentOf(t.agent)
+  const a = agentOf(t.agent, t.envId)
+  const envName = envNameOf(t)
   const cur = t.run ? tab : 'desc'
   const tabs: [Tab, string][] = [['activity', '执行动态'], ['desc', '任务说明'], ['files', '文件变更']]
   const files = d?.files ?? []
@@ -432,10 +433,17 @@ export function Drawer({ t, d, tab, setTab, x }: { t: TaskView; d: TaskDetail | 
         <div class="d-b">
           <h2>{t.title}</h2>
           <div class="meta">
+            {envName && (
+              <div>
+                <span>运行环境</span>
+                <div>
+                  <EnvTag name={envName} />
+                </div>
+              </div>
+            )}
             <div>
               <span>项目</span>
               <div>
-                <Icon n="folder" s />
                 <span class="trunc">{projectName(t)}</span>
               </div>
             </div>
@@ -452,7 +460,7 @@ export function Drawer({ t, d, tab, setTab, x }: { t: TaskView; d: TaskDetail | 
               <span>Agent</span>
               <div>
                 <AgentMark id={a.id} name={a.name} />
-                <span class="trunc">{agentLabel(t)}</span>
+                <span class="trunc">{agentLabel(t, t.envId)}</span>
               </div>
             </div>
             <div>

@@ -3,22 +3,33 @@ import type { Msg, Run } from '../shared/types.ts'
 import { plain } from '../shared/util.ts'
 import { describe, pushFeed } from './activity.ts'
 
+import { type Cli, envArgs } from './cli.ts'
+
 /** 这台电脑上的 Agent 不能以聊天方式打开，应改用终端 */
 export class NoChat extends Error {}
 export interface Entry { kind: string; role?: string; text?: string; name?: string; state?: string }
-export interface Started { chat?: string; terminalId?: string; path?: string }
-interface Open { agent: string; model?: string; prompt: string; show: boolean }
+export interface Started { chat?: string; terminalId?: string; path?: string; workspaceId?: string }
+export interface RemoteAgentState {
+  orcaSessionId?: string
+  sessionId?: string
+  terminalId?: string
+  state: 'working' | 'blocked' | 'waiting' | 'done'
+  worktreeId?: string
+  paneKey?: string
+}
+interface Open { agent: string; model?: string; prompt: string; show: boolean; envId?: string }
 export interface ChatApi {
   start(o: Open & { workspaceId: string }): Promise<Started>
-  create(o: Open & { cwd: string; name: string; base?: string }): Promise<Started>
-  read(id: string): Promise<Entry[]>
-  send(id: string, text: string, now?: boolean): Promise<unknown>
-  rename(id: string, name: string): Promise<unknown>
-  closeTerminal(id: string): Promise<unknown>
+  create(o: Open & { cwd?: string; repoId?: string; name: string; base?: string }): Promise<Started>
+  read(id: string, envId?: string): Promise<Entry[]>
+  send(id: string, text: string, now?: boolean, envId?: string): Promise<unknown>
+  rename(id: string, name: string, envId?: string): Promise<unknown>
+  closeTerminal(id: string, envId?: string): Promise<unknown>
+  listAgents?(envId: string): Promise<RemoteAgentState[]>
+  showAgent?(id: string, envId: string): Promise<RemoteAgentState | null>
 }
 
 const LIMIT = 100
-type Cli = <T>(args: string[], opt?: { timeout?: number; cwd?: string }) => Promise<T>
 interface Launch { outcome: { kind: string; sessionId?: string; handle?: string } }
 const ref = (id: string) => `orca_session_id:${id}`
 
@@ -36,20 +47,48 @@ export function chatApi(cli: Cli): ChatApi {
   }
   const result = ({ outcome: o }: Launch): Started => (o.kind === 'structured' ? { chat: o.sessionId } : { terminalId: o.handle })
   return {
-    start: async (o) =>
-      result(await open<Launch>(['agent', 'launch', '--worktree', o.workspaceId, ...common(o), ...(o.show ? ['--focus'] : [])], { timeout: 6e4 })),
-    create: async (o) => {
-      const r = await open<{ worktree: { path: string }; launch: Launch }>(
-        ['worktree', 'create', '--name', o.name, '--no-parent', ...(o.base ? ['--base-branch', o.base] : []), ...common(o), ...(o.show ? ['--activate'] : [])],
-        // 包含安装脚本的时间；命令行按所在目录判断仓库
-        { timeout: 6e5, cwd: o.cwd }
-      )
-      return { ...result(r.launch), path: r.worktree.path }
+    start: async (o) => {
+      const target = o.envId ? `id:${o.workspaceId}` : o.workspaceId
+      const args = ['agent', 'launch', '--worktree', target, ...common(o), ...(!o.envId && o.show ? ['--focus'] : []), ...envArgs(o.envId)]
+      return result(await open<Launch>(args, { timeout: 6e4 }))
     },
-    read: async (id) => (await cli<{ entries: Entry[] }>(['agent', 'read', ref(id), '--limit', String(LIMIT)])).entries,
-    send: (id, text, now) => cli(['agent', 'send', ref(id), text, ...(now ? ['--now'] : [])]),
-    rename: (id, name) => cli(['chat', 'rename', '--session', id, '--name', name]),
-    closeTerminal: (id) => cli(['terminal', 'close', '--terminal', id])
+    create: async (o) => {
+      const repoArgs = o.repoId ? ['--repo', `id:${o.repoId}`] : []
+      const args = [
+        'worktree',
+        'create',
+        ...repoArgs,
+        '--name',
+        o.name,
+        '--no-parent',
+        ...(o.base ? ['--base-branch', o.base] : []),
+        ...common(o),
+        ...(!o.envId && o.show ? ['--activate'] : []),
+        ...envArgs(o.envId)
+      ]
+      const r = await open<{ worktree: { id?: string; path: string }; launch: Launch }>(
+        args,
+        // 远程建工作树依赖 --repo id:<repoId>，不传本机 cwd
+        { timeout: 6e5, ...(o.envId ? {} : { cwd: o.cwd }) }
+      )
+      return { ...result(r.launch), path: r.worktree.path, workspaceId: r.worktree.id }
+    },
+    read: async (id, envId) => (await cli<{ entries: Entry[] }>(['agent', 'read', ref(id), '--limit', String(LIMIT), ...envArgs(envId)])).entries,
+    send: (id, text, now, envId) => cli(['agent', 'send', ref(id), text, ...(now ? ['--now'] : []), ...envArgs(envId)]),
+    rename: (id, name, envId) => cli(['chat', 'rename', '--session', id, '--name', name, ...envArgs(envId)]),
+    closeTerminal: (id, envId) => cli(['terminal', 'close', '--terminal', id, ...envArgs(envId)]),
+    listAgents: async (envId) => {
+      const r = await cli<{ agents?: RemoteAgentState[] }>(['agent', 'list', ...envArgs(envId)], { timeout: 5e3 })
+      return r.agents ?? []
+    },
+    showAgent: async (id, envId) => {
+      try {
+        const r = await cli<{ agent?: RemoteAgentState } & RemoteAgentState>(['agent', 'show', ref(id), ...envArgs(envId)], { timeout: 5e3 })
+        return r.agent ?? (r.state ? r : null)
+      } catch {
+        return null
+      }
+    }
   }
 }
 

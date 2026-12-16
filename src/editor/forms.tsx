@@ -4,10 +4,10 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { Check as Criterion, TaskDetail, TaskInput, TaskView } from '../shared/types.ts'
 import { addDays, code, dayKey, md, monday, pad, range } from '../shared/util.ts'
 import type { Actions } from './app.tsx'
-import { agentChoices, type Anchor, AgentMark, Check, choiceOf, choose, Icon, Modal, Picker, Pop, Portal, Prio, PRIORITIES, ProjectPicker, rectOf } from './base.tsx'
+import { agentChoices, type Anchor, AgentMark, Check, choiceOf, choose, EnvTag, Icon, Modal, Picker, Pop, Portal, Prio, PRIORITIES, ProjectPicker, rectOf } from './base.tsx'
 import { Talk, Term } from './drawer.tsx'
 import { PIC_MAX, PicButton, Pics, pasted, upload } from './images.tsx'
-import { agentLabel, agentOf, db, defaultAgent, defaultModel, defaultProject, env, placeOf, projectName, wsIn, wsLabel, wsOf } from './env.ts'
+import { agentLabel, agentOf, agentsOf, alignAgent, db, defaultAgent, defaultModel, defaultProject, env, envNameOf, envOfProject, placeOf, projectName, wsIn, wsLabel, wsOf } from './env.ts'
 
 /** 表单内容，line 是还没有按回车确认的验收标准 */
 export type Draft = TaskInput & { line?: Criterion }
@@ -72,8 +72,9 @@ const grow = (el: HTMLElement) => {
 }
 export const blank = (): Draft => {
   const projectId = defaultProject()
-  const agent = defaultAgent()
-  return { title: '', desc: '', accept: [], projectId, workspaceId: wsIn(projectId), agent, model: defaultModel(agent), priority: 'normal', worktree: false }
+  const envId = envOfProject(projectId)
+  const agent = defaultAgent(envId)
+  return { title: '', desc: '', accept: [], projectId, workspaceId: wsIn(projectId), agent, model: defaultModel(agent, envId), priority: 'normal', worktree: false }
 }
 export const inputOf = (t: TaskView): Draft => ({
   id: t.id, title: t.title, desc: t.desc, images: t.images, accept: t.accept, projectId: t.projectId, workspaceId: t.workspaceId, agent: t.agent, model: t.model, priority: t.priority, worktree: t.worktree, start: t.start, due: t.due
@@ -215,8 +216,22 @@ export function TaskForm({ t, init, schedule, x }: { t?: TaskView; init?: Partia
   const spaces = db.workspaces.filter((w) => w.projectId === v.projectId).map((w) => ({ id: w.id, name: wsLabel(w), icon: 'git-branch' }))
   // 已开始的任务不能改执行位置，原工作区被移除后仍要能看到名称
   const keep = <T extends { id: string }>(list: T[], id: string, extra: T) => (t && !list.some((o) => o.id === id) && id === extra.id ? [...list, extra] : list)
-  const projects = t ? keep(db.projects, v.projectId, { id: t.projectId, name: t.projectName, git: false, local: true }) : db.projects
+  const projects = t ? keep(db.projects, v.projectId, { id: t.projectId, name: t.projectName, envId: t.envId, envName: t.envName, git: false, local: !t.envId }) : db.projects
   const workspaces = t ? keep(spaces, v.workspaceId, { id: t.workspaceId, name: placeOf(t), icon: 'git-branch' }) : spaces
+  const curProj = projects.find((p) => p.id === v.projectId)
+  const curEnvId = curProj?.envId ?? (t && v.projectId === t.projectId ? t.envId : undefined)
+  const curEnvName = curProj?.envName ?? (t && v.projectId === t.projectId ? t.envName : undefined)
+  const installedCount = agentsOf(curEnvId).filter((a) => a.installed).length
+  const pickProject = (id: string) => {
+    const nextEnv = projects.find((p) => p.id === id)?.envId
+    const nextPatch: Partial<typeof v> = { projectId: id, workspaceId: wsIn(id) }
+    if (!locked && nextEnv !== curEnvId) {
+      const aligned = alignAgent(v.agent, v.model, nextEnv)
+      nextPatch.agent = aligned.agent
+      nextPatch.model = aligned.model
+    }
+    up(nextPatch)
+  }
   return (
     <Modal
       title={edit ? '编辑任务' : '新建任务'}
@@ -280,15 +295,24 @@ export function TaskForm({ t, init, schedule, x }: { t?: TaskView; init?: Partia
       <div class="g2">
         <div class="fld">
           <span class="lb">项目</span>
-          <ProjectPicker disabled={locked} value={v.projectId} onChange={(id) => up({ projectId: id, workspaceId: wsIn(id) })} list={projects} />
+          <ProjectPicker disabled={locked} value={v.projectId} onChange={pickProject} list={projects} />
         </div>
         <div class="fld">
           <span class="lb">工作区</span>
           <Picker label="工作区" disabled={locked} value={v.workspaceId} onChange={(id) => up({ workspaceId: id })} options={workspaces} />
         </div>
         <div class="fld">
-          <span class="lb">Agent</span>
-          <Picker label="Agent" disabled={locked && !agentOf(v.agent).models} value={choiceOf(v)} onChange={(id) => up(choose(id))} options={keep(agentChoices(locked ? v.agent : undefined), choiceOf(v), { id: choiceOf(v), name: agentLabel(v), mark: <AgentMark id={v.agent} name={v.agent} /> })} />
+          <span class="lb">
+            Agent
+            {curEnvName && <em>{curEnvName} 可用 {installedCount} 项</em>}
+          </span>
+          <Picker
+            label="Agent"
+            disabled={locked && !agentOf(v.agent, curEnvId).models}
+            value={choiceOf(v)}
+            onChange={(id) => up(choose(id))}
+            options={keep(agentChoices(locked ? v.agent : undefined, curEnvId), choiceOf(v), { id: choiceOf(v), name: agentLabel(v, curEnvId), mark: <AgentMark id={v.agent} name={v.agent} /> })}
+          />
         </div>
         <div class="fld">
           <span class="lb">优先级</span>
@@ -352,18 +376,31 @@ const KV = ({ name, children }: { name: string; children: ComponentChildren }) =
     <div>{children}</div>
   </div>
 )
+const normPath = (p: string) => {
+  const s = p.replace(/\\/g, '/').replace(/\/+$/, '')
+  return /^[a-z]:/i.test(s) ? s.toLowerCase() : s
+}
 export function RunModal({ t, all, x }: { t: TaskView; all: TaskView[]; x: Actions }) {
   const w = wsOf(t)
+  const envId = w?.envId ?? t.envId
+  const envName = w?.envName ?? envNameOf(t)
+  const isRemote = !!envId
   const git = db.projects.find((p) => p.id === t.projectId)?.git ?? false
   const [mode, setMode] = useState<'here' | 'new'>(t.worktree && git ? 'new' : 'here')
   const [focus, setFocus] = useState(false)
-  const a = agentOf(t.agent)
+  const a = agentOf(t.agent, envId)
   const here = mode === 'here'
-  const busy = here && w ? all.filter((o) => o.id !== t.id && o.status === 'running' && o.path === w.path).length : 0
+  // 同目录并发冲突检测按 (envId, path) 联合判定，避免本机与远程同名路径误报
+  const busy =
+    here && w
+      ? all.filter((o) => o.id !== t.id && o.status === 'running' && (o.envId ?? '') === (envId ?? '') && normPath(o.path) === normPath(w.path)).length
+      : 0
   const warn = !w
-    ? '原来的工作区已经不存在。请把任务放在「未开始」，再编辑任务选择新的工作区。'
+    ? isRemote
+      ? `远程环境「${envName ?? envId}」当前离线或原工作区已不存在。请确认节点在线后刷新，或编辑任务重新选择。`
+      : '原来的工作区已经不存在。请把任务放在「未开始」，再编辑任务选择新的工作区。'
     : !a.installed
-      ? `没有在这台电脑上找到 ${a.name}。如果还没有安装，请先安装并登录。`
+      ? `没有在${isRemote ? `「${envName ?? envId}」` : '这台电脑'}上找到 ${a.name}。如果还没有安装，请先安装并登录。`
       : busy
         ? `这个工作区已有 ${busy} 个任务在执行，同时修改容易互相覆盖，建议新建工作树。`
         : t.status === 'pending' && t.run?.chat
@@ -373,25 +410,36 @@ export function RunModal({ t, all, x }: { t: TaskView; all: TaskView[]; x: Actio
             : ''
   const foot = (
     <>
-      <Check on={focus} onClick={() => setFocus(!focus)}>
-        启动后打开会话
-      </Check>
+      {isRemote ? (
+        <span class="remote-note">
+          <Icon n="message-square" s />
+          执行后可直接在看板内查看进度与对话
+        </span>
+      ) : (
+        <Check on={focus} onClick={() => setFocus(!focus)}>
+          启动后打开会话
+        </Check>
+      )}
       <span class="grow" />
       <button class="btn" onClick={x.closeModal}>
         取消
       </button>
-      <button class="btn primary" disabled={x.busy || !w} onClick={() => x.run(t, mode, focus)}>
+      <button class="btn primary" disabled={x.busy || !w || !a.installed} onClick={() => x.run(t, mode, isRemote ? false : focus)}>
         <Icon n="play" s />
         {x.busy ? '正在启动' : '开始执行'}
       </button>
     </>
   )
   return (
-    <Modal title="执行任务" width={480} onClose={x.closeModal} foot={foot}>
+    <Modal title="执行任务" width={488} onClose={x.closeModal} foot={foot}>
       <p style={{ color: 'var(--ink)', fontWeight: 600 }}>{t.title}</p>
       <div class="target">
+        {isRemote && (
+          <KV name="运行环境">
+            <EnvTag name={envName ?? envId} />
+          </KV>
+        )}
         <KV name="项目">
-          <Icon n="folder" s />
           <span class="trunc">{projectName(t)}</span>
         </KV>
         <KV name={here ? '分支' : '基于分支'}>
@@ -399,20 +447,26 @@ export function RunModal({ t, all, x }: { t: TaskView; all: TaskView[]; x: Actio
           <span class="trunc">{w ? w.branch || '不是 Git 仓库' : '工作区已移除'}</span>
         </KV>
         <KV name="目录">
-          <span class="mono trunc">{here ? (w?.path ?? t.path) : '由 Orca 创建新的工作树目录'}</span>
+          <span class="mono trunc">{here ? (w?.path ?? t.path) : isRemote ? '由远程 Orca 创建新的工作树目录' : '由 Orca 创建新的工作树目录'}</span>
         </KV>
         <KV name="Agent">
           <AgentMark id={a.id} name={a.name} />
-          <span class="trunc">{agentLabel(t)}</span>
+          <span class="trunc">{agentLabel(t, envId)}</span>
         </KV>
       </div>
       <div class="radio" role="radiogroup" aria-label="执行位置">
         <button role="radio" aria-checked={here} onClick={() => setMode('here')}>
-          <b>当前工作区</b>
+          <b>
+            当前工作区
+            <i class="rdot" />
+          </b>
           <span>直接在这份代码上修改</span>
         </button>
         <button role="radio" aria-checked={!here} disabled={!git} onClick={() => setMode('new')}>
-          <b>新建工作树</b>
+          <b>
+            新建工作树
+            <i class="rdot" />
+          </b>
           <span>{git ? '使用单独的分支，互不影响' : '这个项目不是 Git 仓库'}</span>
         </button>
       </div>
@@ -506,9 +560,13 @@ export function Reject({ t, text = '', x }: { t: TaskView; text?: string; x: Act
 /** 与 Agent 的完整对话，直接在看板里阅读和回复 */
 export function ChatModal({ t, d, x }: { t: TaskView; d: TaskDetail | null; x: Actions }) {
   const [v, set] = useState('')
+  const [locate, setLocate] = useState(false)
   const ref = useRef<HTMLTextAreaElement>(null)
-  const name = agentOf(t.agent).name
+  const envName = envNameOf(t)
+  const isRemote = !!t.envId
+  const name = agentOf(t.agent, t.envId).name
   const live = t.status === 'running'
+  const sessionTitle = `${code(t)} ${t.title}`
   // Orca 没有提供处理授权请求的接口
   const held = t.reason === 'permission'
   const send = async () => {
@@ -517,11 +575,19 @@ export function ChatModal({ t, d, x }: { t: TaskView; d: TaskDetail | null; x: A
     set('')
     if (ref.current) ref.current.style.height = 'auto'
   }
+  const copyTitle = () => {
+    void navigator.clipboard?.writeText(sessionTitle).catch(() => {})
+    setLocate(false)
+    x.say(`已复制会话名「${sessionTitle}」`)
+  }
   const foot = held ? (
     <>
-      <span class="grow dim">{name} 在等你确认一项请求，需要在 Orca 的会话里处理。</span>
-      <button class="btn primary" disabled={x.busy} onClick={() => x.terminal(t)}>
-        <Icon n="arrow-up-right" s />去 Orca 处理
+      <span class="grow dim">
+        {name} 在等你确认一项请求，需要在{isRemote ? `「${envName ?? t.envId}」的` : ' Orca 的'}会话里处理。
+      </span>
+      <button class="btn primary" disabled={x.busy} onClick={() => (isRemote ? setLocate(true) : x.terminal(t))}>
+        <Icon n={isRemote ? 'map-pin' : 'arrow-up-right'} s />
+        {isRemote ? '查看会话位置' : '去 Orca 处理'}
       </button>
     </>
   ) : t.archivedAt ? undefined : (
@@ -548,13 +614,48 @@ export function ChatModal({ t, d, x }: { t: TaskView; d: TaskDetail | null; x: A
       </button>
     </div>
   )
-  const tools = (
-    <button class="btn ghost sm" disabled={x.busy} title={`会话标签名为「${code(t)} ${t.title}」`} onClick={() => x.terminal(t)}>
+  const tools = isRemote ? (
+    <button type="button" class="btn ghost sm" aria-expanded={locate} onClick={() => setLocate((o) => !o)}>
+      <Icon n="map-pin" s />
+      定位会话
+    </button>
+  ) : (
+    <button class="btn ghost sm" disabled={x.busy} title={`会话标签名为「${sessionTitle}」`} onClick={() => x.terminal(t)}>
       <Icon n="arrow-up-right" s />在 Orca 中查看
     </button>
   )
   return (
-    <Modal cls="chat" title={`${name} 的会话`} sub={`${code(t)} ${t.title}`} tools={held ? undefined : tools} width={760} onClose={x.closeModal} foot={foot}>
+    <Modal cls="chat" title={`${name} 的会话`} sub={envName ? `${sessionTitle} · ${envName}` : sessionTitle} tools={held && !isRemote ? undefined : tools} width={760} onClose={x.closeModal} foot={foot}>
+      {locate && isRemote && (
+        <div class="locate-card" role="dialog" aria-label="远程会话位置">
+          <h4>
+            <Icon n="map-pin" s />
+            远程会话位置
+          </h4>
+          <p>配对桌面端暂不支持跨机自动切窗，日常追问与验收可直接在当前窗口完成。如需在 Orca 侧栏查看，请前往：</p>
+          <div class="locate-path">
+            <div>
+              <span>分区与工作区</span>
+              <div>
+                {envName ?? t.envId} › {projectName(t)} › {placeOf(t)}
+              </div>
+            </div>
+            <div>
+              <span>会话标签名</span>
+              <div>{sessionTitle}</div>
+            </div>
+          </div>
+          <div class="locate-foot">
+            <button type="button" class="btn ghost sm" onClick={() => setLocate(false)}>
+              知道了
+            </button>
+            <button type="button" class="btn primary sm" onClick={copyTitle}>
+              <Icon n="copy" s />
+              复制会话名
+            </button>
+          </div>
+        </div>
+      )}
       <Talk items={d?.messages ?? []} live={live} />
     </Modal>
   )
