@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="assets/icon.png" width="72" height="72" alt="Orca Tasks Logo" />
+  <img src="assets/logo.svg" width="72" height="72" alt="Orca Tasks Logo" />
   <h1>Orca Tasks</h1>
   <p><strong>面向 Orca 桌面端的跨项目任务看板插件</strong></p>
   <p>四列看板 / 列表 / 时间线、Codex 与 Claude Code 聊天会话执行、Git Worktree 隔离、图片附件、已配对远程运行环境、文件变更统计与自动归档</p>
