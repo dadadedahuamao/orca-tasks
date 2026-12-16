@@ -591,7 +591,7 @@ const Illustration = () => html`<svg width="176" height="108" viewBox="0 0 176 1
 
 /* ---------- 应用 ---------- */
 let uid = 35
-const VERSION = '0.1.0'
+const VERSION = '1.0.0'
 const ABOUT = [['开发者', '程小虎'], ['运行环境', 'Orca 1.4.310 及以上'], ['任务数据', '保存在本机']]
 function About({ x }) {
   return html`<${Modal} title="关于任务看板" cls="about" width=${480} onClose=${x.closeModal}>
