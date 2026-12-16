@@ -45,6 +45,7 @@ export class Center {
   private d: CenterDeps
   private dir: string
   private focused: string | undefined
+  private pluginKey: string | undefined
   /** 最近一次看到的终端，用来识别 Orca 自动新开的终端 */
   private terms = new Set<string>()
   private adding: Promise<string | undefined> | undefined
@@ -102,6 +103,43 @@ export class Center {
     if (!id) throw new Error('任务中心不可用')
     await this.d.host.call('workspace.open', { workspaceId: id })
     await this.show()
+    // 规避 Orca 在启用远程运行环境时静默忽略本机 workspace.open 的问题（stablyai/orca#70898）
+    if (!(await this.waitFocused(id))) await this.openByCli()
+  }
+  private async waitFocused(id: string) {
+    if (this.focused === id) return true
+    for (let i = 0; i < 6; i++) {
+      if (i > 0) await wait(60 * (this.d.pace ?? 1))
+      if (this.focused === id) return true
+      const ctx = (await this.d.host.call('workspace.readContext').catch(() => null)) as { workspaceId?: string } | null
+      if (ctx?.workspaceId === id) {
+        this.focused = id
+        return true
+      }
+    }
+    return false
+  }
+  private async resolvePluginKey() {
+    if (this.pluginKey) return this.pluginKey
+    try {
+      const { plugins } = await this.d.cli<{ plugins?: { pluginKey?: string; status?: string; customEditors?: { id?: string }[] }[] }>(['plugin', 'list'])
+      const list = plugins ?? []
+      const hit =
+        list.find((p) => p.pluginKey?.endsWith('.task-center') && p.status === 'running') ??
+        list.find((p) => p.pluginKey?.endsWith('.task-center')) ??
+        list.find((p) => p.customEditors?.some((e) => e.id === 'board') && p.status === 'running')
+      if (hit?.pluginKey) return (this.pluginKey = hit.pluginKey)
+    } catch {}
+    return (this.pluginKey = 'local.task-center')
+  }
+  private async openByCli() {
+    try {
+      const key = await this.resolvePluginKey()
+      await this.d.cli(['plugin', 'open', key, '--editor', path.join(this.dir, BOARD)])
+    } catch (e) {
+      this.pluginKey = undefined
+      this.d.log('通过命令行打开看板失败：' + (e as Error).message)
+    }
   }
 
   /** 通过历史记录或快速切换回到任务中心时也显示看板 */

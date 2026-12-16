@@ -7,11 +7,12 @@ import { detectAgents } from '../src/worker/agents.ts'
 import { Center } from '../src/worker/center.ts'
 import { memory } from './helpers.ts'
 
-async function make(rows: any[] = [], fail = false) {
+async function make(rows: any[] = [], fail = false, blockOpen = false) {
   const dir = path.join(await mkdtemp(path.join(os.tmpdir(), 'center-')), '任务中心')
   const calls: [string, any][] = []
   const kv = memory()
   let terminals: { id: string }[] = []
+  let focused: string | undefined
   const c = new Center({
     dir,
     kv,
@@ -19,13 +20,16 @@ async function make(rows: any[] = [], fail = false) {
     log: () => {},
     cli: async (args) => {
       calls.push(['cli', args])
-      rows.push({ id: 'c1', name: '任务中心', path: dir, hostId: 'local', projectId: 'p1' })
+      if (args[0] === 'repo' && args[1] === 'add') rows.push({ id: 'c1', name: '任务中心', path: dir, hostId: 'local', projectId: 'p1' })
+      if (args[0] === 'plugin' && args[1] === 'list') return { plugins: [{ pluginKey: 'local.task-center', status: 'running', customEditors: [{ id: 'board' }] }] } as never
       return {} as never
     },
     host: {
       async call(m: string, p: any) {
         calls.push([m, p])
         if (m === 'workspace.list') return { workspaces: rows }
+        if (m === 'workspace.open' && !blockOpen) focused = p.workspaceId
+        if (m === 'workspace.readContext') return focused ? { workspaceId: focused } : null
         if (m === 'project.setHidden' && fail) throw new Error('不支持')
         if (m === 'workspace.rename') rows.find((r) => r.id === p.workspaceId).name = p.name
         if (m === 'terminal.list') return { terminals }
@@ -93,6 +97,22 @@ test('隐藏失败时看板仍可打开，下次再试', async () => {
   await x.c.open()
   assert.ok(x.names().includes('workspace.open'))
   assert.deepEqual(await x.kv.get('center'), { added: true })
+})
+test('workspace.open 未切换焦点时自动通过命令行打开看板', async () => {
+  const x = await make([], false, true)
+  await x.c.init()
+  x.calls.length = 0
+  await x.c.open()
+  const cliCalls = x.calls.filter((c) => c[0] === 'cli').map((c) => c[1])
+  assert.deepEqual(cliCalls, [
+    ['plugin', 'list'],
+    ['plugin', 'open', 'local.task-center', '--editor', path.join(x.dir, '任务看板')]
+  ])
+  // 第二次复用已解析的 pluginKey，不再重复查询 plugin list
+  x.calls.length = 0
+  await x.c.open()
+  const nextCli = x.calls.filter((c) => c[0] === 'cli').map((c) => c[1])
+  assert.deepEqual(nextCli, [['plugin', 'open', 'local.task-center', '--editor', path.join(x.dir, '任务看板')]])
 })
 test('点击入口显示看板，只收掉自动新开的终端', async () => {
   const x = await make()

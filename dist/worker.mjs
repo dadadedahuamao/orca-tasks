@@ -85,6 +85,7 @@ var Center = class {
   d;
   dir;
   focused;
+  pluginKey;
   /** 最近一次看到的终端，用来识别 Orca 自动新开的终端 */
   terms = /* @__PURE__ */ new Set();
   adding;
@@ -139,6 +140,40 @@ var Center = class {
     if (!id) throw new Error("任务中心不可用");
     await this.d.host.call("workspace.open", { workspaceId: id });
     await this.show();
+    if (!await this.waitFocused(id)) await this.openByCli();
+  }
+  async waitFocused(id) {
+    if (this.focused === id) return true;
+    for (let i = 0; i < 6; i++) {
+      if (i > 0) await wait(60 * (this.d.pace ?? 1));
+      if (this.focused === id) return true;
+      const ctx = await this.d.host.call("workspace.readContext").catch(() => null);
+      if (ctx?.workspaceId === id) {
+        this.focused = id;
+        return true;
+      }
+    }
+    return false;
+  }
+  async resolvePluginKey() {
+    if (this.pluginKey) return this.pluginKey;
+    try {
+      const { plugins } = await this.d.cli(["plugin", "list"]);
+      const list = plugins ?? [];
+      const hit = list.find((p) => p.pluginKey?.endsWith(".task-center") && p.status === "running") ?? list.find((p) => p.pluginKey?.endsWith(".task-center")) ?? list.find((p) => p.customEditors?.some((e) => e.id === "board") && p.status === "running");
+      if (hit?.pluginKey) return this.pluginKey = hit.pluginKey;
+    } catch {
+    }
+    return this.pluginKey = "local.task-center";
+  }
+  async openByCli() {
+    try {
+      const key = await this.resolvePluginKey();
+      await this.d.cli(["plugin", "open", key, "--editor", path2.join(this.dir, BOARD)]);
+    } catch (e) {
+      this.pluginKey = void 0;
+      this.d.log("通过命令行打开看板失败：" + e.message);
+    }
   }
   /** 通过历史记录或快速切换回到任务中心时也显示看板 */
   async onFocus(ctx) {
