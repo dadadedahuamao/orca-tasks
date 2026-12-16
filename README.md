@@ -1,45 +1,250 @@
-# Orca Tasks
+<div align="center">
+  <img src="assets/icon.png" width="72" height="72" alt="Orca Tasks Logo" />
+  <h1>Orca Tasks</h1>
+  <p><strong>面向 Orca 桌面端的跨项目任务看板插件</strong></p>
+  <p>四列看板 / 列表 / 时间线、Codex 与 Claude Code 聊天会话执行、Git Worktree 隔离、图片附件、已配对远程运行环境、文件变更统计与自动归档</p>
+  <p>
+    <a href="https://github.com/dadadedahuamao/orca-tasks"><img src="https://img.shields.io/badge/Version-v1.0.0-2563eb" height="20" alt="Version v1.0.0" /></a>
+    <img src="https://img.shields.io/badge/Orca-%3E%3D1.4.310-0f172a" height="20" alt="Orca >= 1.4.310" />
+    <img src="https://img.shields.io/badge/Node.js-%3E%3D20-339933" height="20" alt="Node.js >= 20" />
+    <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-475569" height="20" alt="Platform" />
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-All%20Rights%20Reserved-d97706" height="20" alt="License All Rights Reserved" /></a>
+  </p>
+  <p>
+    <a href="#界面预览">界面预览</a> |
+    <a href="#主要功能">主要功能</a> |
+    <a href="#状态机与待处理机制">状态机与待处理机制</a> |
+    <a href="#远程运行环境">远程运行环境</a> |
+    <a href="#安装升级与卸载">安装与卸载</a> |
+    <a href="#配置快捷键与数据说明">配置与数据</a> |
+    <a href="#开发与测试">开发与测试</a> |
+    <a href="#更新日志">更新日志</a>
+  </p>
+</div>
 
-面向 Orca 桌面端的跨项目任务看板。写下要完成什么，交给 Codex 或 Claude Code 执行，然后在一块看板上查看进度、回答问题、验收结果。
+<p align="center">
+  <img src="docs/prototype/screens/00.webp" alt="Orca Tasks 任务看板主界面" width="100%" />
+</p>
 
-![任务看板](docs/prototype/screens/00.webp)
+> 作为 Orca 原生插件运行在桌面端内部：写下目标与验收标准，一键交给 Codex、Claude Code 等 Agent 在本机或已配对远程环境中执行；所有进度、提问、授权、文件改动和验收结果都集中到一块看板里处理，所有任务数据仅保存在本机。
 
-## 安装
+---
 
-需要 Orca 1.4.310 或更高版本，并且已经安装、登录至少一个 Agent 命令行，例如 `codex` 或 `claude`。
+## 界面预览
 
-仓库已包含构建产物，克隆后在仓库目录执行：
+<table>
+  <tr>
+    <th width="50%">深色主题任务看板</th>
+    <th width="50%">新建任务、验收标准与粘贴图片</th>
+  </tr>
+  <tr>
+    <td>
+      <img src="docs/prototype/screens/00-dark.webp" alt="深色主题任务看板" width="100%" />
+      <p>自动跟随 Orca 宿主浅色与深色主题及系统配色变量；左下角常驻「任务中心」入口，实时显示进行中旋转动效与待处理计数。</p>
+    </td>
+    <td>
+      <img src="docs/prototype/screens/01.webp" alt="新建任务表单" width="100%" />
+      <p>填写任务名称、描述、工作区、Agent/模型、优先级、排期与多条验收标准，支持 <code>Ctrl+V</code> 直接粘贴图片（描述最多 9 张，每条验收标准最多 4 张），并支持勾选独立 Git Worktree 执行。</p>
+    </td>
+  </tr>
+  <tr>
+    <th>执行动态、实时节奏与详情抽屉</th>
+    <th>待处理：等你确认与退回修改</th>
+  </tr>
+  <tr>
+    <td>
+      <img src="docs/prototype/screens/04-dark.webp" alt="执行动态详情抽屉" width="100%" />
+      <p>右侧详情抽屉实时展示耗时、最近 12 分钟工具调用节奏柱图、合并后的工具操作动态流以及会话预览，支持随时停止执行或展开完整对话。</p>
+    </td>
+    <td>
+      <img src="docs/prototype/screens/05.webp" alt="待处理详情抽屉" width="100%" />
+      <p>Agent 停下时自动识别原因并归入「待处理」，卡片与详情页清晰标注「等你确认 / 等你授权 / 交付待验收 / 未报告完成」等状态，支持一键确认方案或退回修改。</p>
+    </td>
+  </tr>
+  <tr>
+    <th>看板内嵌会话窗口</th>
+    <th>Git 文件变更与增量行统计</th>
+  </tr>
+  <tr>
+    <td>
+      <img src="docs/prototype/screens/20.webp" alt="看板内嵌会话窗口" width="100%" />
+      <p>无需切离看板即可在弹窗中阅读完整 Markdown 对话与合并后的工具步骤，执行中随时插话补充要求，也可一键跳转至 Orca 原生工作区查看。</p>
+    </td>
+    <td>
+      <img src="docs/prototype/screens/26.webp" alt="文件变更统计" width="100%" />
+      <p>基于启动前记录的 Git 基线增量计算本次任务修改的文件路径与 <code>+新增 / -删除</code> 行数，自动排除启动前已有的工作区未提交改动。</p>
+    </td>
+  </tr>
+  <tr>
+    <th>列表分组视图</th>
+    <th>周时间线排期视图</th>
+  </tr>
+  <tr>
+    <td>
+      <img src="docs/prototype/screens/16.webp" alt="列表分组视图" width="100%" />
+      <p>按「待处理 → 进行中 → 未开始 → 已完成」分组表格呈现编号、标题、项目（含远程环境微标）、Agent、优先级与快捷操作按钮，适合密集排查。</p>
+    </td>
+    <td>
+      <img src="docs/prototype/screens/17.webp" alt="周时间线排期视图" width="100%" />
+      <p>在新建或编辑任务时通过区间月历设置起止排期，在周时间线视图中直观查看跨项目任务排期色条与当前时刻参考线，支持按周前后翻页。</p>
+    </td>
+  </tr>
+  <tr>
+    <th>多项目实时搜索与最近置顶</th>
+    <th>归档列表与自动归档策略</th>
+  </tr>
+  <tr>
+    <td>
+      <img src="docs/prototype/screens/38.webp" alt="多项目搜索选择器" width="100%" />
+      <p>支持按项目名称、文件夹名与在线远程环境名实时搜索与键盘导航，项目超过 6 个时自动置顶最近使用的 3 个项目，存在远程节点时按主机手风琴分组。</p>
+    </td>
+    <td>
+      <img src="docs/prototype/screens/07.webp" alt="归档列表抽屉" width="100%" />
+      <p>已完成任务默认 7 天后自动归档（可设为 3/7/30 天或关闭），归档抽屉按完成日期分组检索并随时恢复；验收、重开与归档均支持 30 秒内一键撤销。</p>
+    </td>
+  </tr>
+</table>
+
+---
+
+## 主要功能
+
+- **三种视图与拖拽流转**：提供 **看板**（四列拖拽流转：未开始 / 进行中 / 待处理 / 已完成）、**列表**（按紧急与待处理优先分组）与 **时间线**（按周甘特排期条与当前时刻线）三种视图；同时适配宽屏与窄窗口响应式布局（`< 1000px` / `< 780px` / `< 540px` 自动收紧）。
+- **多 Agent 发现与聊天会话执行**：自动通过 Orca CLI 探测本机与在线远程节点已安装的 Agent（内置识别 Codex、Claude Code、Gemini、OpenCode、Cursor、Copilot、Qwen Code、Kimi、Droid 及 Orca 报告的其他 Agent）与 Codex / Claude 模型列表；优先以 Orca 聊天会话运行并自动以 `ORC-001 任务标题` 命名标签页，不支持聊天方式时自动降级为终端执行。
+- **Git 独立工作树与冲突预警**：Git 仓库支持在新建或启动确认时一键勾选「在独立工作树中执行」，自动以任务编号（如 `orc-031`）创建隔离 Worktree 分支；若同一主机与目录已有其他任务正在运行，执行确认弹窗会主动发出并发修改冲突预警。
+- **图片附件与全屏灯箱**：任务描述（最多 9 张）与每条验收标准（最多 4 张）均支持 `Ctrl+V` 粘贴或点击选择 PNG / JPEG / WebP / GIF 图片；前端自动压缩至最长边 ≤ 2000px、体积 ≤ 1MB 并生成缩略图，执行时一并传给本机 Agent 查阅，支持点击打开大图灯箱（`← / →` 翻页）与孤儿图片定时清理。
+- **实时执行监控与文件变更基线**：监听 `agent.tool.before` / `agent.tool.after` 钩子将读写、搜索、修改、命令等操作按分钟聚合为中文动态流（保留最近 60 条）与 12 分钟工具调用节奏柱图；通过只读 Git 基线比对精确呈现本次任务的增量文件增删行数（最多 200 个文件）。
+- **左下角常驻状态栏与无感切页恢复**：在 Orca 左下角常驻「任务中心」入口、进行中旋转计数与待处理铃铛计数，支持 `Ctrl+Alt+T`（macOS 为 `Cmd+Option+T`）一键唤起；切换标签页时后台自动暂存视图、筛选、抽屉与表单未提交草稿，切回后无缝还原。
+- **验收、归档与 30 秒撤销**：验收标准支持在详情抽屉逐条勾选进度；验收通过、重新打开与移入归档操作均在底部提供 30 秒内「撤销」按钮；支持自定义完成 3 / 7 / 30 天自动归档或关闭。
+- **内置关于与 GitHub Issue 反馈**：点击标题「任务看板」右侧下拉箭头可打开「关于任务看板」「问题与建议」与「GitHub 仓库」；内置「报告问题 / 功能建议 / 使用咨询」三类反馈模板与 Markdown 预览，支持预填跳转 GitHub Issues（超长内容自动切换为一键复制引导）。
+
+---
+
+## 状态机与待处理机制
+
+每个任务按 `未开始 → 进行中 → 待处理 → 已完成 → 归档` 流转。为避免 Agent 中途停顿或报错被误判为“已完工”，插件在指令中约定明确完成标记，并将所有需要人工介入的情况细分为 **8 种待处理原因**：
+
+| 待处理原因 | 触发场景 | 看板内可直接执行的操作 |
+| --- | --- | --- |
+| **等你确认** | Agent 末段在提问、等待方案确认或触发交互式提问工具 | 确认方案、退回修改、打开会话（终端交互选择题时引导去终端回答） |
+| **等你授权** | Agent 等待宿主权限审批 | 点击「去 Orca 处理」或「去终端授权」完成审批 |
+| **交付待验收** | Agent 完成全部要求并输出完成标记，等待检查交付物 | 验收通过、退回修改、打开会话 |
+| **未报告完成** | Agent 本轮停下，但既未提问也未输出完成标记 | 继续执行、标记完成、打开会话 |
+| **执行失败** | 执行报错、命令不存在、所选模型不可用或进程意外退出 | 继续会话、重新执行 |
+| **已停止** | 用户手动停止执行，或关联会话/终端被手动关闭 | 保留已写改动，可继续会话、重新执行或标记完成 |
+| **启动未响应** | 启动或回复后超时未收到信号（默认 45 秒；新建工作树安装依赖时放宽至 10 分钟） | 提示检查 Agent 登录状态或目录授权，收到后续信号自动恢复 |
+| **会话已断开** | 重启 Orca 后 20 秒内未找回原会话 | 保留改动与历史记录，点击「继续会话」即可接续上下文 |
+
+> **权限说明**：聊天会话的审批策略沿用 Orca 自身设置。处于「完全访问」时 Agent 可直接修改文件；如需逐项确认，请在 Orca 会话输入框左下角盾牌按钮中切换为「请求批准」。
+
+---
+
+## 远程运行环境
+
+Orca Tasks 区分并适配以下两种远程场景：
+
+1. **已配对远程运行环境（Paired Orca Server）**：
+   - 自动发现已配对的远程 Orca 节点，后台执行异步短超时探活（离线节点静默过滤并冷却退避），存在远程配置时顶栏显示在线节点数与「刷新环境」按钮。
+   - 项目选择器按「本机 / 各在线远程节点」手风琴分组，切换项目时自动对齐该节点已安装的 Agent 与可用模型。
+   - 支持在远程环境直接创建任务、新建远程独立 Worktree、以聊天会话运行并在看板内实时追问或停止；会话窗口提供「定位会话」卡片，展示 `节点 › 项目 › 工作区` 与一键复制会话标签名。
+   - **已知边界**：远程工作区无法直接读取本机图片文件（表单会提前提示），且暂不支持统计文件变更行数。
+2. **本机 Orca 下的 SSH / WSL 远程工作区**：
+   - 自动降级为终端方式执行任务；因 Orca 暂不向插件推送此类主机的工具事件且路径不在本机，不展示执行动态、文件变更统计，且 Agent 无法读取本机图片。
+
+---
+
+## 安装、升级与卸载
+
+> **环境要求**：需安装 **Orca 1.4.310 或更高版本**，并已安装、登录至少一个 Agent CLI（如 `codex` 或 `claude`）；如需 Git 独立工作树与增量文件统计，需本机可用 `git`。仓库已提交预构建产物，安装无需执行 `npm install`。
+
+### 方式一：发给 Agent 自动安装（推荐）
+
+将下面这段提示发给 Orca 中的 Agent 或其他可执行本地命令的编码助手：
+
+> 请帮我安装 Orca Tasks 插件：https://github.com/dadadedahuamao/orca-tasks 。先阅读 README，将仓库克隆到本地目录后执行 `orca plugin install .`。注意不要跳过权限确认步骤——请把 Orca 输出的权限清单和带 `--approve` 的确认命令完整展示给我，由我确认后再完成最终安装。
+
+### 方式二：命令行手动安装
+
+克隆仓库并在仓库根目录执行：
 
 ```powershell
+git clone https://github.com/dadadedahuamao/orca-tasks.git
+cd orca-tasks
 orca plugin install .
 ```
 
-Orca 会列出插件需要的权限，并给出一条带 `--approve` 的命令，确认后执行它即可。如果提示找不到 `orca`，可以在 Windows 上使用完整路径 `%LOCALAPPDATA%\Programs\orca\resources\bin\orca.cmd`。
+也可直接安装精简发行目录：`orca plugin install ./release/task-center`。
 
-卸载使用 `orca plugin uninstall local.task-center`。
+执行后 Orca 会列出插件申请的 8 项权限并给出带 `--approve` 的确认命令，核对无误后执行该命令即可生效。
 
-## 使用
+- Windows 若终端提示找不到 `orca`，可使用完整路径：`%LOCALAPPDATA%\Programs\orca\resources\bin\orca.cmd`。
+- 安装后插件会自动添加一个默认隐藏的「任务中心」文件夹项目（`~/.orca/任务中心`）用于承载看板标签页，只计入侧栏底部「已隐藏的项目」。请保留该项目；若移除，再次点击左下角入口会自动重新添加。
 
-1. 点击窗口左下角的「任务中心」，或按 `Ctrl+Alt+T`（macOS 为 `Cmd+Option+T`）。旁边会显示进行中和待处理的数量。
-2. 点击「新建任务」，填写任务、工作区、Agent、模型和验收标准，选择「创建并执行」。描述和每条验收标准里都可以按 Ctrl+V 粘贴图片，执行时 Agent 会一起看到。
-3. Agent 停下来时，任务进入「待处理」，卡片上写明原因。「等你确认」是在等你答复，「未报告完成」是停下来但没说做完，「交付待验收」才表示全部做好。点开后可以确认、退回修改，或点「打开会话」直接在看板里和 Agent 对话。
-4. 检查无误后点击「验收通过」。完成 7 天后自动归档，天数可以调整。
+### 升级与卸载
 
-| 创建任务 | 查看执行动态 |
+- **升级**：拉取最新代码（`git pull`）后重新执行 `orca plugin install .` 覆盖安装，任务数据与设置自动保留。
+- **卸载**：
+  ```powershell
+  orca plugin uninstall local.task-center
+  ```
+
+---
+
+## 配置、快捷键与数据说明
+
+<details>
+<summary><strong>展开查看设置项、快捷键、权限清单、环境变量与本机存储路径</strong></summary>
+
+### 内置设置
+
+| 配置项 | 默认值 | 说明 |
+| --- | --- | --- |
+| 自动归档周期 (`autoArchiveDays`) | `完成 7 天后` | 在归档抽屉「设置」中切换：完成 `3 天` / `7 天` / `30 天` 后自动归档，或 `从不自动归档`（`0`） |
+
+### 快捷键一览
+
+| 快捷键 | 作用域 | 说明 |
+| --- | --- | --- |
+| `Ctrl+Alt+T`（macOS：`Cmd+Option+T`） | Orca 全局 | 打开或切回任务看板标签页 |
+| `/` | 看板内 | 聚焦顶部任务搜索框 |
+| `N` | 看板内 | 快速打开「新建任务」弹窗 |
+| `Esc` | 看板内 | 清空并失焦搜索框，或逐层关闭最上层浮层 / 抽屉 / 弹窗 / 灯箱 |
+| `Ctrl+V`（macOS：`Cmd+V`） | 新建/编辑弹窗 | 在任务描述或验收标准中粘贴图片附件 |
+| `Enter` / `Shift+Enter` | 看板内会话弹窗 | 发送回复 / 换行 |
+| `←` / `→` | 图片大图灯箱 | 切换上一张 / 下一张图片 |
+| `↑` / `↓` / `Enter` | 项目选择器与菜单 | 键盘上下移动并确认选择 |
+
+### 权限声明（`orca-plugin.json`）
+
+| 权限 | 用途 |
 | --- | --- |
-| ![创建任务](docs/prototype/screens/01.webp) | ![执行动态](docs/prototype/screens/04.webp) |
+| `workspace:read` | 读取项目、工作区列表与当前聚焦上下文 |
+| `workspace:write` | 维护隐藏的「任务中心」承载项目、打开工作区与看板标签页 |
+| `workspace:create` | 为任务创建独立的 Git Worktree 工作区 |
+| `agent:read` | 查询正在运行的 Agent 会话列表与状态 |
+| `agent:launch` | 启动或恢复 Agent 终端会话 |
+| `terminal:read` | 读取终端列表与输出快照，用于状态对账与错误检出 |
+| `terminal:send` | 向终端会话发送回复内容或停止终端 |
+| `storage:own` | 在 Orca 插件私有存储中保存任务、归档分块与设置 |
 
-几点说明：
+*(注：插件刻意不申请系统通知权限，避免与 Orca 原生 Agent 完成提醒重复打扰。)*
 
-- Orca 需要一个项目来承载看板标签页，所以安装后会添加「任务中心」项目，对应文件夹 `~/.orca/任务中心`，里面只有一个占位文件。它默认隐藏，只计入侧栏底部的「已隐藏的项目」。请保留它；移除后再点左下角入口会重新添加。
-- Agent 以 Orca 聊天会话运行，电脑上不支持聊天方式时改用终端。Agent 请求授权时，点击「去 Orca 处理」到会话里确认。
-- 会话的权限沿用 Orca 的设置。权限为「完全访问」时，Agent 不经询问就能改动工作区以外的文件；需要逐项确认的任务，请在 Orca 会话输入框左下角的盾牌按钮里改为「请求批准」。
-- 「在 Orca 中查看」会打开任务所在的工作区。多个任务共用一个工作区时，Orca 停在上次使用的标签，请按标签上的任务编号切换。
-- 任务数据保存在 Orca 的插件存储里，只在本机。
-- 重启 Orca 后，执行到一半的任务会显示「会话已断开」，点击「继续会话」即可接着做。
-- SSH 与 WSL 工作区可以执行任务，但没有执行动态和文件变更统计，因为 Orca 暂不提供这些主机的工具事件。
+### 环境变量与本机文件路径
 
-## 开发
+| 名称 / 路径 | 说明 |
+| --- | --- |
+| `CODEX_HOME`（可选） | 定位本机 Codex 配置文件 `$CODEX_HOME/config.toml`（默认 `~/.codex/config.toml`），用于检查默认模型是否在可用列表内 |
+| Orca 插件存储 (`storage:own`) | 仅存本机，按 `meta`、`task:<id>` 与 150KB 归档分块 `arc:<n>` 组织；检测到更高版本数据时自动进入只读保护模式 |
+| `~/.orca/任务中心/任务看板` | 承载看板自定义编辑器标签页的默认隐藏文件夹与占位文件 |
+| `~/.orca/task-images/<scope>/` | 任务描述与验收标准图片原图及 240px WebP 缩略图存储目录（按存储 scope 隔离，支持自动清理） |
+
+</details>
+
+---
+
+## 开发与测试
+
+开发环境需要 **Node.js 20+**（运行内置 TypeScript 测试建议使用 Node.js 22+）：
 
 ```powershell
 npm install
@@ -48,22 +253,48 @@ npm run check
 
 | 命令 | 作用 |
 | --- | --- |
-| `npm run check` | 类型检查、单元测试，并生成安装包 `release/task-center` |
-| `npm run build` | 只更新 `dist` |
-| `npm run demo` | 生成 `.demo/index.html`，用演示数据在浏览器里查看界面 |
-| `orca plugin dev load .` | 以开发模式加载，`dist` 变化后自动重载 |
+| `npm run check` | TypeScript 类型检查、运行全部 8 组 79 项单元测试，并打包精简发行目录 `release/task-center/` |
+| `npm run build` | 使用 esbuild 打包前端与后台到 `dist/`（复用 `docs/prototype/assets/` 中的唯一样式与字体源） |
+| `npm run pack` | 构建并生成只含运行产物的 `release/task-center/` 安装包 |
+| `npm run demo` | 生成 `.demo/index.html` 演示版界面，使用模拟数据直接在浏览器预览与交互 |
+| `npm run typecheck` | 运行 `tsc --noEmit` 全量类型检查 |
+| `npm test` | 运行单元与后台集成测试（`node --test --experimental-strip-types "test/*.test.ts"`） |
+| `orca plugin dev load .` | 以开发模式加载当前仓库，`dist/` 变更后自动重载 |
 
-样式、图标和字体只在 `docs/prototype/assets` 维护，原型与插件共用。
+### 文档与设计资源
 
-- [开发方案](docs/development-plan.md)：能力取舍、状态机、接口和验收记录
-- [设计说明](docs/design.md)：布局决定与逐图索引
-- [交互原型](docs/prototype/Orca-Tasks.html)、[全部效果图](docs/prototype/index.html)
+- [开发方案](docs/development-plan.md)：宿主能力实测结论、状态机、后台接口与验收记录
+- [设计说明](docs/design.md)：布局决策、视觉规范与全部界面逐图索引
+- [交互原型](docs/prototype/Orca-Tasks.html) | [47 屏效果图总览](docs/prototype/index.html)
+- 第三方开源组件：Preact（MIT）、htm（Apache-2.0，仅原型使用）、Lucide（ISC）、Geist（OFL-1.1），完整许可文本随构建产物附带于 `dist/editor/LICENSES.txt`。
 
-第三方组件：Preact（MIT）、htm（Apache-2.0）、Lucide（ISC）、Geist（OFL-1.1）。许可文本随文件附带。
+---
 
-## 许可协议
+## 更新日志
 
-本项目采用 **All Rights Reserved（保留所有权利 / 源码可见）** 许可，详见 [LICENSE](LICENSE)。
+### v1.0.0
 
-- **允许**：个人非商业目的查看源码，以及按原样下载、安装和使用官方未修改版本。
-- **禁止**：未经作者事先书面授权，禁止任何形式的修改、二次开发、衍生作品制作、再分发及商业使用。
+**核心发布**
+- **完整任务流与三视图**：交付四列拖拽看板、列表分组视图、周时间线视图、任务详情抽屉、归档/自动归档、30 秒撤销、浅色/深色主题与窄窗口响应式适配。
+- **聊天会话与常驻入口**：任务默认通过 Orca 聊天会话执行并自动命名标签页（不支持时降级终端），左下角常驻状态栏实时显示进行中动效与待处理计数。
+- **精细化待处理与图片附件**：支持任务描述与验收标准粘贴/上传图片和大图灯箱；引入完成标记严格区分「等你确认」「未报告完成」「交付待验收」。
+- **已配对远程运行环境**：新增远程 Orca Server 节点发现、异步探活、手风琴项目分组、远程 Worktree 执行与看板内定位会话，并修复启用远程环境时任务中心无法打开的问题。
+- **多项目检索与反馈闭环**：项目选择器支持按名称/目录/环境名实时搜索及最近 3 项置顶；标题下拉菜单集成「关于任务看板」「问题与建议（GitHub Issue 预填与超长复制）」与仓库入口。
+- **测试覆盖**：完成 8 个测试套件共 79 项单元与后台集成测试。
+
+---
+
+## 同系列插件
+
+- **[Orca Tasks](https://github.com/dadadedahuamao/orca-tasks)**：面向 Orca 桌面端的跨项目任务看板（当前项目）
+- **[Codex Tasks](https://github.com/dadadedahuamao/codex-tasks)**：面向 OpenAI Codex 桌面端的 MCP App 与本地 Web 任务看板
+- **[Agy Tasks](https://github.com/dadadedahuamao/agy-tasks)**：面向 Antigravity 客户端与 `agy` 命令行的双端任务看板
+
+---
+
+## 许可协议与链接
+
+- **许可协议**：本项目采用 **All Rights Reserved（保留所有权利 / 源码可见）** 协议，非开源软件，详见 [LICENSE](LICENSE)。
+  - **允许**：个人非商业目的查看源码，以及按原样下载、安装和使用官方未修改版本。
+  - **禁止**：未经作者事先书面授权，禁止任何形式的修改、二次开发、衍生作品制作、再分发及商业使用。
+- **问题反馈**：[GitHub Issues](https://github.com/dadadedahuamao/orca-tasks/issues)（也可在插件顶栏「任务看板 ⌄ -> 问题与建议」直接预填提交）
