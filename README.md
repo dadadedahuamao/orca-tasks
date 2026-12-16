@@ -60,3 +60,10 @@ npm run check
 - [交互原型](docs/prototype/Orca-Tasks.html)、[全部效果图](docs/prototype/index.html)
 
 第三方组件：Preact（MIT）、htm（Apache-2.0）、Lucide（ISC）、Geist（OFL-1.1）。许可文本随文件附带。
+
+## 许可协议
+
+本项目采用 **All Rights Reserved（保留所有权利 / 源码可见）** 许可，详见 [LICENSE](LICENSE)。
+
+- **允许**：个人非商业目的查看源码，以及按原样下载、安装和使用官方未修改版本。
+- **禁止**：未经作者事先书面授权，禁止任何形式的修改、二次开发、衍生作品制作、再分发及商业使用。

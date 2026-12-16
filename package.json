@@ -2,6 +2,7 @@
   "name": "orca-task-center",
   "version": "0.1.0",
   "private": true,
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "description": "Orca 桌面端的跨项目任务看板",
   "scripts": {
