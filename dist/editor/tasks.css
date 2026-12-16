@@ -2279,3 +2279,89 @@
   transition: none !important;
   caret-color: transparent !important;
 }
+
+/* 项目选择 */
+.ot .pop.proj {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+.ot .psearch {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 42px;
+  padding: 0 8px 0 14px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-3);
+}
+.ot .psearch input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--ink);
+}
+.ot .psearch .num {
+  font-size: 12px;
+}
+.ot .plist {
+  overflow: auto;
+  padding: 5px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-2) transparent;
+}
+.ot .plist .mh:not(:first-child) {
+  margin-top: 5px;
+  padding-top: 9px;
+  border-top: 1px solid var(--line);
+}
+.ot .plist .mi:hover {
+  background: none;
+}
+.ot .plist .mi.on {
+  background: var(--hover);
+}
+.ot .plist .nm {
+  flex: none;
+  max-width: 62%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ot .plist .dir {
+  flex: 1;
+  text-align: right;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.ot .plist .tick {
+  flex: none;
+  width: 14px;
+  margin: 0;
+  display: grid;
+}
+.ot .plist mark {
+  background: none;
+  color: var(--run);
+  font-weight: 600;
+}
+.ot .pnone {
+  padding: 30px 16px 32px;
+  text-align: center;
+}
+.ot .pnone span {
+  display: block;
+  margin-top: 4px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.ot .plist.more {
+  -webkit-mask-image: linear-gradient(#000 calc(100% - 44px), rgba(0, 0, 0, 0.12));
+  mask-image: linear-gradient(#000 calc(100% - 44px), rgba(0, 0, 0, 0.12));
+}

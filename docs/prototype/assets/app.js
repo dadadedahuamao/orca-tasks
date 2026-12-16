@@ -4,7 +4,7 @@ const { html, render, useState, useEffect, useLayoutEffect, useRef } = htmPreact
 const D = window.DEMO
 const {
   params, FROZEN, now, DAY, STATUS, STATUS_IDS, PRIORITY, REASON, FEED_ICON, pad, code, dayKey, keyDay, addDays, monday, md, range, hm, span, ago,
-  Icon, Status, Chip, Prio, AgentMark, Spark, Elapsed, Check, Hit, useSurface, Modal, Pop, MI, Portal, Picker, rectOf, PIC_MAX, pasted, upload, Pics, PicButton
+  Icon, Status, Chip, Prio, AgentMark, Spark, Elapsed, Check, Hit, useSurface, Modal, Pop, MI, Portal, Picker, ProjectPicker, rectOf, PIC_MAX, pasted, upload, Pics, PicButton
 } = window.OT
 
 /* ---------- 业务查询 ---------- */
@@ -388,9 +388,9 @@ function TaskForm({ t, init, scene, x }) {
       <${Pics} list=${v.images} busy=${busy.desc} onRemove=${(id) => pics('desc', (l) => l.filter((o) => o !== id))}>
         ${v.images?.length || busy.desc
           ? (v.images?.length || 0) + (busy.desc || 0) < PIC_MAX.desc && html`<${PicButton} cls="pic add" label="添加图片" onFiles=${(l) => attach('desc', l, v.images)} />`
-          : html`<${PicButton} cls="btn ghost sm" label="添加图片" onFiles=${(l) => attach('desc', l, v.images)}>添加图片<//><span class="dim">截图可以直接粘贴</span>`}<//></div></div>
+          : html`<${PicButton} cls="btn ghost sm" label="添加图片" onFiles=${(l) => attach('desc', l, v.images)}>添加图片<//>`}<//></div></div>
     <div class="g2">
-      <div class="fld"><span class="lb">项目</span><${Picker} label="项目" disabled=${locked} value=${v.projectId} onChange=${(id) => up({ projectId: id, workspaceId: wsIn(id) })} options=${D.projects.map((p) => ({ ...p, icon: 'folder' }))} /></div>
+      <div class="fld"><span class="lb">项目</span><${ProjectPicker} disabled=${locked} value=${v.projectId} onChange=${(id) => up({ projectId: id, workspaceId: wsIn(id) })} /></div>
       <div class="fld"><span class="lb">工作区</span><${Picker} label="工作区" disabled=${locked} value=${v.workspaceId} onChange=${(id) => up({ workspaceId: id })} options=${wsOpts} /></div>
       <div class="fld"><span class="lb">Agent</span><${Picker} label="Agent" disabled=${locked} value=${choiceOf(v)} onChange=${(id) => up(choose(id))} options=${agentChoices()} /></div>
       <div class="fld"><span class="lb">优先级</span><${Picker} label="优先级" value=${v.priority} onChange=${(id) => up({ priority: id })} options=${Object.entries(PRIORITY).map(([id, name]) => ({ id, name, mark: html`<${Prio} p=${id} />` }))} /></div>
@@ -559,7 +559,7 @@ function QuickPop({ p, x }) {
       set({ ...v, title: e.target.value })
     }} onKeyDown=${(e) => e.key === 'Enter' && !e.isComposing && go()} />
     <div style="display:grid;gap:8px;margin:8px 0 12px">
-      <${Picker} label="项目" value=${v.projectId} onChange=${(projectId) => set({ ...v, projectId })} options=${D.projects.map((o) => ({ ...o, icon: 'folder' }))} />
+      <${ProjectPicker} value=${v.projectId} onChange=${(projectId) => set({ ...v, projectId })} />
       <${Picker} label="Agent" value=${choiceOf(v)} onChange=${(id) => set({ ...v, ...choose(id) })} options=${agentChoices()} /></div>
     <div style="display:flex;gap:8px"><button class="btn ghost" style="padding:0 8px" onClick=${() => x.modal({ type: 'new', init: full() })}>完整表单</button><span class="grow"></span><button class="btn primary" onClick=${go}>创建任务</button></div></div><//>`
 }
@@ -899,8 +899,20 @@ function playScene(s, c) {
       setTimeout(() => c.root.querySelector('.drawer .pic button').click(), 60)
     },
     '36': () => c.setModal({ type: 'about' }),
+    '37': () => choose(),
+    '38': () => choose('mbm'),
     '33': () => c.x.accept(D.tasks.find((t) => t.id === 't30')),
     '27': () => c.setModal({ type: 'new', scene: 'schedule', init: { ...draft, start: '2026-01-15', due: '2026-01-18' } })
+  }
+  const choose = (q) => {
+    c.setModal({ type: 'new', init: draft })
+    setTimeout(() => c.root.querySelector('.modal [aria-label=项目]').click(), 60)
+    if (q)
+      setTimeout(() => {
+        const el = c.root.querySelector('.psearch input')
+        el.value = q
+        el.dispatchEvent(new Event('input', { bubbles: true }))
+      }, 120)
   }
   if (go[s]) go[s]()
 }

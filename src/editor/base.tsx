@@ -3,8 +3,8 @@ import type { ComponentChildren, JSX, RefObject } from 'preact'
 import { createPortal } from 'preact/compat'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import ICONS from 'virtual:icons'
-import type { FeedKind, Priority, Reason, Status as S } from '../shared/types.ts'
-import { clock } from '../shared/util.ts'
+import type { FeedKind, Priority, Project, Reason, Status as S } from '../shared/types.ts'
+import { clock, findProjects } from '../shared/util.ts'
 import { db, env } from './env.ts'
 
 export const STATUS: Record<S, string> = { todo: '未开始', running: '进行中', pending: '待处理', done: '已完成' }
@@ -290,6 +290,156 @@ export function Picker<T extends string | number>({ value, options, onChange, la
     </>
   )
 }
+/** 项目超过这个数量时，把最近用过的单独列在前面 */
+const LIMIT = 6
+const Found = ({ s, k }: { s: string; k: string }) => {
+  const i = k ? s.toLowerCase().indexOf(k) : -1
+  return i < 0 ? (
+    <>{s}</>
+  ) : (
+    <>
+      {s.slice(0, i)}
+      <mark>{s.slice(i, i + k.length)}</mark>
+      {s.slice(i + k.length)}
+    </>
+  )
+}
+function ProjectList({ anchor, value, list, onPick, onClose }: { anchor: Anchor; value: string; list: Project[]; onPick: (id: string) => void; onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const box = useRef<HTMLDivElement>(null)
+  const input = useRef<HTMLInputElement>(null)
+  const [q, setQ] = useState('')
+  const [at, setAt] = useState(-1)
+  const [more, setMore] = useState(false)
+  const [pos, setPos] = useState<JSX.CSSProperties>({ opacity: 0 })
+  const k = q.trim().toLowerCase()
+  const recent = list.length > LIMIT && !k ? db.recent.flatMap((id) => list.find((p) => p.id === id) ?? []).slice(0, 3) : []
+  const rows = [...recent, ...(k ? findProjects(list, k) : list).filter((p) => !recent.includes(p))]
+  useSurface(ref, onClose)
+  // 始终贴着选择框展开，不遮住它。朝上展开时高度固定，输入时搜索框才不会移动
+  useLayoutEffect(() => {
+    const r = ref.current!.closest('.ot')!.getBoundingClientRect()
+    const w = Math.min(Math.max(anchor.width ?? 0, 360), r.width - 16)
+    const h = Math.min(ref.current!.offsetHeight, 368)
+    const below = r.bottom - anchor.bottom - 14
+    const above = anchor.top - r.top - 14
+    const down = below >= Math.min(h, 260) || below >= above
+    setPos({
+      left: Math.min(Math.max(8, anchor.left - r.left), r.width - w - 8) + 'px',
+      width: w + 'px',
+      opacity: 1,
+      ...(down ? { top: anchor.bottom - r.top + 6 + 'px', maxHeight: Math.min(368, below) + 'px' } : { bottom: r.bottom - anchor.top + 6 + 'px', height: Math.min(h, above) + 'px' })
+    })
+  }, [])
+  const measure = () => {
+    const b = box.current!
+    setMore(b.scrollTop + b.clientHeight < b.scrollHeight - 4)
+  }
+  useLayoutEffect(measure, [q, pos])
+  const search = (s: string) => {
+    setQ(s)
+    setAt(s.trim() ? 0 : -1)
+    box.current!.scrollTop = 0
+  }
+  const key = (e: KeyboardEvent) => {
+    if (e.isComposing || (e.target as HTMLElement).tagName === 'BUTTON') return
+    const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
+    if (step) {
+      e.preventDefault()
+      if (!rows.length) return
+      const i = at < 0 ? (step > 0 ? 0 : rows.length - 1) : (at + step + rows.length) % rows.length
+      setAt(i)
+      box.current!.querySelectorAll('.mi')[i]!.scrollIntoView({ block: 'nearest' })
+    } else if (e.key === 'Enter') {
+      e.preventDefault()
+      if (rows[at]) onPick(rows[at].id)
+    } else if (e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.metaKey && !e.altKey) input.current!.focus()
+  }
+  const row = (p: Project, i: number) => (
+    <button key={p.id} id={'proj-' + i} type="button" class={'mi' + (i === at ? ' on' : '')} role="option" aria-selected={p.id === value} tabIndex={-1} onMouseMove={() => i !== at && setAt(i)} onClick={() => onPick(p.id)}>
+      <Icon n="folder" />
+      <span class="nm">
+        <Found s={p.name} k={k} />
+      </span>
+      <span class="dir trunc">{p.dir && p.dir !== p.name && <Found s={p.dir} k={p.name.toLowerCase().includes(k) ? '' : k} />}</span>
+      <span class="tick">{p.id === value && <Icon n="check" s />}</span>
+    </button>
+  )
+  const active = at < 0 ? undefined : 'proj-' + at
+  return (
+    <div class="layer" style={{ zIndex: 30 }}>
+      <div class="scrim clear" onClick={onClose} />
+      <div class="pop proj" ref={ref} tabIndex={-1} role="dialog" aria-label="选择项目" aria-activedescendant={active} style={pos} onKeyDown={key}>
+        <div class="psearch">
+          <Icon n="search" />
+          <input ref={input} placeholder="搜索项目或文件夹名" aria-label="搜索项目" aria-activedescendant={active} value={q} onInput={(e) => search(e.currentTarget.value)} />
+          {q && (
+            <>
+              <span class="num">{rows.length} 个</span>
+              <button
+                type="button"
+                class="ib sm"
+                aria-label="清空"
+                onClick={() => {
+                  search('')
+                  input.current!.focus()
+                }}
+              >
+                <Icon n="x" s />
+              </button>
+            </>
+          )}
+        </div>
+        <div class={'plist' + (more ? ' more' : '')} ref={box} role="listbox" aria-label="项目" onScroll={measure}>
+          {recent.length > 0 && <div class="mh">最近使用</div>}
+          {recent.map(row)}
+          {recent.length > 0 && <div class="mh">全部项目</div>}
+          {rows.slice(recent.length).map((p, i) => row(p, i + recent.length))}
+          {!rows.length && (
+            <div class="pnone">
+              没有找到「{q.trim()}」<span>可以换个关键词，或先在 Orca 中添加这个项目</span>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+/** 选择项目，可按名称或文件夹名搜索 */
+export function ProjectPicker({ value, onChange, list = db.projects, disabled }: { value: string; onChange: (id: string) => void; list?: Project[]; disabled?: boolean }) {
+  const [a, setA] = useState<Anchor | null>(null)
+  const cur = list.find((p) => p.id === value)
+  return (
+    <>
+      <button type="button" class="pick" disabled={disabled} aria-haspopup="dialog" aria-expanded={!!a} aria-label="项目" onClick={(e) => setA(rectOf(e))}>
+        {cur ? (
+          <>
+            <Icon n="folder" s />
+            <span class="trunc">{cur.name}</span>
+          </>
+        ) : (
+          <span class="dim">请选择</span>
+        )}
+        <Icon n="chevron-down" s />
+      </button>
+      {a && (
+        <Portal>
+          <ProjectList
+            anchor={a}
+            value={value}
+            list={list}
+            onClose={() => setA(null)}
+            onPick={(id) => {
+              setA(null)
+              onChange(id)
+            }}
+          />
+        </Portal>
+      )}
+    </>
+  )
+}
+
 export const agentOptions = (): Option<string>[] =>
   db.agents.map((a) => ({ id: a.id, name: a.name, sub: a.installed ? '' : '未安装', mark: <AgentMark id={a.id} name={a.name} /> }))
 /** 表单里连同模型一起选择。only 用于已开始的任务，只能换模型 */
@@ -307,4 +457,3 @@ export const choose = (id: string) => {
   const [agent, model] = id.split('@') as [string, string?]
   return { agent, model }
 }
-export const projectOptions = (): Option<string>[] => db.projects.map((p) => ({ id: p.id, name: p.name, icon: 'folder' }))

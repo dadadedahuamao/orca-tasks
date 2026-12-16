@@ -27,7 +27,7 @@
 
 ## 从创建到归档
 
-1. **明确范围。** 在「新建任务」填写任务、项目、工作区、Agent 和验收标准。可按需排期、使用独立工作树。「仅创建」先进入未开始列。「创建并执行」表达立即启动意图。
+1. **明确范围。** 在「新建任务」填写任务、项目、工作区、Agent 和验收标准。可按需排期、使用独立工作树。「仅创建」先进入未开始列。「创建并执行」表达立即启动意图。选择项目时可按项目名或文件夹名搜索，项目超过 6 个时还会把最近用过的 3 个排在最前。
 2. **核对执行目标。** 已有任务点击「执行」后展示项目、工作区和 Agent。实际接入时应核对工作区是否可用，缺失时提示重选，防止在错误目录启动。启动成功后记录任务与会话的关联，避免重复点击造成多次启动。
 3. **跟踪运行。** 在详情里查看当前步骤、会话内容和变更文件，也可以打开会话窗口随时补充要求。停止执行只中断当前工作，已经写入的改动仍需检查。
 4. **处理人工决策。** 展示阻塞原因和当前方案，允许确认或附修改意见退回。「确认方案」只确认所展示的范围，不自动扩大执行权限。
@@ -53,14 +53,14 @@
 - 剪贴板同时有文字和图片时（例如从表格复制）粘贴文字。
 - 处理中先显示同样大小的占位，这时不能提交。悬停缩略图出现移除按钮，点击查看大图，左右方向键翻页，Esc 返回表单。
 
-## 37 个界面与入口
+## 39 个界面与入口
 
 下表可在 GitHub 上逐张打开。编号对应 `prototype/screens/` 中的文件名。
 
 | 从哪里进入 | 效果图 |
 | --- | --- |
 | 左下角「任务中心」、顶部视图切换 | [00 看板](prototype/screens/00.webp) · [16 列表](prototype/screens/16.webp) · [17 时间线](prototype/screens/17.webp) |
-| 右上角新建、列标题加号、表单内排期 | [01 新建任务](prototype/screens/01.webp) · [02 快速新建](prototype/screens/02.webp) · [27 设置排期](prototype/screens/27.webp) |
+| 右上角新建、列标题加号、表单内排期 | [01 新建任务](prototype/screens/01.webp) · [02 快速新建](prototype/screens/02.webp) · [37 选择项目](prototype/screens/37.webp) · [38 搜索项目](prototype/screens/38.webp) · [27 设置排期](prototype/screens/27.webp) |
 | 未开始卡片、执行按钮 | [18 未开始详情](prototype/screens/18.webp) · [03 执行确认](prototype/screens/03.webp) |
 | 进行中卡片、详情页签与底部操作 | [04 执行动态](prototype/screens/04.webp) · [19 任务说明](prototype/screens/19.webp) · [35 查看图片](prototype/screens/35.webp) · [26 文件变更](prototype/screens/26.webp) · [20 会话窗口](prototype/screens/20.webp) · [21 停止执行](prototype/screens/21.webp) |
 | 待处理卡片、退回修改 | [05 等待确认](prototype/screens/05.webp) · [22 退回修改](prototype/screens/22.webp) |

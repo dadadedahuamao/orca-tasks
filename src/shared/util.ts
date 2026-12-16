@@ -51,3 +51,17 @@ export const spark = (calls: [number, number][], now: number) => {
 }
 /** 去掉常见的 Markdown 标记，用于简短展示 */
 export const plain = (s: string) => s.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/^#+\s+/gm, '').replace(/\*\*|`/g, '')
+
+/** 最近创建过任务的项目，新的在前 */
+export const recentProjects = (tasks: { projectId: string; createdAt: number }[]) => [
+  ...new Set([...tasks].sort((a, b) => b.createdAt - a.createdAt).map((t) => t.projectId))
+]
+/** 按名称和文件夹名查找，依次为名称开头、名称包含、文件夹名包含 */
+export const findProjects = <T extends { name: string; dir?: string }>(list: T[], q: string) => {
+  const k = q.trim().toLowerCase()
+  const rank = (p: T) => {
+    const i = p.name.toLowerCase().indexOf(k)
+    return i === 0 ? 0 : i > 0 ? 1 : p.dir?.toLowerCase().includes(k) ? 2 : 3
+  }
+  return [0, 1, 2].flatMap((n) => list.filter((p) => rank(p) === n))
+}

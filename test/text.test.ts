@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
-import { ago, clock, range, spark } from '../src/shared/util.ts'
+import { ago, clock, findProjects, range, recentProjects, spark } from '../src/shared/util.ts'
 import type { Run } from '../src/shared/types.ts'
 import { addActivity, describe, editedFiles } from '../src/worker/activity.ts'
 import * as git from '../src/worker/git.ts'
@@ -90,4 +90,22 @@ test('识别回复末尾的完成标记', () => {
   assert.ok(splitMark('改了两处。\n「任务已完成」。').done)
   assert.ok(!splitMark('任务已完成一半，还差测试。').done)
   assert.ok(!splitMark('任务已完成\n\na\nb\nc').done)
+})
+
+test('按名称和文件夹名查找项目，名称开头的排在前面', () => {
+  const list = [
+    { name: '旧版 MBM', dir: 'legacy' },
+    { name: '知识库', dir: 'mbm-kb' },
+    { name: 'MBM 运维', dir: 'ops' },
+    { name: '官网' }
+  ]
+  const names = (q: string) => findProjects(list, q).map((p) => p.name)
+  assert.deepEqual(names(' mbm '), ['MBM 运维', '旧版 MBM', '知识库'])
+  assert.deepEqual(names('legacy'), ['旧版 MBM'])
+  assert.deepEqual(names('财务'), [])
+})
+
+test('最近用过的项目按任务创建时间排序并去重', () => {
+  const t = (projectId: string, createdAt: number) => ({ projectId, createdAt })
+  assert.deepEqual(recentProjects([t('a', 1), t('b', 3), t('a', 5), t('c', 2)]), ['a', 'b', 'c'])
 })

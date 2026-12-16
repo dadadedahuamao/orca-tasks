@@ -297,3 +297,8 @@ test('默认选中最近一次任务的工作区', async () => {
   x.s.onFocus('w1')
   assert.equal((await x.s.snapshot()).prefer.workspaceId, 'w1')
 })
+
+test('项目带上所在文件夹的名称', async () => {
+  const x = await setup()
+  assert.deepEqual(x.s.projects.map((p) => p.dir), ['app', 'docs'])
+})

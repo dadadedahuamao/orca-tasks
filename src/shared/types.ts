@@ -105,7 +105,8 @@ export interface TaskDetail {
   result?: string
 }
 
-export interface Project { id: string; name: string; git: boolean; local: boolean }
+/** dir 是项目所在文件夹的名称 */
+export interface Project { id: string; name: string; git: boolean; local: boolean; dir?: string }
 export interface Workspace { id: string; projectId: string; name: string; branch: string; path: string; local: boolean }
 export interface Model { id: string; name: string }
 export interface Agent {

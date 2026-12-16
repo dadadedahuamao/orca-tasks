@@ -8,7 +8,8 @@ export interface Api {
 /** 演示模式会替换时间并冻结刷新，用于逐屏比对 */
 export const env = { now: () => Date.now(), frozen: false }
 
-export const db: Meta & Pick<Snapshot, 'prefer'> = { projects: [], workspaces: [], agents: [], settings: { autoArchiveDays: 7 }, prefer: {} }
+/** recent 是最近用过的项目编号 */
+export const db: Meta & Pick<Snapshot, 'prefer'> & { recent: string[] } = { projects: [], workspaces: [], agents: [], settings: { autoArchiveDays: 7 }, prefer: {}, recent: [] }
 
 export const projectName = (t: TaskView) => db.projects.find((p) => p.id === t.projectId)?.name ?? t.projectName
 export const wsOf = (t: TaskView) => db.workspaces.find((w) => w.id === t.workspaceId)
