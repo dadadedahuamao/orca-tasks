@@ -163,7 +163,7 @@ function play(c: Stage) {
     '07': () => c.setDrawer('archive'),
     '36': () => c.setModal({ type: 'about' }),
     '37': () => choose(),
-    '38': () => choose('mbm'),
+    '38': () => choose('星海'),
     '08': () => both('archive', { type: 'policy' }),
     '09': () => c.setPop({ type: 'project', anchor: at('[data-k=project]') }),
     '10': () => c.setPop({ type: 'agent', anchor: at('[data-k=agent]') }),

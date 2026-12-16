@@ -3,23 +3,23 @@
   const at = (d, h, m, s = 0) => new Date(2026, 0, d, h, m, s).getTime()
   const day = (d) => `2026-01-${String(d).padStart(2, '0')}`
   const projects = [
-    { id: 'platform', name: 'MBM 智能体管理平台', dir: 'mbm-platform' },
-    { id: 'pipeline', name: 'MBM 流水线智能体', dir: 'mbm-pipeline' },
-    { id: 'ops', name: 'MBM 运维智能体', dir: 'mbm-ops' },
-    { id: 'kb', name: 'MBM 知识库智能体', dir: 'mbm-kb' }
+    { id: 'platform', name: '星海商城', dir: 'star-platform' },
+    { id: 'pipeline', name: '订单服务', dir: 'star-pipeline' },
+    { id: 'ops', name: '运营中心', dir: 'star-ops' },
+    { id: 'kb', name: '帮助中心', dir: 'star-kb' }
   ]
   const workspaces = [
-    { id: 'w1', projectId: 'platform', name: '主工作树', branch: 'main', path: 'D:\\work\\mbm-platform' },
-    { id: 'w2', projectId: 'pipeline', name: '主工作树', branch: 'main', path: 'D:\\work\\mbm-pipeline' },
-    { id: 'w3', projectId: 'ops', name: '日志查询优化', branch: 'feat/agent-log', path: 'D:\\work\\mbm-ops-agent-log' },
-    { id: 'w4', projectId: 'ops', name: '主工作树', branch: 'main', path: 'D:\\work\\mbm-ops' },
-    { id: 'w5', projectId: 'pipeline', name: '分页修复', branch: 'fix/order-page', path: 'D:\\work\\mbm-pipeline-order-page' },
-    { id: 'w6', projectId: 'platform', name: '缓存重构', branch: 'refactor/cache', path: 'D:\\work\\mbm-platform-cache' },
-    { id: 'w7', projectId: 'kb', name: '主工作树', branch: 'main', path: 'D:\\work\\mbm-kb' }
+    { id: 'w1', projectId: 'platform', name: '主工作树', branch: 'main', path: 'D:\\work\\star-platform' },
+    { id: 'w2', projectId: 'pipeline', name: '主工作树', branch: 'main', path: 'D:\\work\\star-pipeline' },
+    { id: 'w3', projectId: 'ops', name: '日志查询优化', branch: 'feat/agent-log', path: 'D:\\work\\star-ops-agent-log' },
+    { id: 'w4', projectId: 'ops', name: '主工作树', branch: 'main', path: 'D:\\work\\star-ops' },
+    { id: 'w5', projectId: 'pipeline', name: '分页修复', branch: 'fix/order-page', path: 'D:\\work\\star-pipeline-order-page' },
+    { id: 'w6', projectId: 'platform', name: '缓存重构', branch: 'refactor/cache', path: 'D:\\work\\star-platform-cache' },
+    { id: 'w7', projectId: 'kb', name: '主工作树', branch: 'main', path: 'D:\\work\\star-kb' }
   ]
   // 项目很多时的选择效果
   if (['37', '38'].includes(new URLSearchParams(location.search).get('s')))
-    [['MBM 工具集智能体', 'mbm-tools'], ['MBM 监控智能体', 'mbm-monitor'], ['订单中心', 'order-center'], ['数据看板', 'data-board'], ['移动端', 'mobile-app'], ['公共组件', 'common-ui'], ['官网', 'website'], ['部署脚本', 'deploy'], ['orca-tasks', 'orca-tasks'], ['codex-notes', 'codex-notes']].forEach(([name, dir]) => {
+    [['星海工具集', 'star-tools'], ['星海监控台', 'star-monitor'], ['订单中心', 'order-center'], ['数据看板', 'data-board'], ['移动端', 'mobile-app'], ['公共组件', 'common-ui'], ['官网', 'website'], ['部署脚本', 'deploy'], ['图像处理', 'image-tools'], ['笔记服务', 'notes-api']].forEach(([name, dir]) => {
       projects.push({ id: dir, name, dir })
       workspaces.push({ id: 'w-' + dir, projectId: dir, name: '主工作树', branch: 'main', path: 'D:\\work\\' + dir })
     })

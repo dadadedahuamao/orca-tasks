@@ -900,7 +900,7 @@ function playScene(s, c) {
     },
     '36': () => c.setModal({ type: 'about' }),
     '37': () => choose(),
-    '38': () => choose('mbm'),
+    '38': () => choose('星海'),
     '33': () => c.x.accept(D.tasks.find((t) => t.id === 't30')),
     '27': () => c.setModal({ type: 'new', scene: 'schedule', init: { ...draft, start: '2026-01-15', due: '2026-01-18' } })
   }
