@@ -11,11 +11,48 @@ test('默认模型不在可用列表时给出标记', async () => {
   const home = await mkdtemp(path.join(os.tmpdir(), 'codex-'))
   await writeFile(path.join(home, 'config.toml'), 'model = "gpt-x"\n[profiles.a]\nmodel = "gpt-y"\n')
   assert.equal(codexDefault('[a]\nmodel = "x"'), undefined)
-  const ask = async () => ({ models: [{ id: 'gpt-y', label: 'GPT-Y' }, { id: 'bad id; rm', label: '注入' }] })
-  const [a, b] = await withModels([{ id: 'codex', name: 'Codex', installed: true }, { id: 'gemini', name: 'Gemini', installed: true }], ask, home)
+  const ask = async (agent: string) =>
+    agent === 'antigravity'
+      ? {
+          models: [
+            {
+              id: 'gemini-4-neon',
+              label: 'Gemini 4 Neon',
+              efforts: [
+                { value: 'low', label: 'Low' },
+                { value: 'medium', label: 'Medium' },
+                { value: 'bad;rm', label: '注入' }
+              ],
+              defaultEffort: 'medium'
+            },
+            { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon' }
+          ]
+        }
+      : { models: [{ id: 'gpt-y', label: 'GPT-Y' }, { id: 'bad id; rm', label: '注入' }] }
+  const [a, b, c] = await withModels(
+    [
+      { id: 'codex', name: 'Codex', installed: true },
+      { id: 'gemini', name: 'Gemini', installed: true },
+      { id: 'antigravity', name: 'Antigravity', installed: true }
+    ],
+    ask,
+    home
+  )
   assert.deepEqual(a!.models, [{ id: 'gpt-y', name: 'GPT-Y' }])
   assert.equal(a!.badDefault, 'gpt-x')
   assert.equal(b!.models, undefined)
+  assert.deepEqual(c!.models, [
+    {
+      id: 'gemini-4-neon',
+      name: 'Gemini 4 Neon',
+      efforts: [
+        { value: 'low', label: 'Low' },
+        { value: 'medium', label: 'Medium' }
+      ],
+      defaultEffort: 'medium'
+    },
+    { id: 'gemini-4-carbon', name: 'Gemini 4 Carbon' }
+  ])
 })
 test('模型参数只加一次，拒绝异常名称', () => {
   assert.equal(withModelArg('codex -x', 'gpt-y'), 'codex -x --model gpt-y')

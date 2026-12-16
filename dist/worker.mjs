@@ -337,7 +337,15 @@ var NoChat = class extends Error {
 var LIMIT = 100;
 var ref = (id) => `orca_session_id:${id}`;
 function chatApi(cli) {
-  const common = (o) => ["--agent", o.agent, "--surface", "chat", ...o.model ? ["--model", o.model] : [], "--prompt", o.prompt];
+  const common = (o) => [
+    "--agent",
+    o.agent,
+    "--surface",
+    "chat",
+    ...o.model ? ["--model", o.model, ...o.effort ? ["--effort", o.effort] : []] : [],
+    "--prompt",
+    o.prompt
+  ];
   const open = async (args, opt) => {
     try {
       return await cli(args, opt);
@@ -463,9 +471,9 @@ var nowOf = (tool) => {
 import { readFile as readFile2 } from "node:fs/promises";
 import os3 from "node:os";
 import path4 from "node:path";
-var SUPPORTED = /* @__PURE__ */ new Set(["codex", "claude"]);
+var SUPPORTED = /* @__PURE__ */ new Set(["codex", "claude", "antigravity"]);
 var ID = /^[\w.:/\-[\]]+$/;
-var MAX = 6;
+var MAX = 16;
 function codexDefault(toml) {
   const top = toml.split(/^\s*\[/m)[0];
   return /^\s*model\s*=\s*["']([^"']+)["']/m.exec(top)?.[1];
@@ -475,7 +483,16 @@ async function withModels(agents, ask, home = process.env.CODEX_HOME || path4.jo
     agents.map(async (a) => {
       if (!a.installed || !SUPPORTED.has(a.id)) return a;
       const got = await ask(a.id).catch(() => null);
-      const models = (got?.models ?? []).filter((m) => ID.test(m.id)).map((m) => ({ id: m.id, name: m.label ?? m.name ?? m.id }));
+      const models = (got?.models ?? []).filter((m) => ID.test(m.id)).map((m) => {
+        const efforts = (m.efforts ?? []).filter((e) => ID.test(e.value)).map((e) => ({ value: e.value, label: e.label ?? e.value }));
+        const defaultEffort = m.defaultEffort && efforts.some((e) => e.value === m.defaultEffort) ? m.defaultEffort : void 0;
+        return {
+          id: m.id,
+          name: m.label ?? m.name ?? m.id,
+          ...efforts.length ? { efforts } : {},
+          ...defaultEffort ? { defaultEffort } : {}
+        };
+      });
       if (!models.length) return a;
       const own = checkLocalConfig && a.id === "codex" ? codexDefault(await readFile2(path4.join(home, "config.toml"), "utf8").catch(() => "")) : void 0;
       return { ...a, models: models.slice(0, MAX), ...own && !models.some((m) => m.id === own) ? { badDefault: own } : {} };
@@ -970,7 +987,7 @@ var Service = class {
     return {
       ...this.meta(),
       tasks: tasks.map((t) => this.view(t)),
-      prefer: { workspaceId: [ctx?.workspaceId, this.lastFocus, last?.workspaceId].map((id) => this.origin(id)).find((id) => this.workspaces.some((w) => w.id === id)), agent: last?.agent, model: last?.model },
+      prefer: { workspaceId: [ctx?.workspaceId, this.lastFocus, last?.workspaceId].map((id) => this.origin(id)).find((id) => this.workspaces.some((w) => w.id === id)), agent: last?.agent, model: last?.model, effort: last?.effort },
       ui: this.ui,
       readOnly: this.store.readOnly
     };
@@ -1082,7 +1099,7 @@ var Service = class {
     const title = String(v.title ?? "").trim().slice(0, 120);
     if (!title) throw new UserError("请填写任务名称", "invalid_params");
     const old = v.id ? this.need(v.id) : void 0;
-    const common = { title, desc: String(v.desc ?? "").trim().slice(0, 2e4), images: this.pics(v.images, 9), accept: this.checks(v.accept), priority: v.priority, model: v.model || void 0, start: v.start || void 0, due: v.due || void 0 };
+    const common = { title, desc: String(v.desc ?? "").trim().slice(0, 2e4), images: this.pics(v.images, 9), accept: this.checks(v.accept), priority: v.priority, model: v.model || void 0, effort: v.model && v.effort ? v.effort : void 0, start: v.start || void 0, due: v.due || void 0 };
     if (old && old.status !== "todo") return { task: this.view(this.touch(Object.assign(old, common))) };
     if (!this.workspaces.some((w2) => w2.id === v.workspaceId)) {
       await this.refresh({ waitRemote: v.workspaceId.startsWith("env:") }).catch(() => {
@@ -1248,7 +1265,7 @@ var Service = class {
   /** 优先用聊天会话执行。本机远程 SSH 工作区（无 envId）和不支持聊天的 Agent 返回空，改用终端；远程 Orca Server（有 envId）强制走远程 CLI chat */
   async openChat(t, w, mode, show) {
     if (!this.d.chat || !w.local && !w.envId) return void 0;
-    const o = { agent: t.agent, model: t.model, prompt: this.brief(t, w.local), show: w.envId ? false : show, envId: w.envId };
+    const o = { agent: t.agent, model: t.model, effort: t.model ? t.effort : void 0, prompt: this.brief(t, w.local), show: w.envId ? false : show, envId: w.envId };
     const proj = this.projects.find((p) => p.id === w.projectId);
     try {
       return mode === "here" ? await this.d.chat.start({ ...o, workspaceId: w.rawId ?? w.id }) : await this.d.chat.create({

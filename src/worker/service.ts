@@ -198,7 +198,7 @@ export class Service {
     return {
       ...this.meta(),
       tasks: tasks.map((t) => this.view(t)),
-      prefer: { workspaceId: [ctx?.workspaceId, this.lastFocus, last?.workspaceId].map((id) => this.origin(id)).find((id) => this.workspaces.some((w) => w.id === id)), agent: last?.agent, model: last?.model },
+      prefer: { workspaceId: [ctx?.workspaceId, this.lastFocus, last?.workspaceId].map((id) => this.origin(id)).find((id) => this.workspaces.some((w) => w.id === id)), agent: last?.agent, model: last?.model, effort: last?.effort },
       ui: this.ui,
       readOnly: this.store.readOnly
     }
@@ -319,7 +319,7 @@ export class Service {
     const title = String(v.title ?? '').trim().slice(0, 120)
     if (!title) throw new UserError('请填写任务名称', 'invalid_params')
     const old = v.id ? this.need(v.id) : undefined
-    const common = { title, desc: String(v.desc ?? '').trim().slice(0, 2e4), images: this.pics(v.images, 9), accept: this.checks(v.accept), priority: v.priority, model: v.model || undefined, start: v.start || undefined, due: v.due || undefined }
+    const common = { title, desc: String(v.desc ?? '').trim().slice(0, 2e4), images: this.pics(v.images, 9), accept: this.checks(v.accept), priority: v.priority, model: v.model || undefined, effort: v.model && v.effort ? v.effort : undefined, start: v.start || undefined, due: v.due || undefined }
     if (old && old.status !== 'todo') return { task: this.view(this.touch(Object.assign(old, common))) }
 
     if (!this.workspaces.some((w) => w.id === v.workspaceId)) {
@@ -492,7 +492,7 @@ export class Service {
   /** 优先用聊天会话执行。本机远程 SSH 工作区（无 envId）和不支持聊天的 Agent 返回空，改用终端；远程 Orca Server（有 envId）强制走远程 CLI chat */
   private async openChat(t: Task, w: Workspace, mode: 'here' | 'new', show: boolean): Promise<Started | undefined> {
     if (!this.d.chat || (!w.local && !w.envId)) return undefined
-    const o = { agent: t.agent, model: t.model, prompt: this.brief(t, w.local), show: w.envId ? false : show, envId: w.envId }
+    const o = { agent: t.agent, model: t.model, effort: t.model ? t.effort : undefined, prompt: this.brief(t, w.local), show: w.envId ? false : show, envId: w.envId }
     const proj = this.projects.find((p) => p.id === w.projectId)
     try {
       return mode === 'here'

@@ -2,12 +2,12 @@
 import { readFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import type { Agent, Model } from '../shared/types.ts'
+import type { Agent, Effort, Model } from '../shared/types.ts'
 
-/** 命令行都支持 --model 参数的 Agent */
-const SUPPORTED = new Set(['codex', 'claude'])
+/** 支持获取模型列表并在启动时指定 --model 参数的 Agent */
+const SUPPORTED = new Set(['codex', 'claude', 'antigravity'])
 const ID = /^[\w.:/\-[\]]+$/
-const MAX = 6
+const MAX = 16
 
 /** Codex 配置文件里的默认模型，只看第一个小节之前的顶层设置 */
 export function codexDefault(toml: string) {
@@ -15,7 +15,9 @@ export function codexDefault(toml: string) {
   return /^\s*model\s*=\s*["']([^"']+)["']/m.exec(top)?.[1]
 }
 
-type Ask = (agent: string) => Promise<{ models: { id: string; label?: string; name?: string }[] }>
+type RawEffort = { value: string; label?: string }
+type RawModel = { id: string; label?: string; name?: string; efforts?: RawEffort[]; defaultEffort?: string }
+type Ask = (agent: string) => Promise<{ models: RawModel[] }>
 export async function withModels(
   agents: Agent[],
   ask: Ask,
@@ -26,7 +28,18 @@ export async function withModels(
     agents.map(async (a) => {
       if (!a.installed || !SUPPORTED.has(a.id)) return a
       const got = await ask(a.id).catch(() => null)
-      const models: Model[] = (got?.models ?? []).filter((m) => ID.test(m.id)).map((m) => ({ id: m.id, name: m.label ?? m.name ?? m.id }))
+      const models: Model[] = (got?.models ?? [])
+        .filter((m) => ID.test(m.id))
+        .map((m) => {
+          const efforts: Effort[] = (m.efforts ?? []).filter((e) => ID.test(e.value)).map((e) => ({ value: e.value, label: e.label ?? e.value }))
+          const defaultEffort = m.defaultEffort && efforts.some((e) => e.value === m.defaultEffort) ? m.defaultEffort : undefined
+          return {
+            id: m.id,
+            name: m.label ?? m.name ?? m.id,
+            ...(efforts.length ? { efforts } : {}),
+            ...(defaultEffort ? { defaultEffort } : {})
+          }
+        })
       if (!models.length) return a
       const own =
         checkLocalConfig && a.id === 'codex'

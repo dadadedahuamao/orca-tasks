@@ -4,10 +4,10 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { Check as Criterion, TaskDetail, TaskInput, TaskView } from '../shared/types.ts'
 import { addDays, code, dayKey, md, monday, pad, range } from '../shared/util.ts'
 import type { Actions } from './app.tsx'
-import { agentChoices, type Anchor, AgentMark, Check, choiceOf, choose, EnvTag, Icon, Modal, Picker, Pop, Portal, Prio, PRIORITIES, ProjectPicker, rectOf } from './base.tsx'
+import { AgentMark, AgentModelPicker, type Anchor, Check, EnvTag, Icon, Modal, Picker, Pop, Portal, Prio, PRIORITIES, ProjectPicker, rectOf } from './base.tsx'
 import { Talk, Term } from './drawer.tsx'
 import { PIC_MAX, PicButton, Pics, pasted, upload } from './images.tsx'
-import { agentLabel, agentOf, agentsOf, alignAgent, db, defaultAgent, defaultModel, defaultProject, env, envNameOf, envOfProject, placeOf, projectName, wsIn, wsLabel, wsOf } from './env.ts'
+import { agentLabel, agentOf, agentsOf, alignAgent, db, defaultAgent, defaultEffort, defaultModel, defaultProject, env, envNameOf, envOfProject, placeOf, projectName, wsIn, wsLabel, wsOf } from './env.ts'
 
 /** 表单内容，line 是还没有按回车确认的验收标准 */
 export type Draft = TaskInput & { line?: Criterion }
@@ -74,10 +74,11 @@ export const blank = (): Draft => {
   const projectId = defaultProject()
   const envId = envOfProject(projectId)
   const agent = defaultAgent(envId)
-  return { title: '', desc: '', accept: [], projectId, workspaceId: wsIn(projectId), agent, model: defaultModel(agent, envId), priority: 'normal', worktree: false }
+  const model = defaultModel(agent, envId)
+  return { title: '', desc: '', accept: [], projectId, workspaceId: wsIn(projectId), agent, model, effort: defaultEffort(agent, model, envId), priority: 'normal', worktree: false }
 }
 export const inputOf = (t: TaskView): Draft => ({
-  id: t.id, title: t.title, desc: t.desc, images: t.images, accept: t.accept, projectId: t.projectId, workspaceId: t.workspaceId, agent: t.agent, model: t.model, priority: t.priority, worktree: t.worktree, start: t.start, due: t.due
+  id: t.id, title: t.title, desc: t.desc, images: t.images, accept: t.accept, projectId: t.projectId, workspaceId: t.workspaceId, agent: t.agent, model: t.model, effort: t.effort, priority: t.priority, worktree: t.worktree, start: t.start, due: t.due
 })
 
 let lastKey = 0
@@ -226,9 +227,10 @@ export function TaskForm({ t, init, schedule, x }: { t?: TaskView; init?: Partia
     const nextEnv = projects.find((p) => p.id === id)?.envId
     const nextPatch: Partial<typeof v> = { projectId: id, workspaceId: wsIn(id) }
     if (!locked && nextEnv !== curEnvId) {
-      const aligned = alignAgent(v.agent, v.model, nextEnv)
+      const aligned = alignAgent(v.agent, v.model, nextEnv, v.effort)
       nextPatch.agent = aligned.agent
       nextPatch.model = aligned.model
+      nextPatch.effort = aligned.effort
     }
     up(nextPatch)
   }
@@ -306,12 +308,15 @@ export function TaskForm({ t, init, schedule, x }: { t?: TaskView; init?: Partia
             Agent
             {curEnvName && <em>{curEnvName} 可用 {installedCount} 项</em>}
           </span>
-          <Picker
-            label="Agent"
+          <AgentModelPicker
+            agent={v.agent}
+            model={v.model}
+            effort={v.effort}
+            envId={curEnvId}
+            only={locked ? v.agent : undefined}
             disabled={locked && !agentOf(v.agent, curEnvId).models}
-            value={choiceOf(v)}
-            onChange={(id) => up(choose(id))}
-            options={keep(agentChoices(locked ? v.agent : undefined, curEnvId), choiceOf(v), { id: choiceOf(v), name: agentLabel(v, curEnvId), mark: <AgentMark id={v.agent} name={v.agent} /> })}
+            onChange={(next) => up(next)}
+            onRefresh={x.refreshModels}
           />
         </div>
         <div class="fld">

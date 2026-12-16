@@ -17,7 +17,7 @@ export interface RemoteAgentState {
   worktreeId?: string
   paneKey?: string
 }
-interface Open { agent: string; model?: string; prompt: string; show: boolean; envId?: string }
+interface Open { agent: string; model?: string; effort?: string; prompt: string; show: boolean; envId?: string }
 export interface ChatApi {
   start(o: Open & { workspaceId: string }): Promise<Started>
   create(o: Open & { cwd?: string; repoId?: string; name: string; base?: string }): Promise<Started>
@@ -34,7 +34,15 @@ interface Launch { outcome: { kind: string; sessionId?: string; handle?: string 
 const ref = (id: string) => `orca_session_id:${id}`
 
 export function chatApi(cli: Cli): ChatApi {
-  const common = (o: Open) => ['--agent', o.agent, '--surface', 'chat', ...(o.model ? ['--model', o.model] : []), '--prompt', o.prompt]
+  const common = (o: Open) => [
+    '--agent',
+    o.agent,
+    '--surface',
+    'chat',
+    ...(o.model ? ['--model', o.model, ...(o.effort ? ['--effort', o.effort] : [])] : []),
+    '--prompt',
+    o.prompt
+  ]
   const open = async <T>(args: string[], opt: { timeout: number; cwd?: string }): Promise<T> => {
     try {
       return await cli<T>(args, opt)

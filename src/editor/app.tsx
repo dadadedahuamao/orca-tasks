@@ -61,6 +61,8 @@ export interface Actions {
   terminal(t: TaskView): void
   sure(type: ConfirmType, t: TaskView): void
   policy(days: number): void
+  /** 刷新 Agent 与模型元数据 */
+  refreshModels(): Promise<void>
 }
 type View = 'board' | 'list' | 'timeline'
 /** 交给后台暂存的界面状态，重新打开标签页时还原 */
@@ -363,7 +365,11 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
         applyMeta({ settings: await api.request('settings.save', { autoArchiveDays: days }) })
         openModal(null)
         say('归档设置已保存')
-      })
+      }),
+    refreshModels: async () => {
+      const m: Meta = await api.request('meta.refresh', {}, SLOW)
+      applyMeta(m)
+    }
   }
   const undo = (token: string) => {
     setToast(null)

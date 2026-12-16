@@ -3,9 +3,9 @@ import type { ComponentChildren, JSX, RefObject } from 'preact'
 import { createPortal } from 'preact/compat'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import ICONS from 'virtual:icons'
-import type { FeedKind, Priority, Project, Reason, Status as S } from '../shared/types.ts'
+import type { Agent, Effort, FeedKind, Priority, Project, Reason, Status as S } from '../shared/types.ts'
 import { clock, findProjects } from '../shared/util.ts'
-import { agentsOf, allAgents, db, env, onlineEnvs } from './env.ts'
+import { agentLabel, agentOf, agentsOf, allAgents, db, effortLabel, env, onlineEnvs } from './env.ts'
 
 export const STATUS: Record<S, string> = { todo: '未开始', running: '进行中', pending: '待处理', done: '已完成' }
 export const STATUS_IDS = Object.keys(STATUS) as S[]
@@ -570,4 +570,319 @@ export const choiceOf = (v: { agent: string; model?: string }) => (v.model ? `${
 export const choose = (id: string) => {
   const [agent, model] = id.split('@') as [string, string?]
   return { agent, model }
+}
+
+/** 构造单个供应商右侧可选的模型列表 */
+function vendorModels(a: Agent, curAgent: string, curModel?: string) {
+  type Row = { agent: Agent; model?: string; name: string; sub?: string; efforts?: Effort[]; defaultEffort?: string }
+  const own: Row = { agent: a, model: undefined, name: '默认模型', sub: !a.installed ? '未安装' : a.badDefault ? '默认模型不可用' : undefined }
+  const list: Row[] = (a.models ?? []).map((m) => ({ agent: a, model: m.id, name: m.name, efforts: m.efforts, defaultEffort: m.defaultEffort }))
+  const rows = list.length ? (a.badDefault ? [...list, own] : [own, ...list]) : [own]
+  if (a.id === curAgent && curModel && !rows.some((r) => r.model === curModel)) rows.unshift({ agent: a, model: curModel, name: curModel })
+  return rows
+}
+
+/** 底部推理等级分段滑块，支持点击、拖拽与左右方向键切换档位 */
+function EffortSlider({ efforts, value, onChange }: { efforts: Effort[]; value: string; onChange: (v: string) => void }) {
+  const track = useRef<HTMLDivElement>(null)
+  const idx = Math.max(0, efforts.findIndex((e) => e.value === value))
+  const cur = efforts[idx] ?? efforts[0]!
+  const n = efforts.length
+  const pct = n > 1 ? (idx / (n - 1)) * 100 : 100
+
+  /** 根据指针横坐标吸附到最近档位 */
+  const pickAt = (clientX: number) => {
+    const rect = track.current!.getBoundingClientRect()
+    const pad = 11
+    const span = Math.max(1, rect.width - pad * 2)
+    const ratio = Math.min(1, Math.max(0, (clientX - rect.left - pad) / span))
+    const next = n > 1 ? Math.round(ratio * (n - 1)) : 0
+    const target = efforts[next]
+    if (target && target.value !== cur.value) onChange(target.value)
+  }
+
+  const onDown = (e: PointerEvent) => {
+    e.preventDefault()
+    ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+    pickAt(e.clientX)
+  }
+  const onMove = (e: PointerEvent) => {
+    if (e.buttons === 0) return
+    pickAt(e.clientX)
+  }
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+    e.preventDefault()
+    const next = Math.min(n - 1, Math.max(0, idx + (e.key === 'ArrowRight' ? 1 : -1)))
+    if (next !== idx) onChange(efforts[next]!.value)
+  }
+
+  return (
+    <div class="amp-foot">
+      <span class="amp-eff-lb" title={`推理等级：${cur.label}`}>
+        {effortLabel(cur.value, cur.label)}
+      </span>
+      <div
+        ref={track}
+        class="amp-slider"
+        role="slider"
+        tabIndex={0}
+        aria-label="推理等级"
+        aria-valuemin={0}
+        aria-valuemax={Math.max(0, n - 1)}
+        aria-valuenow={idx}
+        aria-valuetext={cur.label}
+        onPointerDown={onDown}
+        onPointerMove={onMove}
+        onKeyDown={onKey}
+      >
+        <div class="amp-track">
+          <div class="amp-fill" style={{ width: `calc(${pct}% + ${Math.round(((100 - pct) / 100) * 11)}px)` }} />
+          <div class="amp-dots">
+            {efforts.map((e, i) => (
+              <span key={e.value} class={'amp-dot' + (i <= idx ? ' on' : '')} title={e.label} />
+            ))}
+          </div>
+          <div class="amp-thumb" style={{ left: `calc(${pct}% - ${Math.round((pct / 100) * 22)}px)` }} />
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** 供应商与模型双栏级联弹出面板，支持搜索、左侧切供应商、右侧选模型及底部调节推理等级 */
+function AgentModelPop({
+  anchor,
+  agents,
+  agent,
+  model,
+  effort,
+  onSelect,
+  onRefresh,
+  onClose
+}: {
+  anchor: Anchor
+  agents: Agent[]
+  agent: string
+  model?: string
+  effort?: string
+  onSelect: (next: { agent: string; model?: string; effort?: string }, close: boolean) => void
+  onRefresh?: () => Promise<void> | void
+  onClose: () => void
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [activeId, setActiveId] = useState(() => (agents.some((a) => a.id === agent) ? agent : agents[0]?.id ?? agent))
+  const [q, setQ] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [pos, setPos] = useState<JSX.CSSProperties>({ left: 0, top: 0, opacity: 0 })
+  const active = agents.find((a) => a.id === activeId) ?? agents[0]
+  const k = q.trim().toLowerCase()
+  const rows = k
+    ? agents.flatMap((a) =>
+        vendorModels(a, agent, model).filter(
+          (r) =>
+            r.name.toLowerCase().includes(k) ||
+            (r.model?.toLowerCase().includes(k) ?? false) ||
+            a.name.toLowerCase().includes(k) ||
+            a.id.toLowerCase().includes(k)
+        )
+      )
+    : active
+      ? vendorModels(active, agent, model)
+      : []
+
+  const curAgentObj = agents.find((a) => a.id === agent)
+  const curModelObj = model ? curAgentObj?.models?.find((m) => m.id === model) : undefined
+  const efforts = curModelObj?.efforts?.length ? curModelObj.efforts : undefined
+  const activeEffort = efforts ? (effort && efforts.some((e) => e.value === effort) ? effort : curModelObj?.defaultEffort ?? efforts[0]!.value) : undefined
+
+  useLayoutEffect(() => {
+    const p = ref.current!
+    const r = p.closest('.ot')!.getBoundingClientRect()
+    const w = p.offsetWidth
+    const x = anchor.left - r.left
+    const gap = 6
+    const pad = 8
+    const targetH = 336
+    const below = Math.max(180, Math.floor(r.height - (anchor.bottom - r.top + gap) - pad))
+    const above = Math.max(180, Math.floor(anchor.top - r.top - gap - pad))
+    const openUp = below < targetH && above > below
+    const h = Math.min(targetH, openUp ? above : below)
+    const y = openUp ? Math.max(pad, anchor.top - r.top - h - gap) : anchor.bottom - r.top + gap
+    setPos({
+      left: Math.min(Math.max(pad, x), Math.max(pad, r.width - w - pad)) + 'px',
+      top: y + 'px',
+      height: h + 'px',
+      opacity: 1
+    })
+  }, [anchor])
+  useSurface(ref, onClose)
+
+  const move = (e: KeyboardEvent) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+    const f = [...ref.current!.querySelectorAll<HTMLElement>('.amp-items .mi:not(:disabled)')]
+    if (!f.length) return
+    e.preventDefault()
+    const i = f.indexOf(document.activeElement as HTMLElement)
+    const step = e.key === 'ArrowDown' ? 1 : i < 0 ? 0 : -1
+    f[(i + step + f.length) % f.length]!.focus()
+  }
+  const dismiss = (e: Event) => {
+    e.preventDefault()
+    onClose()
+  }
+  const reload = async () => {
+    if (!onRefresh || busy) return
+    setBusy(true)
+    try {
+      await onRefresh()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div class="layer" style={{ zIndex: 30 }}>
+      <div class="scrim clear" onClick={onClose} onContextMenu={dismiss} />
+      <div class="pop ampop" ref={ref} tabIndex={-1} role="dialog" aria-label="选择 Agent 与模型" style={pos} onKeyDown={move}>
+        <div class="amp-top">
+          <Icon n="search" s />
+          <input
+            type="text"
+            class="amp-q"
+            placeholder="搜索所有模型和智能体..."
+            value={q}
+            onInput={(e) => setQ(e.currentTarget.value)}
+          />
+          {onRefresh && (
+            <button type="button" class={'amp-ref' + (busy ? ' spin' : '')} title="刷新模型列表" aria-label="刷新模型列表" onClick={() => void reload()}>
+              <Icon n="refresh-cw" s />
+            </button>
+          )}
+        </div>
+        <div class="amp-body">
+          <div class="amp-rail" role="tablist" aria-label="供应商" aria-orientation="vertical">
+            {agents.map((a) => {
+              const on = !k && a.id === active?.id
+              return (
+                <button
+                  key={a.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={on}
+                  class={'amp-vendor' + (on ? ' on' : '') + (a.installed ? '' : ' dim')}
+                  title={a.installed ? a.name : `${a.name}（未安装）`}
+                  onClick={() => {
+                    setQ('')
+                    setActiveId(a.id)
+                  }}
+                >
+                  <AgentMark id={a.id} name={a.name} />
+                </button>
+              )
+            })}
+          </div>
+          <div class="amp-list" role="menu" aria-label={active?.name ?? '模型列表'}>
+            <div class="amp-items">
+              {rows.map((r) => {
+                const sel = r.agent.id === agent && (r.model ?? '') === (model ?? '')
+                return (
+                  <button
+                    key={`${r.agent.id}@${r.model ?? '__default__'}`}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={sel}
+                    class={'mi' + (sel ? ' sel' : '')}
+                    onClick={() => {
+                      if (sel) {
+                        onClose()
+                        return
+                      }
+                      const hasEfforts = !!r.efforts?.length
+                      const nextEffort = hasEfforts
+                        ? effort && r.efforts!.some((e) => e.value === effort)
+                          ? effort
+                          : r.defaultEffort ?? r.efforts![0]!.value
+                        : undefined
+                      setActiveId(r.agent.id)
+                      onSelect({ agent: r.agent.id, model: r.model, effort: nextEffort }, !hasEfforts)
+                    }}
+                  >
+                    {k && <AgentMark id={r.agent.id} name={r.agent.name} />}
+                    <span class="trunc">{r.name}</span>
+                    {r.sub && <span class="sub">{r.sub}</span>}
+                    {sel && (
+                      <span class="tick">
+                        <Icon n="check" s />
+                      </span>
+                    )}
+                  </button>
+                )
+              })}
+              {!rows.length && <div class="amp-empty">没有找到匹配的模型</div>}
+            </div>
+          </div>
+        </div>
+        {efforts && activeEffort && (
+          <EffortSlider
+            efforts={efforts}
+            value={activeEffort}
+            onChange={(nextEffort) => onSelect({ agent, model, effort: nextEffort }, false)}
+          />
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** 表单内的 Agent 与模型双栏选择器，支持搜索、选供应商、选模型与调节推理等级 */
+export function AgentModelPicker({
+  agent,
+  model,
+  effort,
+  envId,
+  only,
+  disabled,
+  onChange,
+  onRefresh
+}: {
+  agent: string
+  model?: string
+  effort?: string
+  envId?: string
+  only?: string
+  disabled?: boolean
+  onChange: (next: { agent: string; model?: string; effort?: string }) => void
+  onRefresh?: () => Promise<void> | void
+}) {
+  const [a, setA] = useState<Anchor | null>(null)
+  const list = agentsOf(envId).filter((x) => !only || x.id === only)
+  const cur = agentOf(agent, envId)
+  const vendors = list.some((x) => x.id === cur.id) ? list : [cur, ...list]
+  return (
+    <>
+      <button type="button" class="pick" disabled={disabled} aria-haspopup="dialog" aria-expanded={!!a} aria-label="Agent" onClick={(e) => setA(rectOf(e))}>
+        <AgentMark id={cur.id} name={cur.name} />
+        <span class="trunc">{agentLabel({ agent, model, effort }, envId)}</span>
+        <Icon n="chevron-down" s />
+      </button>
+      {a && (
+        <Portal>
+          <AgentModelPop
+            anchor={a}
+            agents={vendors}
+            agent={agent}
+            model={model}
+            effort={effort}
+            onRefresh={onRefresh}
+            onClose={() => setA(null)}
+            onSelect={(next, close) => {
+              onChange(next)
+              if (close) setA(null)
+            }}
+          />
+        </Portal>
+      )}
+    </>
+  )
 }

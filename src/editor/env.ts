@@ -63,25 +63,52 @@ export const defaultAgent = (envId?: string) => {
   const list = agentsOf(envId)
   return (list.find((a) => a.id === db.prefer.agent && a.installed) ?? list.find((a) => a.installed) ?? list[0])?.id ?? 'codex'
 }
+/** 推理等级中文简称映射 */
+const EFFORT_CN: Record<string, string> = {
+  off: '关',
+  minimal: '极低',
+  low: '低',
+  medium: '中',
+  high: '高',
+  xhigh: '极高',
+  max: '最高',
+  ultra: '超强',
+  persistent: '持久'
+}
+/** 将推理等级标识转为界面展示的简短标签 */
+export const effortLabel = (value?: string, fallback?: string) => (value ? EFFORT_CN[value.toLowerCase()] ?? fallback ?? value : '')
+/** 查询指定 Agent 下的具体模型定义 */
+export const modelOf = (agent: string, model?: string, envId?: string) => (model ? agentOf(agent, envId).models?.find((m) => m.id === model) : undefined)
 /** 沿用上次的模型；默认模型不可用时选第一个能用的 */
 export const defaultModel = (agent: string, envId?: string) => {
   const a = agentOf(agent, envId)
   const last = db.prefer.agent === agent ? db.prefer.model : undefined
   return a.models?.some((m) => m.id === last) ? last : a.badDefault ? a.models?.[0]?.id : undefined
 }
-/** 跨环境切换项目时，自动对齐目标环境可用的 Agent 与模型 */
-export const alignAgent = (curAgent: string, curModel: string | undefined, envId?: string) => {
+/** 沿用上次同模型的推理等级，否则返回模型自带的默认等级 */
+export const defaultEffort = (agent: string, model?: string, envId?: string) => {
+  const m = modelOf(agent, model, envId)
+  if (!m?.efforts?.length) return undefined
+  const last = db.prefer.agent === agent && db.prefer.model === model ? db.prefer.effort : undefined
+  return last && m.efforts.some((e) => e.value === last) ? last : m.defaultEffort
+}
+/** 跨环境切换项目时，自动对齐目标环境可用的 Agent、模型与推理等级 */
+export const alignAgent = (curAgent: string, curModel: string | undefined, envId?: string, curEffort?: string) => {
   const list = agentsOf(envId)
   const keep = list.find((a) => a.id === curAgent && a.installed)
   const agent = keep ? curAgent : defaultAgent(envId)
   const a = agentOf(agent, envId)
-  const model =
-    curModel && a.models?.some((m) => m.id === curModel)
-      ? curModel
-      : defaultModel(agent, envId)
-  return { agent, model }
+  const model = curModel && a.models?.some((m) => m.id === curModel) ? curModel : defaultModel(agent, envId)
+  const m = modelOf(agent, model, envId)
+  const effort = m?.efforts?.length ? (curEffort && m.efforts.some((e) => e.value === curEffort) ? curEffort : defaultEffort(agent, model, envId)) : undefined
+  return { agent, model, effort }
 }
-export const agentLabel = (t: { agent: string; model?: string; envId?: string }, envId = t.envId) => {
+export const agentLabel = (t: { agent: string; model?: string; effort?: string; envId?: string }, envId = t.envId) => {
   const a = agentOf(t.agent, envId)
-  return t.model ? `${a.name} · ${a.models?.find((m) => m.id === t.model)?.name ?? t.model}` : a.name
+  if (!t.model) return a.name
+  const m = a.models?.find((x) => x.id === t.model)
+  const base = `${a.name} · ${m?.name ?? t.model}`
+  if (!t.effort) return base
+  const eff = m?.efforts?.find((e) => e.value === t.effort)
+  return `${base} · ${effortLabel(t.effort, eff?.label)}`
 }

@@ -231,8 +231,10 @@ test('命令行参数与错误识别', async () => {
     if (args.includes('gemini')) throw Object.assign(new Error('x'), { code: 'agent_launch_surface_unavailable' })
     return { outcome: { kind: 'structured', sessionId: 's' } } as never
   })
-  assert.deepEqual(await api.start({ agent: 'codex', model: 'm', prompt: 'a\nb', show: true, workspaceId: 'w' }), { chat: 's' })
-  assert.deepEqual(seen[0], ['agent', 'launch', '--worktree', 'w', '--agent', 'codex', '--surface', 'chat', '--model', 'm', '--prompt', 'a\nb', '--focus'])
+  assert.deepEqual(await api.start({ agent: 'codex', model: 'm', effort: 'high', prompt: 'a\nb', show: true, workspaceId: 'w' }), { chat: 's' })
+  assert.deepEqual(seen[0], ['agent', 'launch', '--worktree', 'w', '--agent', 'codex', '--surface', 'chat', '--model', 'm', '--effort', 'high', '--prompt', 'a\nb', '--focus'])
+  await api.start({ agent: 'codex', effort: 'high', prompt: 'x', show: false, workspaceId: 'w' })
+  assert.deepEqual(seen[1], ['agent', 'launch', '--worktree', 'w', '--agent', 'codex', '--surface', 'chat', '--prompt', 'x'])
   await assert.rejects(api.start({ agent: 'gemini', prompt: 'a', show: false, workspaceId: 'w' }), NoChat)
 })
 test('整理会话内容', () => {

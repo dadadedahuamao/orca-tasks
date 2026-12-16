@@ -77,6 +77,8 @@ export interface Task {
   agent: string
   /** 不填时使用 Agent 自己的默认模型 */
   model?: string
+  /** 不填时使用模型自己的默认推理等级 */
+  effort?: string
   priority: Priority
   worktree: boolean
   start?: string
@@ -126,7 +128,8 @@ export interface RemoteEnv {
 /** dir 是项目所在文件夹的名称 */
 export interface Project { id: string; rawId?: string; envId?: string; envName?: string; name: string; git: boolean; local: boolean; dir?: string }
 export interface Workspace { id: string; rawId?: string; envId?: string; envName?: string; projectId: string; name: string; branch: string; path: string; local: boolean }
-export interface Model { id: string; name: string }
+export interface Effort { value: string; label: string }
+export interface Model { id: string; name: string; efforts?: Effort[]; defaultEffort?: string }
 export interface Agent {
   id: string
   name: string
@@ -146,7 +149,7 @@ export interface Snapshot {
   envs?: RemoteEnv[]
   settings: Settings
   /** 新建任务的默认值：当前工作区和最近一次使用的 Agent */
-  prefer: { workspaceId?: string; agent?: string; model?: string }
+  prefer: { workspaceId?: string; agent?: string; model?: string; effort?: string }
   ui: unknown
   readOnly?: boolean
 }
@@ -162,6 +165,7 @@ export interface TaskInput {
   workspaceId: string
   agent: string
   model?: string
+  effort?: string
   priority: Priority
   worktree: boolean
   start?: string | null
