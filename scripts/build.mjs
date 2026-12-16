@@ -28,6 +28,8 @@ const editor = (entry, out) =>
   })
 const copyAssets = async (dir) => {
   await mkdir(dir, { recursive: true })
+  await cp(at('assets/icon.png'), path.join(dir, 'icon.png'))
+  await cp(at('src/editor/help.css'), path.join(dir, 'help.css'))
   await cp(path.join(assets, 'tasks.css'), path.join(dir, 'tasks.css'))
   await cp(path.join(assets, 'fonts'), path.join(dir, 'fonts'), { recursive: true })
 }

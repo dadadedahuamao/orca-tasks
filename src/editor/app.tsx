@@ -6,7 +6,8 @@ import { type Anchor, Icon, rectOf, surfaceOpen } from './base.tsx'
 import { Archive, Drawer, type Tab, useDetail } from './drawer.tsx'
 import { agentOf, type Api, db, env } from './env.ts'
 import { bindImages } from './images.tsx'
-import { About, ChatModal, Confirm, CONFIRM, type ConfirmType, type Draft, Policy, Reject, RunModal, TaskForm, TermModal, VERSION } from './forms.tsx'
+import { Help } from './help.tsx'
+import { ChatModal, Confirm, CONFIRM, type ConfirmType, type Draft, Policy, Reject, RunModal, TaskForm, TermModal } from './forms.tsx'
 import { AgentPop, FilterPop, PrioPop, ProjectPop, QuickPop, TaskMenu } from './menus.tsx'
 import { Board, EMPTY, type Filter, List, matches, Timeline } from './views.tsx'
 
@@ -15,9 +16,9 @@ export type ModalState =
   | { type: 'edit'; id: string; init?: Partial<Draft> }
   | { type: 'reject'; id: string; text?: string }
   | { type: 'run' | 'terminal' | ConfirmType; id: string }
-  | { type: 'policy' | 'about' }
+  | { type: 'policy' | 'about' | 'feedback' }
 export interface PopState {
-  type: 'project' | 'agent' | 'filter' | 'quick' | 'menu' | 'priority'
+  type: 'project' | 'agent' | 'filter' | 'quick' | 'menu' | 'priority' | 'help'
   anchor: Anchor
   id?: string
   inDrawer?: boolean
@@ -522,8 +523,15 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
           <div class="grow">
             <div class="ttl">
               <h1>任务看板</h1>
-              <button class="ver" aria-label="关于任务看板" title="关于任务看板" onClick={() => openModal({ type: 'about' })}>
-                v{VERSION}
+              <button class="help-trigger" aria-label="更多选项" aria-haspopup="menu" aria-expanded={pop?.type === 'help'}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault()
+                    e.currentTarget.click()
+                  }
+                }}
+                onClick={(e) => setPop({ type: 'help', anchor: e.currentTarget.closest('.grow')!.getBoundingClientRect() })}>
+                <Icon n="chevron-down" />
               </button>
             </div>
             <div class="sum">
@@ -557,7 +565,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
       {t && confirmType && <Confirm type={confirmType} t={t} x={x} />}
       {t && modal?.type === 'reject' && <Reject t={t} text={modal.text} x={x} />}
       {t && modal?.type === 'terminal' && (t.run?.chat ? <ChatModal t={t} d={detail} x={x} /> : <TermModal t={t} d={detail} x={x} />)}
-      {modal?.type === 'about' && <About x={x} />}
+      <Help x={x} modal={modal} pop={pop} say={say} />
       {modal?.type === 'policy' && <Policy x={x} />}
       {pop?.type === 'project' && <ProjectPop f={f} setF={setF} p={pop} all={live} x={x} />}
       {pop?.type === 'agent' && <AgentPop f={f} setF={setF} p={pop} x={x} />}
