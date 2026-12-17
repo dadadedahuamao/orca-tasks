@@ -4,7 +4,7 @@
   <p><strong>面向 Orca 桌面端的跨项目任务看板插件</strong></p>
   <p>四列看板 / 列表 / 时间线、Codex 与 Claude Code 聊天会话执行、Git Worktree 隔离、图片附件、已配对远程运行环境、文件变更统计与自动归档</p>
   <p>
-    <a href="https://github.com/dadadedahuamao/orca-tasks"><img src="https://img.shields.io/badge/Version-v1.4.0-2563eb" height="20" alt="Version v1.4.0" /></a>
+    <a href="https://github.com/dadadedahuamao/orca-tasks"><img src="https://img.shields.io/badge/Version-v1.5.0-2563eb" height="20" alt="Version v1.5.0" /></a>
     <img src="https://img.shields.io/badge/Orca-%3E%3D1.4.310-0f172a" height="20" alt="Orca >= 1.4.310" />
     <img src="https://img.shields.io/badge/Node.js-%3E%3D20-339933" height="20" alt="Node.js >= 20" />
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-475569" height="20" alt="Platform" />
@@ -280,6 +280,11 @@ npm run check
 ---
 
 ## 更新日志
+
+### v1.5.0
+- 加速本机 Codex 会话归档占用重试与反向操作抵消，归档与恢复时实时透出占用等待状态提示
+- 修复列表视图操作列与更新时间重叠问题，将「执行任务」按钮统一为白色次按钮
+- 同步更新综合展示页中的三端最新交互原型
 
 ### v1.4.0
 - 归档与恢复任务时同步归档或恢复本机 Codex 会话，遇会话占用自动入队并由后台重试，弹窗按实际会话支持情况显示提示
