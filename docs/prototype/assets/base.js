@@ -169,17 +169,19 @@ document.addEventListener('keydown', (e) => {
   if (!f.length || i < 0 || (e.shiftKey ? i === 0 : i === f.length - 1)) e.preventDefault()
   if (f.length && (i < 0 || (e.shiftKey ? i === 0 : i === f.length - 1))) f.at(e.shiftKey ? -1 : 0).focus()
 })
+/** 注册浮层焦点栈并在关闭时按触发方式决定是否归还焦点 */
 function useSurface(ref, onClose) {
   const close = useRef(onClose)
   close.current = onClose
   useLayoutEffect(() => {
     const back = document.activeElement
+    const restoreBack = !!back && back !== document.body && typeof back.matches === 'function' && back.matches(':focus-visible')
     const me = { el: ref.current, close }
     surfaces.push(me)
     me.el.focus({ preventScroll: true })
     return () => {
       surfaces.splice(surfaces.indexOf(me), 1)
-      const next = back && back.isConnected && back !== document.body ? back : surfaces.length ? surfaces.at(-1).el : null
+      const next = restoreBack && back.isConnected ? back : surfaces.length ? surfaces.at(-1).el : null
       if (next) next.focus({ preventScroll: true })
     }
   }, [])

@@ -3448,7 +3448,7 @@
   font-size: 12px;
   color: #d4d4d8;
 }
-.ot .btn-split .split-cfg:not(:disabled):is(:hover, :focus-visible) + .split-tip {
+.ot .btn-split .split-cfg:not(:disabled):hover + .split-tip {
   display: flex;
 }
 .ot .defaults-lead {
