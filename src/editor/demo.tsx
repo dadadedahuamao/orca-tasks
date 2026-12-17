@@ -137,13 +137,9 @@ function play(c: Stage) {
   const at = (q: string) => c.root.querySelector(q)!.getBoundingClientRect()
   const more = (id: string) => at(`[data-id="${id}"] .card-t .ib`)
   const draft = { title: '补充智能体日志导出功能', desc: '支持按时间范围和智能体筛选运行日志，并将筛选结果导出为 CSV 文件。', projectId: 'ops', workspaceId: 'w3' }
-  const both = (id: string, modal: Parameters<Stage['setModal']>[0]) => {
+  const both = (id: 'archive' | null, modal: Parameters<Stage['setModal']>[0]) => {
     c.setDrawer(id)
     c.setModal(modal)
-  }
-  const tabOf = (tab: 'desc' | 'files') => {
-    c.setDrawer('t28')
-    c.setTab(tab)
   }
   const mark = (id: string, p: Partial<Task>, r: Partial<Run>, e: FeedItem) => {
     const t = need(id)
@@ -151,15 +147,14 @@ function play(c: Stage) {
     Object.assign(t.run!, r)
     t.run!.feed.unshift(e)
     push(t)
-    c.setDrawer(id)
   }
   const go: Record<string, () => void> = {
     '01': () => c.setModal({ type: 'new', init: { ...draft, images: ['log-list.png', 'export-dialog.png'], accept: [{ text: '导出行数与筛选结果一致', done: false, images: ['csv-result.png'] }, { text: '中文内容无乱码', done: false }] } }),
     '02': () => c.setModal({ type: 'new' }),
     '03': () => c.setModal({ type: 'run', id: 't31' }),
-    '04': () => c.setDrawer('t28'),
-    '05': () => c.setDrawer('t30'),
-    '06': () => c.setDrawer('t27'),
+    '04': () => {},
+    '05': () => {},
+    '06': () => {},
     '07': () => c.setDrawer('archive'),
     '36': () => c.setModal({ type: 'about' }),
     '37': () => choose(),
@@ -177,15 +172,15 @@ function play(c: Stage) {
     '15': () => c.setModal({ type: 'edit', id: 't31' }),
     '16': () => c.setView('list'),
     '17': () => c.setView('timeline'),
-    '18': () => c.setDrawer('t31'),
-    '19': () => tabOf('desc'),
-    '20': () => c.setDrawer('t28'),
-    '21': () => both('t28', { type: 'stop', id: 't28' }),
-    '22': () => both('t30', { type: 'reject', id: 't30', text: '请补充回滚方案，并标注影响范围。' }),
-    '23': () => both('t27', { type: 'move', id: 't27' }),
+    '18': () => c.setModal({ type: 'edit', id: 't31' }),
+    '19': () => c.setModal({ type: 'edit', id: 't28' }),
+    '20': () => {},
+    '21': () => c.setModal({ type: 'stop', id: 't28' }),
+    '22': () => c.setModal({ type: 'reject', id: 't30', text: '请补充回滚方案，并标注影响范围。' }),
+    '23': () => c.setModal({ type: 'move', id: 't27' }),
     '24': () => both('archive', { type: 'restore', id: 't23' }),
     '25': () => c.setModal({ type: 'delete', id: 't34' }),
-    '26': () => tabOf('files'),
+    '26': () => {},
     '27': () => c.setModal({ type: 'new', schedule: true, init: { ...draft, start: '2026-01-15', due: '2026-01-18' } }),
     '28': () =>
       mark(
@@ -215,10 +210,7 @@ function play(c: Stage) {
       handlers.get('meta')?.({ agents: D.agents })
       c.setModal({ type: 'run', id: 't31' })
     },
-    '35': () => {
-      tabOf('desc')
-      setTimeout(() => c.root.querySelector<HTMLElement>('.drawer .pic button')!.click(), 60)
-    },
+    '35': () => {},
     '33': () => c.x.accept(view(need('t30')))
   }
   const choose = (q?: string) => {

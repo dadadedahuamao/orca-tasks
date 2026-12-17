@@ -165,7 +165,9 @@ export const PrioPop = ({ t, p, x }: { t: TaskView; p: PopState; x: Actions }) =
 )
 export function TaskMenu({ t, p, x }: { t: TaskView; p: PopState; x: Actions }) {
   const s = t.status
-  const ask = (type: 'edit' | 'run' | 'stop' | 'move' | 'restore' | 'delete') => () => x.modal({ type, id: t.id })
+  const r = t.run
+  const reachable = !!(r?.hasSession || r?.hasTerminal)
+  const ask = (type: 'edit' | 'run' | 'reject' | 'stop' | 'move' | 'restore' | 'delete') => () => x.modal({ type, id: t.id })
   const copy = () => {
     const { id: _, start: _s, due: _d, ...rest } = inputOf(t)
     // 原工作区已经移除时改用默认位置
@@ -174,11 +176,6 @@ export function TaskMenu({ t, p, x }: { t: TaskView; p: PopState; x: Actions }) 
   }
   return (
     <Pop anchor={p.anchor} width={196} align="end" label="任务操作" onClose={x.closePop}>
-      {!p.inDrawer && (
-        <MI icon="panel-right" onClick={() => x.open(t.id)}>
-          查看详情
-        </MI>
-      )}
       <MI icon="pencil" onClick={ask('edit')}>
         编辑任务
       </MI>
@@ -199,10 +196,20 @@ export function TaskMenu({ t, p, x }: { t: TaskView; p: PopState; x: Actions }) 
           停止执行
         </MI>
       )}
-      {s === 'pending' && (
-        <MI icon="check" onClick={() => x.accept(t)}>
-          标记完成
+      {s === 'pending' && (t.reason === 'question' || t.reason === 'review') && reachable && (
+        <MI icon="message-square" onClick={ask('reject')}>
+          退回修改
         </MI>
+      )}
+      {s === 'pending' && (
+        <>
+          <MI icon="rotate-ccw" onClick={ask('run')}>
+            重新执行
+          </MI>
+          <MI icon="check" onClick={() => x.accept(t)}>
+            标记完成
+          </MI>
+        </>
       )}
       {s === 'done' && !t.archivedAt && (
         <>
@@ -213,6 +220,11 @@ export function TaskMenu({ t, p, x }: { t: TaskView; p: PopState; x: Actions }) 
             移入归档
           </MI>
         </>
+      )}
+      {reachable && (
+        <MI icon="arrow-up-right" onClick={() => x.terminal(t)}>
+          {r?.chat ? '打开会话' : '打开终端'}
+        </MI>
       )}
       {t.archivedAt && (
         <MI icon="archive-restore" onClick={ask('restore')}>

@@ -1,11 +1,10 @@
 // 任务表单与对话框
 import type { ComponentChildren } from 'preact'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
-import type { Check as Criterion, TaskDetail, TaskInput, TaskView } from '../shared/types.ts'
-import { addDays, code, dayKey, md, monday, pad, range } from '../shared/util.ts'
+import type { Check as Criterion, TaskInput, TaskView } from '../shared/types.ts'
+import { addDays, dayKey, md, monday, pad, range } from '../shared/util.ts'
 import type { Actions } from './app.tsx'
 import { AgentMark, AgentModelPicker, type Anchor, Check, EnvTag, Icon, Modal, Picker, Pop, Portal, Prio, PRIORITIES, ProjectPicker, rectOf } from './base.tsx'
-import { Term } from './drawer.tsx'
 import { PIC_MAX, PicButton, Pics, pasted, upload } from './images.tsx'
 import { agentLabel, agentOf, agentsOf, alignAgent, db, defaultAgent, defaultEffort, defaultModel, defaultProject, env, envNameOf, envOfProject, placeOf, projectName, wsIn, wsLabel, wsOf } from './env.ts'
 
@@ -573,29 +572,6 @@ export function Reject({ t, text = '', x }: { t: TaskView; text?: string; x: Act
           请填写修改意见
         </p>
       )}
-    </Modal>
-  )
-}
-export function TermModal({ t, d, x }: { t: TaskView; d: TaskDetail | null; x: Actions }) {
-  const live = t.status === 'running'
-  const foot = (
-    <>
-      <span class="grow dim">{live ? '每 2 秒更新一次' : '会话已暂停，等待输入'}</span>
-      <button class="btn" onClick={x.closeModal}>
-        关闭
-      </button>
-      <button class="btn primary" disabled={x.busy} onClick={() => x.terminal(t)}>
-        <Icon n="arrow-up-right" s />
-        切换到终端
-      </button>
-    </>
-  )
-  return (
-    <Modal title={`${agentOf(t.agent).name} 的终端`} width={680} onClose={x.closeModal} foot={foot}>
-      <p style={{ marginBottom: '12px' }}>
-        {projectName(t)}，{placeOf(t)}
-      </p>
-      <Term text={d?.term || `${code(t)} 还没有终端输出`} live={live} />
     </Modal>
   )
 }

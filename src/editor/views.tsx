@@ -40,16 +40,117 @@ const stop =
   }
 const since = (ms = 0) => ago(ms, env.now())
 
+/** 渲染任务卡片底部的核心操作按钮（每张卡片最多 2 个，左次右主） */
+function CardActions({ t, x, compact = false }: { t: TaskView; x: Actions; compact?: boolean }) {
+  const busy = x.busy
+  const r = t.run
+  const at = r?.chat ? '会话' : '终端'
+  const reachable = !!(r?.hasSession || r?.hasTerminal)
+  const clsOf = (kind = '') => (compact ? `btn sm ${kind}`.trim() : `cbtn ${kind}`.trim())
+  /** 生成打开会话或终端按钮，点击直接打开独立新窗口或切到终端 */
+  const openBtn = (kind: string, text: string) => (
+    <button type="button" class={clsOf(kind)} disabled={busy} title={r?.chat ? '在独立新窗口中打开会话' : '切换到任务终端'} onClick={stop(() => x.terminal(t))}>
+      <Icon n={r?.chat ? 'message-square' : 'square-terminal'} s />
+      <span>{text}</span>
+      <Icon n="arrow-up-right" s />
+    </button>
+  )
+  /** 生成普通动作按钮 */
+  const actBtn = (kind: string, icon: string, text: string, fn: () => void) => (
+    <button type="button" class={clsOf(kind)} disabled={busy} onClick={stop(fn)}>
+      <Icon n={icon} s />
+      <span>{text}</span>
+    </button>
+  )
+
+  if (t.status === 'todo') return actBtn('primary solo', 'play', '执行任务', () => x.modal({ type: 'run', id: t.id }))
+  if (t.status === 'running') {
+    return (
+      <>
+        {actBtn('danger', 'square', '停止', () => x.modal({ type: 'stop', id: t.id }))}
+        {openBtn('primary', `打开${at}`)}
+      </>
+    )
+  }
+  if (t.status === 'done') {
+    return (
+      <>
+        {reachable && openBtn('', `打开${at}`)}
+        {actBtn('primary', 'archive', '移入归档', () => x.modal({ type: 'move', id: t.id }))}
+      </>
+    )
+  }
+  // 待处理各子场景：按等待原因精准提供核心 2 个按钮
+  if (t.reason === 'question' && r?.interactive) {
+    return (
+      <>
+        {actBtn('danger', 'square', '停止', () => x.modal({ type: 'stop', id: t.id }))}
+        {openBtn('primary', '去终端回答')}
+      </>
+    )
+  }
+  if (t.reason === 'question' && reachable) {
+    return (
+      <>
+        {openBtn('', `打开${at}`)}
+        {actBtn('primary', 'check', '确认方案', () => x.confirm(t))}
+      </>
+    )
+  }
+  if (t.reason === 'review' && reachable) {
+    return (
+      <>
+        {openBtn('', `打开${at}`)}
+        {actBtn('primary', 'check', '验收通过', () => x.accept(t))}
+      </>
+    )
+  }
+  if (t.reason === 'paused' && reachable) {
+    return (
+      <>
+        {openBtn('', `打开${at}`)}
+        {actBtn('primary', 'play', '继续执行', () => x.resume(t))}
+      </>
+    )
+  }
+  if (t.reason === 'permission') {
+    return (
+      <>
+        {actBtn('danger', 'square', '停止', () => x.modal({ type: 'stop', id: t.id }))}
+        {openBtn('primary', r?.chat ? '去处理授权' : '去终端授权')}
+      </>
+    )
+  }
+  if (t.reason === 'start') {
+    return (
+      <>
+        {actBtn('danger', 'square', '停止', () => x.modal({ type: 'stop', id: t.id }))}
+        {openBtn('primary', `打开${at}`)}
+      </>
+    )
+  }
+  if (r?.hasSession) {
+    return (
+      <>
+        {openBtn('', `打开${at}`)}
+        {actBtn('primary', 'play', '继续会话', () => x.resume(t))}
+      </>
+    )
+  }
+  return (
+    <>
+      {actBtn('', 'check', '标记完成', () => x.accept(t))}
+      {actBtn('primary', 'rotate-ccw', '重新执行', () => x.modal({ type: 'run', id: t.id }))}
+    </>
+  )
+}
+
 /* ---------- 看板 ---------- */
-function Card({ t, q, sel, x }: { t: TaskView; q: string; sel: boolean; x: Actions }) {
+/** 渲染单个任务卡片，核心按钮前置到卡片底部，空白处不触发弹窗以防误触 */
+function Card({ t, q, x }: { t: TaskView; q: string; x: Actions }) {
   const r = t.run
   const a = agentOf(t.agent, t.envId)
   const envName = envNameOf(t)
-  const key = (e: KeyboardEvent) => {
-    if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return
-    e.preventDefault()
-    x.open(t.id)
-  }
   const ctx = (e: MouseEvent) => {
     e.preventDefault()
     x.menu(t.id, { left: e.clientX, right: e.clientX, top: e.clientY, bottom: e.clientY })
@@ -69,14 +170,10 @@ function Card({ t, q, sel, x }: { t: TaskView; q: string; sel: boolean; x: Actio
   }
   return (
     <article
-      class={'card' + (sel ? ' sel' : '')}
-      tabIndex={0}
-      role="button"
+      class="card"
       aria-label={`${code(t)} ${t.title}，${STATUS[t.status]}`}
       draggable
       data-id={t.id}
-      onClick={() => x.open(t.id)}
-      onKeyDown={key}
       onContextMenu={ctx}
       onDragStart={dragStart}
       onDragEnd={dragEnd}
@@ -116,12 +213,7 @@ function Card({ t, q, sel, x }: { t: TaskView; q: string; sel: boolean; x: Actio
         <AgentMark id={a.id} name={a.name} />
         <span class="trunc">{a.name}</span>
         <span class="grow" />
-        {t.status === 'todo' && (
-          <button class="btn sm" onClick={stop(() => x.modal({ type: 'run', id: t.id }))}>
-            <Icon n="play" />
-            执行
-          </button>
-        )}
+        {t.status === 'todo' && <span class="time num">{since(t.updatedAt)}</span>}
         {t.status === 'running' && r && (
           <>
             <Spark v={spark(r.calls, env.now())} />
@@ -138,12 +230,15 @@ function Card({ t, q, sel, x }: { t: TaskView; q: string; sel: boolean; x: Actio
           </span>
         )}
       </div>
+      <div class="card-acts">
+        <CardActions t={t} x={x} />
+      </div>
     </article>
   )
 }
 const EMPTY_TEXT: Record<S, string> = { todo: '还没有待启动的任务', running: '没有正在执行的任务', pending: '没有需要你处理的事', done: '完成的任务会出现在这里' }
 
-export function Board({ list, f, sel, x, dragging }: { list: TaskView[]; f: Filter; sel: string | null; x: Actions; dragging: TaskView | null }) {
+export function Board({ list, f, x, dragging }: { list: TaskView[]; f: Filter; x: Actions; dragging: TaskView | null }) {
   const [over, setOver] = useState<S | null>(null)
   return (
     <div class="board">
@@ -181,7 +276,7 @@ export function Board({ list, f, sel, x, dragging }: { list: TaskView[]; f: Filt
             </header>
             <div class="col-b">
               {items.map((t) => (
-                <Card key={t.id} t={t} q={f.q.trim()} sel={sel === t.id} x={x} />
+                <Card key={t.id} t={t} q={f.q.trim()} x={x} />
               ))}
               {!items.length && <div class="empty">{x.filtered ? '没有符合条件的任务' : EMPTY_TEXT[s]}</div>}
             </div>
@@ -199,7 +294,7 @@ export function List({ list, f, x }: { list: TaskView[]; f: Filter; x: Actions }
     const a = agentOf(t.agent, t.envId)
     const envName = envNameOf(t)
     return (
-      <div class="tr" role="row" tabIndex={0} key={t.id} onClick={() => x.open(t.id)} onKeyDown={(e) => e.target === e.currentTarget && e.key === 'Enter' && x.open(t.id)}>
+      <div class="tr" role="row" key={t.id} onContextMenu={(e) => { e.preventDefault(); x.menu(t.id, { left: e.clientX, right: e.clientX, top: e.clientY, bottom: e.clientY }) }}>
         <div>
           <span class="id num">
             <Hit text={code(t)} q={q} />
@@ -229,17 +324,7 @@ export function List({ list, f, x }: { list: TaskView[]; f: Filter; x: Actions }
               <Elapsed from={t.run.startedAt} />
             </span>
           )}
-          {t.status === 'todo' && (
-            <button class="btn sm" onClick={stop(() => x.modal({ type: 'run', id: t.id }))}>
-              <Icon n="play" />
-              执行
-            </button>
-          )}
-          {t.status === 'pending' && (
-            <button class="btn sm" onClick={stop(() => x.open(t.id))}>
-              处理
-            </button>
-          )}
+          <CardActions t={t} x={x} compact />
           <button class="ib sm" aria-label="更多操作" onClick={stop((e) => x.menu(t.id, rectOf(e)))}>
             <Icon n="ellipsis" />
           </button>
@@ -314,8 +399,9 @@ export function Timeline({ list, week, x }: { list: TaskView[]; week: string; x:
           const j = b > to ? 6 : days.indexOf(b)
           const ag = agentOf(t.agent)
           const text = t.status === 'pending' ? REASON[t.reason ?? 'review'] : t.status === 'running' ? t.run?.now : STATUS[t.status]
+          const openDirect = () => (t.run?.hasSession || t.run?.hasTerminal ? x.terminal(t) : x.modal({ type: 'edit', id: t.id }))
           return (
-            <div class="row" key={t.id} onClick={() => x.open(t.id)}>
+            <div class="row" key={t.id} onClick={openDirect}>
               <div class="nm">
                 <Status s={t.status} />
                 <span class="trunc" style={{ fontWeight: 500 }}>
