@@ -380,6 +380,8 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
         if (res?.remote) {
           void navigator.clipboard?.writeText(res.title).catch(() => {})
           say(`请在左侧栏「${res.envName} › ${res.projectName}」查看会话「${res.title}」（已复制会话名）`)
+        } else if (res?.occupied) {
+          say(`该工作区已在其他独立窗口打开，关闭独立窗口后即可在当前窗口切换（会话：「${res.title}」）`)
         } else if (res?.fallback) {
           say(`请在左侧栏「${res.projectName}${res.branch ? ` › ${res.branch}` : ''}」查看会话「${res.title}」`)
         }

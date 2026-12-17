@@ -111,6 +111,8 @@ export class Service {
   private ticking = false
   private metaJson = ''
   private lastFocus: string | undefined
+  /** 当前主窗口实际聚焦的工作区（包含隐藏的任务中心），用于切换结果校验 */
+  private activeWorkspaceId: string | undefined
   /** 正在由看板启动、需要指定模型的会话。新建工作树时还不知道工作区 */
   private launching: { at: number; agent: string; model: string; workspaceId?: string }[] = []
 
@@ -181,8 +183,9 @@ export class Service {
     this.metaJson = json
     this.d.post('meta', this.meta())
   }
-  /** 记住看板之外最近使用的工作区，新建任务时默认选中 */
+  /** 记录当前焦点工作区，并记住看板之外最近使用的业务工作区供新建任务默认选中 */
   onFocus(workspaceId?: string) {
+    this.activeWorkspaceId = workspaceId
     if (workspaceId && this.workspaces.some((w) => w.id === workspaceId)) this.lastFocus = workspaceId
   }
   /** 任务新建的工作树换成它来源的工作区，新任务不应接着在别的任务里做 */
@@ -786,22 +789,45 @@ export class Service {
     if (!ok) throw new UserError(`${agentName(t.agent)} 恢复后没有响应，请打开终端查看`)
     await this.sleep(600)
   }
-  /** 轮询确认宿主是否已切到目标工作区 */
+  /** 轮询确认当前主窗口是否已切到目标工作区 */
   private async waitWorkspaceFocused(workspaceId: string) {
     if (!workspaceId) return false
-    if (this.lastFocus === workspaceId) return true
+    if (this.activeWorkspaceId === workspaceId) return true
     for (let i = 0; i < 4; i++) {
       if (i > 0) await this.sleep(50)
-      if (this.lastFocus === workspaceId) return true
+      if (this.activeWorkspaceId === workspaceId) return true
       const ctx = await this.call('workspace.readContext').catch(() => null)
+      if (ctx?.workspaceId) this.activeWorkspaceId = ctx.workspaceId
       if (ctx?.workspaceId === workspaceId) {
-        this.lastFocus = workspaceId
+        if (this.workspaces.some((w) => w.id === workspaceId)) this.lastFocus = workspaceId
         return true
       }
     }
     return false
   }
-  /** 打开任务关联的独立会话新窗口或聚焦对应终端 */
+  /** 检查目标工作区是否正被另一个独立的 Orca 窗口占用 */
+  private async findOccupiedWindow(r: Run) {
+    if (!this.d.chat?.listWindows) return null
+    try {
+      const windows = await this.d.chat.listWindows()
+      const inst = r.workspaceId?.match(/^(?:identity:)?wt2:[^:]+:(.+)$/)?.[1]
+      return (
+        windows.find((w) => {
+          if (!w || w.kind === 'main' || w.windowKey === 'main' || w.live === false) return false
+          return (w.claims ?? []).some((c) => {
+            if (inst && c.instanceId && c.instanceId === inst) return true
+            if (r.workspaceId && c.workspaceKey && c.workspaceKey === r.workspaceId) return true
+            const claimPath = c.workspaceKey?.includes('::') ? c.workspaceKey.slice(c.workspaceKey.indexOf('::') + 2) : ''
+            return !!(r.path && claimPath && samePath(r.path, claimPath))
+          })
+        }) ?? null
+      )
+    } catch (e) {
+      this.log(`查询 Orca 窗口占用状态失败：${textOf(e)}`)
+      return null
+    }
+  }
+  /** 在当前窗口切换到任务会话所在工作区或聚焦对应终端 */
   async focus(id: string) {
     const t = this.need(id)
     const r = t.run
@@ -850,6 +876,17 @@ export class Service {
         }
       }
       if (!focused) {
+        const occupied = await this.findOccupiedWindow(r)
+        if (occupied) {
+          this.log(`任务 ${code(t)} 所在工作区正被独立窗口占用（${occupied.title ?? occupied.windowKey ?? '独立窗口'}），不新开窗口并返回提示`)
+          return {
+            occupied: true,
+            windowTitle: occupied.title ?? '',
+            projectName: this.projects.find((p) => p.id === t.projectId)?.name ?? t.projectName,
+            branch: r.branch || t.branch,
+            title: `${code(t)} ${t.title}`
+          }
+        }
         this.log(`任务 ${code(t)} 未能在当前窗口切换到目标工作区，返回手动定位提示`)
         return {
           fallback: true,
