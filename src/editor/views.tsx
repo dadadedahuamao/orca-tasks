@@ -47,9 +47,9 @@ function CardActions({ t, x, compact = false }: { t: TaskView; x: Actions; compa
   const at = r?.chat ? '会话' : '终端'
   const reachable = !!(r?.hasSession || r?.hasTerminal)
   const clsOf = (kind = '') => (compact ? `btn sm ${kind}`.trim() : `cbtn ${kind}`.trim())
-  /** 生成打开会话或终端按钮，点击直接在当前窗口切换到对应工作区或终端 */
+  /** 生成打开会话或终端按钮，点击优先在独立新窗口打开会话或切到终端 */
   const openBtn = (kind: string, text: string) => (
-    <button type="button" class={clsOf(kind)} disabled={busy} title={r?.chat ? '在当前窗口切换到会话所在工作区' : '切换到任务终端'} onClick={stop(() => x.terminal(t))}>
+    <button type="button" class={clsOf(kind)} disabled={busy} title={r?.chat ? '在独立新窗口中打开会话' : '切换到任务终端'} onClick={stop(() => x.terminal(t))}>
       <Icon n={r?.chat ? 'message-square' : 'square-terminal'} s />
       <span>{text}</span>
       <Icon n="arrow-up-right" s />

@@ -20,20 +20,6 @@ export interface RemoteAgentState {
   worktreeId?: string
   paneKey?: string
 }
-export interface OrcaWindowClaim {
-  kind?: string
-  hostId?: string
-  workspaceKey?: string
-  instanceId?: string
-}
-export interface OrcaWindowInfo {
-  windowKey?: string
-  kind?: string
-  title?: string
-  focused?: boolean
-  live?: boolean
-  claims?: OrcaWindowClaim[]
-}
 interface Open { agent: string; model?: string; effort?: string; prompt: string; show: boolean; envId?: string }
 export interface ChatApi {
   start(o: Open & { workspaceId: string }): Promise<Started>
@@ -50,8 +36,8 @@ export interface ChatApi {
   closeTerminal(id: string, envId?: string): Promise<unknown>
   /** 在当前窗口激活指定工作区 */
   activate?(selector: string, envId?: string): Promise<unknown>
-  /** 查询当前已打开的 Orca 桌面窗口及工作区占用状态 */
-  listWindows?(): Promise<OrcaWindowInfo[]>
+  /** 以独立新窗口打开指定工作区并前置聚焦（已有独立窗口时由 Orca 复用并聚焦） */
+  openWindow?(selector: string, envId?: string): Promise<unknown>
   listAgents?(envId?: string): Promise<RemoteAgentState[]>
   showAgent?(id: string, envId?: string): Promise<RemoteAgentState | null>
 }
@@ -127,9 +113,10 @@ export function chatApi(cli: Cli): ChatApi {
     rename: (id, name, envId) => cli(['chat', 'rename', '--session', id, '--name', name, ...envArgs(envId)]),
     closeTerminal: (id, envId) => cli(['terminal', 'close', '--terminal', id, ...envArgs(envId)]),
     activate: (selector, envId) => cli(['worktree', 'activate', '--worktree', selector, ...envArgs(envId)], { timeout: 1e4 }),
-    listWindows: async () => {
-      const r = await cli<{ windows?: OrcaWindowInfo[] }>(['window', 'list'], { timeout: 5e3 })
-      return r.windows ?? []
+    openWindow: async (selector, envId) => {
+      const r = await cli<{ windowKey?: string }>(['open', '--new-window', '--worktree', selector, ...envArgs(envId)], { timeout: 1.5e4 })
+      if (r?.windowKey) await cli(['window', 'focus', r.windowKey], { timeout: 5e3 }).catch(() => {})
+      return r
     },
     listAgents: async (envId) => {
       const r = await cli<{ agents?: RemoteAgentState[] }>(['agent', 'list', ...envArgs(envId)], { timeout: 5e3 })

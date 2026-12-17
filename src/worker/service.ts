@@ -805,29 +805,7 @@ export class Service {
     }
     return false
   }
-  /** 检查目标工作区是否正被另一个独立的 Orca 窗口占用 */
-  private async findOccupiedWindow(r: Run) {
-    if (!this.d.chat?.listWindows) return null
-    try {
-      const windows = await this.d.chat.listWindows()
-      const inst = r.workspaceId?.match(/^(?:identity:)?wt2:[^:]+:(.+)$/)?.[1]
-      return (
-        windows.find((w) => {
-          if (!w || w.kind === 'main' || w.windowKey === 'main' || w.live === false) return false
-          return (w.claims ?? []).some((c) => {
-            if (inst && c.instanceId && c.instanceId === inst) return true
-            if (r.workspaceId && c.workspaceKey && c.workspaceKey === r.workspaceId) return true
-            const claimPath = c.workspaceKey?.includes('::') ? c.workspaceKey.slice(c.workspaceKey.indexOf('::') + 2) : ''
-            return !!(r.path && claimPath && samePath(r.path, claimPath))
-          })
-        }) ?? null
-      )
-    } catch (e) {
-      this.log(`查询 Orca 窗口占用状态失败：${textOf(e)}`)
-      return null
-    }
-  }
-  /** 在当前窗口切换到任务会话所在工作区或聚焦对应终端 */
+  /** 打开任务关联的独立会话新窗口或聚焦对应终端 */
   async focus(id: string) {
     const t = this.need(id)
     const r = t.run
@@ -852,7 +830,19 @@ export class Service {
           ].filter(Boolean)
         )
       ]
-      // 直接在当前主窗口切换到目标工作区，不再新开独立窗口
+      // 优先以独立新窗口打开目标工作区会话，保持主窗口任务看板不动（已有独立窗口时由 Orca 复用并前置聚焦）
+      if (this.d.chat?.openWindow) {
+        for (const sel of selectors) {
+          try {
+            await this.d.chat.openWindow(sel)
+            this.log(`已通过独立新窗口打开任务 ${code(t)} 会话（选择器：${sel}）`)
+            return null
+          } catch (e) {
+            this.log(`通过独立新窗口打开任务 ${code(t)} 失败（${sel}）：${textOf(e)}`)
+          }
+        }
+      }
+      // 独立新窗口不可用时降级为在原窗口切换到目标工作区
       await this.call('workspace.open', { workspaceId: r.workspaceId }).catch((e) => {
         this.log(`通过 workspace.open 切换工作区失败（${r.workspaceId}）：${textOf(e)}`)
       })
@@ -876,18 +866,7 @@ export class Service {
         }
       }
       if (!focused) {
-        const occupied = await this.findOccupiedWindow(r)
-        if (occupied) {
-          this.log(`任务 ${code(t)} 所在工作区正被独立窗口占用（${occupied.title ?? occupied.windowKey ?? '独立窗口'}），不新开窗口并返回提示`)
-          return {
-            occupied: true,
-            windowTitle: occupied.title ?? '',
-            projectName: this.projects.find((p) => p.id === t.projectId)?.name ?? t.projectName,
-            branch: r.branch || t.branch,
-            title: `${code(t)} ${t.title}`
-          }
-        }
-        this.log(`任务 ${code(t)} 未能在当前窗口切换到目标工作区，返回手动定位提示`)
+        this.log(`任务 ${code(t)} 未能自动打开独立窗口或切换工作区，返回手动定位提示`)
         return {
           fallback: true,
           projectName: this.projects.find((p) => p.id === t.projectId)?.name ?? t.projectName,

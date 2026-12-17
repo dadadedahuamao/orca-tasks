@@ -280,7 +280,7 @@ test('命令行参数与错误识别', async () => {
   const api = chatApi(async (args) => {
     seen.push(args)
     if (args.includes('gemini')) throw Object.assign(new Error('x'), { code: 'agent_launch_surface_unavailable' })
-    if (args[0] === 'window' && args[1] === 'list') return { windows: [{ windowKey: 'main', kind: 'main' }] } as never
+    if (args[0] === 'open') return { ok: true, windowKey: 'win-1' } as never
     return { outcome: { kind: 'structured', sessionId: 's' } } as never
   })
   assert.deepEqual(await api.start({ agent: 'codex', model: 'm', effort: 'high', prompt: 'a\nb', show: true, workspaceId: 'w' }), { chat: 's' })
@@ -289,9 +289,9 @@ test('命令行参数与错误识别', async () => {
   assert.deepEqual(seen[1], ['agent', 'launch', '--worktree', 'w', '--agent', 'codex', '--surface', 'chat', '--prompt', 'x'])
   await api.activate!('id:w')
   assert.deepEqual(seen[2], ['worktree', 'activate', '--worktree', 'id:w'])
-  assert.deepEqual(await api.listWindows!(), [{ windowKey: 'main', kind: 'main' }])
-  assert.deepEqual(seen[3], ['window', 'list'])
-  assert.equal('openWindow' in api, false, '不应再提供新开独立窗口的 openWindow 方法')
+  await api.openWindow!('identity:wt2:local:1')
+  assert.deepEqual(seen[3], ['open', '--new-window', '--worktree', 'identity:wt2:local:1'])
+  assert.deepEqual(seen[4], ['window', 'focus', 'win-1'])
   await assert.rejects(api.start({ agent: 'gemini', prompt: 'a', show: false, workspaceId: 'w' }), NoChat)
 })
 test('整理会话内容', () => {
@@ -300,7 +300,8 @@ test('整理会话内容', () => {
   assert.deepEqual(turnOf(m), { said: '恢复', error: '' })
   assert.equal(turnOf(toMessages([user('说明'), agent('好'), error('断开')])).error, '断开')
 })
-test('打开本机聊天会话直接在当前窗口切换工作区，且切入看板后不被旧 lastFocus 误判', async () => {
+test('打开本机聊天会话优先直接打开独立新窗口，不切走主窗口', async () => {
+  const opened: string[] = []
   const activated: string[] = []
   const chat: ChatApi = {
     start: async () => ({ chat: 'c-win' }),
@@ -309,6 +310,10 @@ test('打开本机聊天会话直接在当前窗口切换工作区，且切入�
     send: async () => ({}),
     rename: async () => ({}),
     closeTerminal: async () => ({}),
+    openWindow: async (selector) => {
+      opened.push(selector)
+      return { windowKey: 'win-2' }
+    },
     activate: async (selector) => {
       activated.push(selector)
       x.s.onFocus('w1')
@@ -317,21 +322,48 @@ test('打开本机聊天会话直接在当前窗口切换工作区，且切入�
   }
   const x = await setup({ chat })
   const { task } = await x.s.save(x.input({ run: true }))
-  // 先停留在业务工作区 w1，再切入隐藏的任务中心工作区，模拟从任务看板点击打开会话
+  x.calls.length = 0
+  const res = await x.s.focus(task.id)
+  assert.equal(res, null)
+  assert.deepEqual(opened, ['id:w1'])
+  assert.deepEqual(activated, [])
+  assert.ok(!x.calls.some(([m]) => m === 'workspace.open'), '成功打开独立新窗口后不再切走主窗口')
+})
+test('独立新窗口打开失败时降级在当前窗口切换，切入看板后不被旧 lastFocus 误判', async () => {
+  const opened: string[] = []
+  const activated: string[] = []
+  const chat: ChatApi = {
+    start: async () => ({ chat: 'c-deg' }),
+    create: async () => ({ chat: 'c-deg' }),
+    read: async () => [user('任务说明')],
+    send: async () => ({}),
+    rename: async () => ({}),
+    closeTerminal: async () => ({}),
+    openWindow: async (selector) => {
+      opened.push(selector)
+      throw new Error('open failed')
+    },
+    activate: async (selector) => {
+      activated.push(selector)
+      x.s.onFocus('w1')
+      return {}
+    }
+  }
+  const x = await setup({ chat })
+  const { task } = await x.s.save(x.input({ run: true }))
+  // 先停留在业务工作区 w1，再切入隐藏的任务中心工作区，模拟从任务看板降级切换
   x.s.onFocus('w1')
   x.s.onFocus('center-hidden')
   x.calls.length = 0
   const res = await x.s.focus(task.id)
   assert.equal(res, null)
-  assert.ok(x.calls.some(([m]) => m === 'workspace.open'), '应在当前窗口调用 workspace.open')
+  assert.deepEqual(opened, ['id:w1', 'path:D:/work/app'])
+  assert.ok(x.calls.some(([m]) => m === 'workspace.open'), '降级时应在当前窗口调用 workspace.open')
   assert.deepEqual(activated, ['id:w1'], '切入看板后不应因 lastFocus 残留而跳过 activate 兜底')
 })
-test('当前窗口切换工作区失败时，若被独立窗口占用则返回占用提示，否则返回定位提示', async () => {
+test('独立新窗口与当前窗口切换全部失败时返回定位提示', async () => {
+  const opened: string[] = []
   const activated: string[] = []
-  let windows = [
-    { windowKey: 'main', kind: 'main', live: true, claims: [] as { workspaceKey?: string; instanceId?: string }[] },
-    { windowKey: 'win-2', kind: 'workspace', title: '平台 · main', live: true, claims: [{ workspaceKey: 'repo-1::D:/work/app' }] }
-  ]
   const chat: ChatApi = {
     start: async () => ({ chat: 'c-fb' }),
     create: async () => ({ chat: 'c-fb' }),
@@ -339,7 +371,10 @@ test('当前窗口切换工作区失败时，若被独立窗口占用则返回�
     send: async () => ({}),
     rename: async () => ({}),
     closeTerminal: async () => ({}),
-    listWindows: async () => windows,
+    openWindow: async (selector) => {
+      opened.push(selector)
+      throw new Error('open failed')
+    },
     activate: async (selector) => {
       activated.push(selector)
       throw new Error('activate failed')
@@ -347,13 +382,8 @@ test('当前窗口切换工作区失败时，若被独立窗口占用则返回�
   }
   const x = await setup({ chat })
   const { task } = await x.s.save(x.input({ run: true }))
-  const occupied = await x.s.focus(task.id)
-  assert.deepEqual(activated, ['id:w1', 'path:D:/work/app'])
-  assert.deepEqual(occupied, { occupied: true, windowTitle: '平台 · main', projectName: '平台', branch: 'main', title: 'ORC-001 修复分页' })
-
-  activated.length = 0
-  windows = [{ windowKey: 'main', kind: 'main', live: true, claims: [] }]
   const fallback = await x.s.focus(task.id)
+  assert.deepEqual(opened, ['id:w1', 'path:D:/work/app'])
   assert.deepEqual(activated, ['id:w1', 'path:D:/work/app'])
   assert.deepEqual(fallback, { fallback: true, projectName: '平台', branch: 'main', title: 'ORC-001 修复分页' })
 })

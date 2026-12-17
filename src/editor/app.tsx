@@ -61,7 +61,7 @@ export interface Actions {
   confirm(t: TaskView): void
   resume(t: TaskView): void
   reply(t: TaskView, text: string, msg?: string): void
-  /** 在当前窗口切换到会话所在工作区或终端 */
+  /** 在独立新窗口打开会话或切换到终端 */
   terminal(t: TaskView): void
   sure(type: ConfirmType, t: TaskView): void
   /** 执行单个或批量任务删除并提示关联会话清理结果 */
@@ -380,8 +380,6 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
         if (res?.remote) {
           void navigator.clipboard?.writeText(res.title).catch(() => {})
           say(`请在左侧栏「${res.envName} › ${res.projectName}」查看会话「${res.title}」（已复制会话名）`)
-        } else if (res?.occupied) {
-          say(`该工作区已在其他独立窗口打开，关闭独立窗口后即可在当前窗口切换（会话：「${res.title}」）`)
         } else if (res?.fallback) {
           say(`请在左侧栏「${res.projectName}${res.branch ? ` › ${res.branch}` : ''}」查看会话「${res.title}」`)
         }

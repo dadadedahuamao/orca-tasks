@@ -280,9 +280,11 @@ function chatApi(cli) {
     rename: (id, name, envId) => cli(["chat", "rename", "--session", id, "--name", name, ...envArgs(envId)]),
     closeTerminal: (id, envId) => cli(["terminal", "close", "--terminal", id, ...envArgs(envId)]),
     activate: (selector, envId) => cli(["worktree", "activate", "--worktree", selector, ...envArgs(envId)], { timeout: 1e4 }),
-    listWindows: async () => {
-      const r = await cli(["window", "list"], { timeout: 5e3 });
-      return r.windows ?? [];
+    openWindow: async (selector, envId) => {
+      const r = await cli(["open", "--new-window", "--worktree", selector, ...envArgs(envId)], { timeout: 15e3 });
+      if (r?.windowKey) await cli(["window", "focus", r.windowKey], { timeout: 5e3 }).catch(() => {
+      });
+      return r;
     },
     listAgents: async (envId) => {
       const r = await cli(["agent", "list", ...envArgs(envId)], { timeout: 5e3 });
@@ -1835,27 +1837,7 @@ var Service = class {
     }
     return false;
   }
-  /** 检查目标工作区是否正被另一个独立的 Orca 窗口占用 */
-  async findOccupiedWindow(r) {
-    if (!this.d.chat?.listWindows) return null;
-    try {
-      const windows = await this.d.chat.listWindows();
-      const inst = r.workspaceId?.match(/^(?:identity:)?wt2:[^:]+:(.+)$/)?.[1];
-      return windows.find((w) => {
-        if (!w || w.kind === "main" || w.windowKey === "main" || w.live === false) return false;
-        return (w.claims ?? []).some((c) => {
-          if (inst && c.instanceId && c.instanceId === inst) return true;
-          if (r.workspaceId && c.workspaceKey && c.workspaceKey === r.workspaceId) return true;
-          const claimPath = c.workspaceKey?.includes("::") ? c.workspaceKey.slice(c.workspaceKey.indexOf("::") + 2) : "";
-          return !!(r.path && claimPath && samePath(r.path, claimPath));
-        });
-      }) ?? null;
-    } catch (e) {
-      this.log(`查询 Orca 窗口占用状态失败：${textOf(e)}`);
-      return null;
-    }
-  }
-  /** 在当前窗口切换到任务会话所在工作区或聚焦对应终端 */
+  /** 打开任务关联的独立会话新窗口或聚焦对应终端 */
   async focus(id) {
     const t = this.need(id);
     const r = t.run;
@@ -1880,6 +1862,17 @@ var Service = class {
           ].filter(Boolean)
         )
       ];
+      if (this.d.chat?.openWindow) {
+        for (const sel of selectors) {
+          try {
+            await this.d.chat.openWindow(sel);
+            this.log(`已通过独立新窗口打开任务 ${code(t)} 会话（选择器：${sel}）`);
+            return null;
+          } catch (e) {
+            this.log(`通过独立新窗口打开任务 ${code(t)} 失败（${sel}）：${textOf(e)}`);
+          }
+        }
+      }
       await this.call("workspace.open", { workspaceId: r.workspaceId }).catch((e) => {
         this.log(`通过 workspace.open 切换工作区失败（${r.workspaceId}）：${textOf(e)}`);
       });
@@ -1903,18 +1896,7 @@ var Service = class {
         }
       }
       if (!focused) {
-        const occupied = await this.findOccupiedWindow(r);
-        if (occupied) {
-          this.log(`任务 ${code(t)} 所在工作区正被独立窗口占用（${occupied.title ?? occupied.windowKey ?? "独立窗口"}），不新开窗口并返回提示`);
-          return {
-            occupied: true,
-            windowTitle: occupied.title ?? "",
-            projectName: this.projects.find((p) => p.id === t.projectId)?.name ?? t.projectName,
-            branch: r.branch || t.branch,
-            title: `${code(t)} ${t.title}`
-          };
-        }
-        this.log(`任务 ${code(t)} 未能在当前窗口切换到目标工作区，返回手动定位提示`);
+        this.log(`任务 ${code(t)} 未能自动打开独立窗口或切换工作区，返回手动定位提示`);
         return {
           fallback: true,
           projectName: this.projects.find((p) => p.id === t.projectId)?.name ?? t.projectName,
