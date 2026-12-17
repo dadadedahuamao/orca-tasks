@@ -150,7 +150,10 @@ const calls: Record<string, (v: any) => unknown> = {
     const [head, body] = D.images[v.id].split(/,(.*)/s)
     return { n: 1, type: head.slice(5).split(';')[0], data: head.endsWith(';base64') ? body : btoa(decodeURIComponent(body)) }
   },
-  'ui.save': () => null
+  'ui.save': () => null,
+  'update.status': () => ({ phase: 'idle', currentVersion: '1.1.0', available: false }),
+  'update.check': () => ({ phase: 'latest', currentVersion: '1.1.0', available: false, lastCheckedAt: env.now() }),
+  'update.install': () => ({ phase: 'done', currentVersion: '1.1.0', installedVersion: '1.1.0', available: false })
 }
 const api: Api = {
   request: async (key, v) => JSON.parse(JSON.stringify((await calls[key]!(v && JSON.parse(JSON.stringify(v)))) ?? null)),

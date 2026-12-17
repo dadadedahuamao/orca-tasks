@@ -13,10 +13,17 @@ import { withModels } from './models.ts'
 import { RemoteDiscovery } from './remote.ts'
 import { Service, UserError, type StatusEvent, type ToolEvent } from './service.ts'
 import { Store, type KV } from './store.ts'
+import { Updater } from './updater.ts'
+import { UPDATE_INITIAL_DELAY_MS, UPDATE_POLL_TICK_MS } from '../shared/update.ts'
+
+declare const APP_VERSION: string
+
+const UPDATE_REPO = 'dadadedahuamao/orca-tasks'
 
 let service: Service | undefined
 let bridge: Bridge | undefined
 let timers: NodeJS.Timeout[] = []
+let initTimer: NodeJS.Timeout | undefined
 let store: Store | undefined
 
 export default async function activate(orca: OrcaWorkerApi) {
@@ -53,11 +60,22 @@ export default async function activate(orca: OrcaWorkerApi) {
     hides: center.owns
   }))
 
+  const updater = new Updater({
+    currentVersion: typeof APP_VERSION === 'string' ? APP_VERSION : '1.1.0',
+    repo: UPDATE_REPO,
+    kv,
+    cli: orcaCli,
+    runningCount: () => [...store!.tasks.values()].filter((t) => !t.archivedAt && t.status === 'running').length,
+    post,
+    log
+  })
+
   // 先注册再读取数据，启动期间到达的请求等待初始化完成
   const ready = center
     .init()
     .catch((e) => log('添加任务中心失败：' + (e as Error).message))
     .then(() => s.init())
+    .then(() => updater.init())
   ready.catch((e) => log('启动失败：' + (e as Error).message))
   const on = (name: string, fn: (input: never) => unknown) =>
     orca.panels.handle(name, async (input) => {
@@ -97,6 +115,9 @@ export default async function activate(orca: OrcaWorkerApi) {
   on('ui.save', (v: unknown) => {
     s.ui = v
   })
+  on('update.status', () => updater.status())
+  on('update.check', (v: { force?: boolean; silent?: boolean } | null) => updater.check({ force: !!v?.force, silent: !!v?.silent }))
+  on('update.install', (v: { forceStandalone?: boolean } | null) => updater.install({ forceStandalone: !!v?.forceStandalone }))
 
   orca.events.on('agent.status.changed', (e) => void ready.then(() => s.onStatus(e as StatusEvent)).catch((err) => log('处理状态失败：' + (err as Error).message)))
   const changed = () => void ready.then(() => s.refresh()).catch(() => {})
@@ -163,16 +184,24 @@ export default async function activate(orca: OrcaWorkerApi) {
   await ready
   bridge = new Bridge({ service: s, openBoard, log })
   void bridge.start().catch((e) => log('启动本机建单桥接失败：' + (e as Error).message))
-  timers = [setInterval(() => void s.tick(), 5e3), setInterval(() => {
-    s.sweep()
-    void s.cleanImages()
-  }, 36e5)]
+  timers = [
+    setInterval(() => void s.tick(), 5e3),
+    setInterval(() => {
+      s.sweep()
+      void s.cleanImages()
+    }, 36e5),
+    setInterval(() => void updater.maybeAutoCheck().catch((e) => log('定时检测更新异常：' + (e as Error).message)), UPDATE_POLL_TICK_MS)
+  ]
+  initTimer = setTimeout(() => void updater.maybeAutoCheck().catch((e) => log('首次检测更新异常：' + (e as Error).message)), UPDATE_INITIAL_DELAY_MS)
+  initTimer.unref?.()
 }
 async function keep(file: string, text: string) {
   const old = await readFile(file, 'utf8').catch(() => null)
   if (old !== text) await writeFile(file, text)
 }
 export async function deactivate() {
+  clearTimeout(initTimer)
+  initTimer = undefined
   timers.forEach(clearInterval)
   await bridge?.close().catch(() => {})
   bridge = undefined

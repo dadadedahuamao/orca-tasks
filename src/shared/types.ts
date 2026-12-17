@@ -213,3 +213,39 @@ export interface TaskInput {
   due?: string | null
   run?: boolean
 }
+
+/** 自动更新状态机阶段 */
+export type UpdatePhase = 'idle' | 'checking' | 'latest' | 'available' | 'updating' | 'done' | 'approval' | 'dirty' | 'error'
+
+/** 安装更新时的实时子阶段 */
+export type UpdateStage = 'downloading' | 'verifying' | 'installing'
+
+/** 远端发行版本元数据 */
+export interface UpdateRelease {
+  version: string
+  assetName: string
+  downloadUrl: string
+  sha256: string
+  size: number
+  releaseUrl: string
+  notes: string
+  publishedAt?: string
+  minHostVersion?: string
+}
+
+/** 推送给前端的自动更新完整状态 */
+export interface UpdateState {
+  phase: UpdatePhase
+  currentVersion: string
+  installedVersion?: string
+  available: boolean
+  latest?: UpdateRelease
+  stage?: UpdateStage
+  progress?: number
+  lastCheckedAt?: number
+  runningCount?: number
+  approvalCommand?: string
+  errorTitle?: string
+  errorMessage?: string
+  deferred?: boolean
+}

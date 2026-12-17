@@ -53,7 +53,7 @@ if (process.argv.includes('--demo')) {
   await writeFile(at('dist/editor/LICENSES.txt'), texts.join('\n---\n\n'))
   await build({
     entryPoints: [at('src/worker/index.ts')], outfile: at('dist/worker.mjs'), bundle: true, platform: 'node', format: 'esm', target: 'node20', charset: 'utf8',
-    legalComments: 'none', logLevel: 'warning'
+    define: { APP_VERSION: JSON.stringify(version) }, legalComments: 'none', logLevel: 'warning'
   })
   await build({
     entryPoints: [at('src/mcp/server.ts')], outfile: at('dist/mcp.mjs'), bundle: true, platform: 'node', format: 'esm', target: 'node20', charset: 'utf8',

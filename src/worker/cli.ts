@@ -8,12 +8,13 @@ function find() {
   return res ? path.join(res, 'bin', process.platform === 'win32' ? 'orca.exe' : 'orca') : undefined
 }
 
-const failure = (message: string, code?: string) => Object.assign(new Error(message), { code })
+const failure = (message: string, code?: string, data?: unknown) => Object.assign(new Error(message), { code, data })
 
 export type Cli = <T>(args: string[], opt?: { timeout?: number; cwd?: string }) => Promise<T>
 /** 为远程运行环境附加 CLI 参数 */
 export const envArgs = (envId?: string) => (envId ? ['--environment', envId] : [])
 
+/** 执行 Orca 命令行并解析标准 JSON 结果 */
 export async function orcaCli<T>(args: string[], { timeout = 15e3, cwd }: { timeout?: number; cwd?: string } = {}): Promise<T> {
   const bin = find()
   if (!bin) throw failure('找不到 Orca 命令行', 'no_cli')
@@ -26,7 +27,7 @@ export async function orcaCli<T>(args: string[], { timeout = 15e3, cwd }: { time
       else ok(stdout)
     })
   )
-  const r = JSON.parse(out) as { ok: boolean; result: T; error?: { message?: string; code?: string } }
-  if (!r.ok) throw failure(r.error?.message ?? '命令执行失败', r.error?.code)
+  const r = JSON.parse(out) as { ok: boolean; result: T; error?: { message?: string; code?: string; data?: unknown } }
+  if (!r.ok) throw failure(r.error?.message ?? '命令执行失败', r.error?.code, r.error?.data)
   return r.result
 }
