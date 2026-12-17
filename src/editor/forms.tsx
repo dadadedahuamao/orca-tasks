@@ -5,7 +5,7 @@ import type { Check as Criterion, TaskDetail, TaskInput, TaskView } from '../sha
 import { addDays, code, dayKey, md, monday, pad, range } from '../shared/util.ts'
 import type { Actions } from './app.tsx'
 import { AgentMark, AgentModelPicker, type Anchor, Check, EnvTag, Icon, Modal, Picker, Pop, Portal, Prio, PRIORITIES, ProjectPicker, rectOf } from './base.tsx'
-import { Talk, Term } from './drawer.tsx'
+import { Term } from './drawer.tsx'
 import { PIC_MAX, PicButton, Pics, pasted, upload } from './images.tsx'
 import { agentLabel, agentOf, agentsOf, alignAgent, db, defaultAgent, defaultEffort, defaultModel, defaultProject, env, envNameOf, envOfProject, placeOf, projectName, wsIn, wsLabel, wsOf } from './env.ts'
 
@@ -559,109 +559,6 @@ export function Reject({ t, text = '', x }: { t: TaskView; text?: string; x: Act
           请填写修改意见
         </p>
       )}
-    </Modal>
-  )
-}
-/** 与 Agent 的完整对话，直接在看板里阅读和回复 */
-export function ChatModal({ t, d, x }: { t: TaskView; d: TaskDetail | null; x: Actions }) {
-  const [v, set] = useState('')
-  const [locate, setLocate] = useState(false)
-  const ref = useRef<HTMLTextAreaElement>(null)
-  const envName = envNameOf(t)
-  const isRemote = !!t.envId
-  const name = agentOf(t.agent, t.envId).name
-  const live = t.status === 'running'
-  const sessionTitle = `${code(t)} ${t.title}`
-  // Orca 没有提供处理授权请求的接口
-  const held = t.reason === 'permission'
-  const send = async () => {
-    const text = v.trim()
-    if (!text || x.busy || !(await x.send(t, text))) return
-    set('')
-    if (ref.current) ref.current.style.height = 'auto'
-  }
-  const copyTitle = () => {
-    void navigator.clipboard?.writeText(sessionTitle).catch(() => {})
-    setLocate(false)
-    x.say(`已复制会话名「${sessionTitle}」`)
-  }
-  const foot = held ? (
-    <>
-      <span class="grow dim">
-        {name} 在等你确认一项请求，需要在{isRemote ? `「${envName ?? t.envId}」的` : ' Orca 的'}会话里处理。
-      </span>
-      <button class="btn primary" disabled={x.busy} onClick={() => (isRemote ? setLocate(true) : x.terminal(t))}>
-        <Icon n={isRemote ? 'map-pin' : 'arrow-up-right'} s />
-        {isRemote ? '查看会话位置' : '去 Orca 处理'}
-      </button>
-    </>
-  ) : t.archivedAt ? undefined : (
-    <div class="composer">
-      <textarea
-        ref={ref}
-        class="bare"
-        rows={1}
-        aria-label={`发送给 ${name}`}
-        placeholder={live ? '补充要求，Agent 会立即看到' : t.status === 'done' ? '继续对话，任务会回到「进行中」' : `回复 ${name}，按 Shift + Enter 换行`}
-        value={v}
-        onInput={(e) => {
-          grow(e.currentTarget)
-          set(e.currentTarget.value)
-        }}
-        onKeyDown={(e) => {
-          if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return
-          e.preventDefault()
-          void send()
-        }}
-      />
-      <button class="btn primary" aria-label="发送" title="发送" disabled={x.busy || !v.trim()} onClick={send}>
-        <Icon n="send" s />
-      </button>
-    </div>
-  )
-  const tools = isRemote ? (
-    <button type="button" class="btn ghost sm" aria-expanded={locate} onClick={() => setLocate((o) => !o)}>
-      <Icon n="map-pin" s />
-      定位会话
-    </button>
-  ) : (
-    <button class="btn ghost sm" disabled={x.busy} title={`会话标签名为「${sessionTitle}」`} onClick={() => x.terminal(t)}>
-      <Icon n="arrow-up-right" s />在 Orca 中查看
-    </button>
-  )
-  return (
-    <Modal cls="chat" title={`${name} 的会话`} sub={envName ? `${sessionTitle} · ${envName}` : sessionTitle} tools={held && !isRemote ? undefined : tools} width={760} onClose={x.closeModal} foot={foot}>
-      {locate && isRemote && (
-        <div class="locate-card" role="dialog" aria-label="远程会话位置">
-          <h4>
-            <Icon n="map-pin" s />
-            远程会话位置
-          </h4>
-          <p>配对桌面端暂不支持跨机自动切窗，日常追问与验收可直接在当前窗口完成。如需在 Orca 侧栏查看，请前往：</p>
-          <div class="locate-path">
-            <div>
-              <span>分区与工作区</span>
-              <div>
-                {envName ?? t.envId} › {projectName(t)} › {placeOf(t)}
-              </div>
-            </div>
-            <div>
-              <span>会话标签名</span>
-              <div>{sessionTitle}</div>
-            </div>
-          </div>
-          <div class="locate-foot">
-            <button type="button" class="btn ghost sm" onClick={() => setLocate(false)}>
-              知道了
-            </button>
-            <button type="button" class="btn primary sm" onClick={copyTitle}>
-              <Icon n="copy" s />
-              复制会话名
-            </button>
-          </div>
-        </div>
-      )}
-      <Talk items={d?.messages ?? []} live={live} />
     </Modal>
   )
 }

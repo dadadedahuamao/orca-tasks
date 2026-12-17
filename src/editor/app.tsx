@@ -7,7 +7,7 @@ import { Archive, Drawer, type Tab, useDetail } from './drawer.tsx'
 import { agentOf, type Api, db, env, hasRemoteEnvs, onlineEnvs } from './env.ts'
 import { bindImages } from './images.tsx'
 import { Help } from './help.tsx'
-import { ChatModal, Confirm, CONFIRM, type ConfirmType, type Draft, Policy, Reject, RunModal, TaskForm, TermModal } from './forms.tsx'
+import { Confirm, CONFIRM, type ConfirmType, type Draft, Policy, Reject, RunModal, TaskForm, TermModal } from './forms.tsx'
 import { AgentPop, FilterPop, PrioPop, ProjectPop, TaskMenu } from './menus.tsx'
 import { Board, EMPTY, type Filter, List, matches, Timeline } from './views.tsx'
 
@@ -55,9 +55,7 @@ export interface Actions {
   confirm(t: TaskView): void
   resume(t: TaskView): void
   reply(t: TaskView, text: string, msg?: string): void
-  /** 在会话窗口里发送，返回是否成功 */
-  send(t: TaskView, text: string): Promise<boolean>
-  /** 切换到 Orca 里的会话或终端 */
+  /** 在独立新窗口打开会话或切换到终端 */
   terminal(t: TaskView): void
   sure(type: ConfirmType, t: TaskView): void
   policy(days: number): void
@@ -330,19 +328,12 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
         openModal(null)
         say(msg)
       }),
-    send: async (t, text) => {
-      let ok = false
-      await act(async () => {
-        put(await api.request('task.reply', { id: t.id, text }, SLOW))
-        ok = true
-      })
-      return ok
-    },
     terminal: (t) =>
       void act(async () => {
         const res = await api.request('task.focus', { id: t.id }, SLOW)
         if (res?.remote) {
-          say(`请在左侧栏「${res.envName} › ${res.projectName}」查看会话「${res.title}」`)
+          void navigator.clipboard?.writeText(res.title).catch(() => {})
+          say(`请在左侧栏「${res.envName} › ${res.projectName}」查看会话「${res.title}」（已复制会话名）`)
         } else if (res?.fallback) {
           say(`请在左侧栏「${res.projectName}${res.branch ? ` › ${res.branch}` : ''}」查看会话「${res.title}」`)
         }
@@ -612,7 +603,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
       {t && modal?.type === 'run' && <RunModal t={t} all={live} x={x} />}
       {t && confirmType && <Confirm type={confirmType} t={t} x={x} />}
       {t && modal?.type === 'reject' && <Reject t={t} text={modal.text} x={x} />}
-      {t && modal?.type === 'terminal' && (t.run?.chat ? <ChatModal t={t} d={detail} x={x} /> : <TermModal t={t} d={detail} x={x} />)}
+      {t && modal?.type === 'terminal' && !t.run?.chat && <TermModal t={t} d={detail} x={x} />}
       <Help x={x} modal={modal} pop={pop} say={say} />
       {modal?.type === 'policy' && <Policy x={x} />}
       {pop?.type === 'project' && <ProjectPop f={f} setF={setF} p={pop} all={live} x={x} />}

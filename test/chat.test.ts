@@ -249,3 +249,57 @@ test('整理会话内容', () => {
   assert.deepEqual(turnOf(m), { said: '恢复', error: '' })
   assert.equal(turnOf(toMessages([user('说明'), agent('好'), error('断开')])).error, '断开')
 })
+test('打开本机聊天会话优先直接打开独立新窗口，不切走主窗口', async () => {
+  const opened: string[] = []
+  const activated: string[] = []
+  const chat: ChatApi = {
+    start: async () => ({ chat: 'c-win' }),
+    create: async () => ({ chat: 'c-win' }),
+    read: async () => [user('任务说明')],
+    send: async () => ({}),
+    rename: async () => ({}),
+    closeTerminal: async () => ({}),
+    openWindow: async (selector) => {
+      opened.push(selector)
+      return { windowKey: 'win-2' }
+    },
+    activate: async (selector) => {
+      activated.push(selector)
+      return {}
+    }
+  }
+  const x = await setup({ chat })
+  const { task } = await x.s.save(x.input({ run: true }))
+  x.calls.length = 0
+  const res = await x.s.focus(task.id)
+  assert.equal(res, null)
+  assert.deepEqual(opened, ['id:w1'])
+  assert.deepEqual(activated, [])
+  assert.ok(!x.calls.some(([m]) => m === 'workspace.open'), '成功打开独立新窗口后不再切走主窗口')
+})
+test('独立新窗口打开失败时降级切换原窗口，全部失败返回定位提示', async () => {
+  const opened: string[] = []
+  const activated: string[] = []
+  const chat: ChatApi = {
+    start: async () => ({ chat: 'c-fb' }),
+    create: async () => ({ chat: 'c-fb' }),
+    read: async () => [user('任务说明')],
+    send: async () => ({}),
+    rename: async () => ({}),
+    closeTerminal: async () => ({}),
+    openWindow: async (selector) => {
+      opened.push(selector)
+      throw new Error('open failed')
+    },
+    activate: async (selector) => {
+      activated.push(selector)
+      throw new Error('activate failed')
+    }
+  }
+  const x = await setup({ chat })
+  const { task } = await x.s.save(x.input({ run: true }))
+  const res = await x.s.focus(task.id)
+  assert.deepEqual(opened, ['id:w1', 'path:D:/work/app'])
+  assert.deepEqual(activated, ['id:w1', 'path:D:/work/app'])
+  assert.deepEqual(res, { fallback: true, projectName: '平台', branch: 'main', title: 'ORC-001 修复分页' })
+})

@@ -205,8 +205,9 @@ function Activity({ t, d, x }: { t: TaskView; d: TaskDetail | null; x: Actions }
         <div class="sec">
           <div class="sec-h">
             <span class="grow">会话</span>
-            <button class="btn ghost sm" onClick={() => x.modal({ type: 'terminal', id: t.id })}>
-              展开
+            <button class="btn ghost sm" disabled={x.busy} title="在独立新窗口中打开此会话" onClick={() => x.terminal(t)}>
+              新窗口打开
+              <Icon n="arrow-up-right" s />
             </button>
           </div>
           <Talk items={talk} live={st === 'running'} />
@@ -277,11 +278,12 @@ function DrawerFoot({ t, x }: { t: TaskView; x: Actions }) {
   const busy = x.busy
   const r = t.run
   const at = r?.chat ? '会话' : '终端'
-  // 授权这类请求只能在 Orca 里处理，其余都在看板里直接对话
-  const term = (cls: string, text: string, out = !r?.chat) => (
-    <button class={'btn ' + cls} disabled={busy} onClick={() => (out ? x.terminal(t) : x.modal({ type: 'terminal', id: t.id }))}>
+  /** 渲染打开会话或切换终端按钮，聊天会话直接打开独立新窗口 */
+  const term = (cls: string, text: string) => (
+    <button class={'btn ' + cls} disabled={busy} title={r?.chat ? '在独立新窗口中打开会话' : undefined} onClick={() => x.terminal(t)}>
       <Icon n={r?.chat ? 'message-square' : 'square-terminal'} s />
       {text}
+      {r?.chat && <Icon n="arrow-up-right" s />}
     </button>
   )
   const run = (icon: string, text: string) => (
@@ -344,7 +346,7 @@ function DrawerFoot({ t, x }: { t: TaskView; x: Actions }) {
         </button>
       </>
     )
-  if (t.reason === 'permission') return <>{halt}{term('primary', r?.chat ? '去 Orca 处理' : '去终端授权', true)}</>
+  if (t.reason === 'permission') return <>{halt}{term('primary', r?.chat ? '去 Orca 处理' : '去终端授权')}</>
   if (t.reason === 'start') return <>{halt}{term('primary', `打开${at}`)}</>
   if (r?.hasSession)
     return (

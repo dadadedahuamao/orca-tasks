@@ -1430,11 +1430,13 @@ var Service = class {
     }
     return false;
   }
+  /** 打开任务关联的独立会话新窗口或聚焦对应终端 */
   async focus(id) {
     const t = this.need(id);
     const r = t.run;
     if (!r) throw new UserError("任务还没有执行过");
     if (r.envId) {
+      this.log(`远程任务 ${code(t)} 返回会话定位信息（环境：${r.envName ?? r.envId}）`);
       return {
         remote: true,
         envName: r.envName ?? t.envName ?? r.envId,
@@ -1444,49 +1446,52 @@ var Service = class {
       };
     }
     if (r.chat) {
-      await this.call("workspace.open", { workspaceId: r.workspaceId }).catch(() => {
+      const hasPrefix = /^(?:identity|id|folder|path|name|branch):/;
+      const selectors = [
+        ...new Set(
+          [
+            r.workspaceId ? hasPrefix.test(r.workspaceId) ? r.workspaceId : `id:${r.workspaceId}` : "",
+            r.path ? `path:${r.path}` : ""
+          ].filter(Boolean)
+        )
+      ];
+      if (this.d.chat?.openWindow) {
+        for (const sel of selectors) {
+          try {
+            await this.d.chat.openWindow(sel);
+            this.log(`已通过独立新窗口打开任务 ${code(t)} 会话（选择器：${sel}）`);
+            return null;
+          } catch (e) {
+            this.log(`通过独立新窗口打开任务 ${code(t)} 失败（${sel}）：${textOf(e)}`);
+          }
+        }
+      }
+      await this.call("workspace.open", { workspaceId: r.workspaceId }).catch((e) => {
+        this.log(`通过 workspace.open 切换工作区失败（${r.workspaceId}）：${textOf(e)}`);
       });
       let focused = await this.waitWorkspaceFocused(r.workspaceId);
-      if (!focused && (this.d.chat?.activate || this.d.chat?.openWindow)) {
-        const hasPrefix = /^(?:identity|id|folder|path|name|branch):/;
-        const selectors = [
-          ...new Set(
-            [
-              r.workspaceId ? hasPrefix.test(r.workspaceId) ? r.workspaceId : `id:${r.workspaceId}` : "",
-              r.path ? `path:${r.path}` : ""
-            ].filter(Boolean)
-          )
-        ];
-        if (this.d.chat?.activate) {
-          for (const sel of selectors) {
-            try {
-              await this.d.chat.activate(sel);
-              focused = await this.waitWorkspaceFocused(r.workspaceId);
-              if (focused) break;
-            } catch (e) {
-              this.log(`通过命令行激活工作区失败（${sel}）：${textOf(e)}`);
-            }
-          }
-        }
-        if (!focused && this.d.chat?.openWindow) {
-          for (const sel of selectors) {
-            try {
-              await this.d.chat.openWindow(sel);
-              focused = true;
+      if (!focused && this.d.chat?.activate) {
+        for (const sel of selectors) {
+          try {
+            await this.d.chat.activate(sel);
+            focused = await this.waitWorkspaceFocused(r.workspaceId);
+            if (focused) {
+              this.log(`已通过命令行激活任务 ${code(t)} 工作区（选择器：${sel}）`);
               break;
-            } catch (e) {
-              this.log(`通过新窗口打开工作区失败（${sel}）：${textOf(e)}`);
             }
+          } catch (e) {
+            this.log(`通过命令行激活工作区失败（${sel}）：${textOf(e)}`);
           }
         }
-        if (!focused) {
-          return {
-            fallback: true,
-            projectName: this.projects.find((p) => p.id === t.projectId)?.name ?? t.projectName,
-            branch: r.branch || t.branch,
-            title: `${code(t)} ${t.title}`
-          };
-        }
+      }
+      if (!focused) {
+        this.log(`任务 ${code(t)} 未能自动打开独立窗口或切换工作区，返回手动定位提示`);
+        return {
+          fallback: true,
+          projectName: this.projects.find((p) => p.id === t.projectId)?.name ?? t.projectName,
+          branch: r.branch || t.branch,
+          title: `${code(t)} ${t.title}`
+        };
       }
       return null;
     }

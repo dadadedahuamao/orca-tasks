@@ -179,7 +179,7 @@ function play(c: Stage) {
     '17': () => c.setView('timeline'),
     '18': () => c.setDrawer('t31'),
     '19': () => tabOf('desc'),
-    '20': () => both('t28', { type: 'terminal', id: 't28' }),
+    '20': () => c.setDrawer('t28'),
     '21': () => both('t28', { type: 'stop', id: 't28' }),
     '22': () => both('t30', { type: 'reject', id: 't30', text: '请补充回滚方案，并标注影响范围。' }),
     '23': () => both('t27', { type: 'move', id: 't27' }),
