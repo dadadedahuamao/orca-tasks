@@ -1,0 +1,1651 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>任务看板 — 关于弹窗与反馈入口重构原型</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    font-family: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
+    font-size: 13px;
+    line-height: 1.55;
+    font-feature-settings: "tnum" 1;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    background: var(--background, #f3f2ef);
+    color: var(--foreground, #1c1b19);
+  }
+  button, input, textarea {
+    font-family: inherit;
+    font-size: inherit;
+    color: inherit;
+  }
+  button {
+    border: 0;
+    background: none;
+    padding: 0;
+    cursor: pointer;
+    text-align: inherit;
+  }
+  button:disabled {
+    cursor: default;
+  }
+
+  /* 静默细滚动条 */
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: transparent; border-radius: 99px; }
+  *:hover::-webkit-scrollbar-thumb { background: rgba(125, 151, 178, 0.32); }
+  *:hover::-webkit-scrollbar-thumb:hover { background: rgba(125, 151, 178, 0.48); }
+
+  /* 顶部原型控制条 */
+  .proto-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 14px;
+    background: var(--card, #ffffff);
+    border-bottom: 1px solid var(--border, rgba(46, 42, 34, 0.1));
+  }
+  .proto-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .proto-label {
+    font-size: 12px;
+    color: var(--muted-foreground, #76746e);
+    margin-right: 4px;
+    font-weight: 500;
+  }
+  .proto-tab {
+    height: 28px;
+    padding: 0 11px;
+    border-radius: 7px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--muted-foreground, #5d5b56);
+    background: transparent;
+    transition: background 0.15s, color 0.15s, box-shadow 0.15s;
+  }
+  .proto-tab:hover {
+    background: var(--accent, rgba(28, 27, 25, 0.05));
+    color: var(--accent-foreground, #1c1b19);
+  }
+  .proto-tab.active {
+    background: #1f1e1c;
+    color: #ffffff;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+  }
+  .proto-theme-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 7px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--foreground, #1c1b19);
+    background: var(--secondary, #f2f1ee);
+    border: 1px solid var(--border, rgba(46, 42, 34, 0.1));
+    transition: background 0.15s;
+  }
+  .proto-theme-btn:hover {
+    background: var(--accent, #e9e7e2);
+  }
+
+  /* 模拟 Orca 任务看板作用域 */
+  .ot-stage {
+    --ot-canvas: #f7f6f4;
+    --ot-surface: #ffffff;
+    --ot-sunken: #f3f2ef;
+    --ot-raised: #ffffff;
+    --ot-hover: rgba(28, 27, 25, 0.048);
+    --ot-press: rgba(28, 27, 25, 0.085);
+    --ot-ink: #1c1b19;
+    --ot-ink-2: #5d5b56;
+    --ot-ink-3: #838079;
+    --ot-ink-4: #b3b1aa;
+    --ot-line: rgba(46, 42, 34, 0.08);
+    --ot-line-2: rgba(46, 42, 34, 0.14);
+    --ot-primary: #1f1e1c;
+    --ot-primary-hover: #35332f;
+    --ot-on-primary: #ffffff;
+    --ot-run: #3355d1;
+    --ot-run-soft: #eef2fd;
+    --ot-run-line: #cdd8f8;
+    --ot-wait: #9a5b06;
+    --ot-wait-dot: #e0921b;
+    --ot-wait-soft: #fdf5e7;
+    --ot-done: #1d7a50;
+    --ot-done-dot: #35a06f;
+    --ot-done-soft: #ebf6f0;
+    --ot-danger: #c0392f;
+    --ot-danger-soft: #fcefed;
+    --ot-scrim: rgba(235, 232, 226, 0.62);
+    --ot-sh-card: 0 0 0 1px rgba(46, 42, 34, 0.05), 0 1px 2px rgba(46, 42, 34, 0.04), 0 6px 16px -10px rgba(46, 42, 34, 0.12);
+    --ot-sh-pop: 0 0 0 1px rgba(46, 42, 34, 0.08), 0 6px 16px rgba(28, 27, 25, 0.06), 0 20px 44px -12px rgba(28, 27, 25, 0.18);
+    --ot-sh-modal: 0 0 0 1px rgba(46, 42, 34, 0.09), 0 16px 36px -8px rgba(28, 27, 25, 0.12), 0 42px 96px -24px rgba(28, 27, 25, 0.28);
+    --ot-ambient-1: rgba(91, 127, 255, 0.11);
+    --ot-ambient-2: rgba(53, 160, 111, 0.09);
+    --ot-ambient-3: rgba(224, 146, 27, 0.08);
+    --ot-tile-bg: #f8f7f5;
+    --ot-tile-border: rgba(46, 42, 34, 0.07);
+    --ot-ease: cubic-bezier(0.22, 0.8, 0.28, 1);
+
+    position: relative;
+    min-height: 670px;
+    background: var(--ot-canvas);
+    color: var(--ot-ink);
+    overflow: hidden;
+    transition: background 0.22s ease, color 0.22s ease;
+  }
+
+  .ot-stage.dark {
+    --ot-canvas: #141413;
+    --ot-surface: #1d1d1b;
+    --ot-sunken: #191917;
+    --ot-raised: #242422;
+    --ot-hover: rgba(255, 253, 247, 0.058);
+    --ot-press: rgba(255, 253, 247, 0.105);
+    --ot-ink: #f1f0ec;
+    --ot-ink-2: #b4b2ab;
+    --ot-ink-3: #8c8a83;
+    --ot-ink-4: #5e5c57;
+    --ot-line: rgba(255, 253, 247, 0.085);
+    --ot-line-2: rgba(255, 253, 247, 0.15);
+    --ot-primary: #f1f0ec;
+    --ot-primary-hover: #ffffff;
+    --ot-on-primary: #1c1b19;
+    --ot-run: #93acff;
+    --ot-run-soft: rgba(110, 141, 255, 0.14);
+    --ot-run-line: rgba(110, 141, 255, 0.28);
+    --ot-wait: #f0b961;
+    --ot-wait-dot: #e6a236;
+    --ot-wait-soft: rgba(230, 162, 54, 0.12);
+    --ot-done: #74c79c;
+    --ot-done-dot: #4fb383;
+    --ot-done-soft: rgba(79, 179, 131, 0.13);
+    --ot-danger: #f08a80;
+    --ot-danger-soft: rgba(240, 138, 128, 0.13);
+    --ot-scrim: rgba(10, 10, 9, 0.68);
+    --ot-sh-card: 0 0 0 1px var(--ot-line), 0 1px 2px rgba(0, 0, 0, 0.28);
+    --ot-sh-pop: 0 0 0 1px var(--ot-line-2), 0 18px 44px -10px rgba(0, 0, 0, 0.72);
+    --ot-sh-modal: 0 0 0 1px rgba(255, 253, 247, 0.12), 0 28px 72px -16px rgba(0, 0, 0, 0.78);
+    --ot-ambient-1: rgba(110, 141, 255, 0.14);
+    --ot-ambient-2: rgba(79, 179, 131, 0.11);
+    --ot-ambient-3: rgba(230, 162, 54, 0.08);
+    --ot-tile-bg: rgba(255, 253, 247, 0.032);
+    --ot-tile-border: rgba(255, 253, 247, 0.075);
+  }
+
+  /* 图标 */
+  .ot-stage svg.ico {
+    width: 15px;
+    height: 15px;
+    flex: none;
+    display: block;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.7;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .ot-stage svg.ico.sm { width: 14px; height: 14px; }
+  .ot-stage svg.ico.xs { width: 13px; height: 13px; }
+
+  /* 模拟看板顶栏 */
+  .ot-top {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 22px 26px 0;
+  }
+  .ot-top-left { flex: 1; min-width: 0; }
+  .ot-top-title {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .ot-top-title h1 {
+    margin: 0;
+    font-size: 21px;
+    line-height: 28px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+  }
+  .ot-top-sub {
+    margin-top: 2px;
+    font-size: 12.5px;
+    color: var(--ot-ink-3);
+  }
+  .ot-top-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    position: relative;
+  }
+
+  /* 按钮体系 */
+  .ot-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 12px;
+    border-radius: 9px;
+    font-weight: 500;
+    white-space: nowrap;
+    color: var(--ot-ink);
+    background: var(--ot-surface);
+    box-shadow: 0 0 0 1px var(--ot-line-2), 0 1px 1px rgba(28, 27, 25, 0.03);
+    transition: background 0.15s, color 0.15s, box-shadow 0.15s, transform 0.12s;
+  }
+  .ot-btn:hover:not(:disabled) {
+    background: linear-gradient(var(--ot-hover), var(--ot-hover)), var(--ot-surface);
+  }
+  .ot-btn.primary {
+    background: var(--ot-primary);
+    color: var(--ot-on-primary);
+    box-shadow: 0 1px 2px rgba(28, 27, 25, 0.16);
+  }
+  .ot-btn.primary:hover:not(:disabled) {
+    background: var(--ot-primary-hover);
+  }
+  .ot-btn.primary:disabled {
+    background: var(--ot-sunken);
+    color: var(--ot-ink-3);
+    box-shadow: inset 0 0 0 1px var(--ot-line);
+    opacity: 1;
+  }
+  .ot-btn.ghost {
+    background: transparent;
+    box-shadow: none;
+    color: var(--ot-ink-2);
+  }
+  .ot-btn.ghost:hover:not(:disabled),
+  .ot-btn.ghost.open {
+    background: var(--ot-hover);
+    color: var(--ot-ink);
+  }
+  .ot-btn.more-trigger {
+    padding: 0 10px;
+    gap: 5px;
+    box-shadow: inset 0 0 0 1px transparent;
+  }
+  .ot-btn.more-trigger.open {
+    background: var(--ot-surface);
+    color: var(--ot-ink);
+    box-shadow: 0 0 0 1px var(--ot-line-2), 0 2px 6px rgba(28, 27, 25, 0.06);
+  }
+  .ot-btn.more-trigger .chev {
+    transition: transform 0.18s var(--ot-ease);
+    opacity: 0.7;
+  }
+  .ot-btn.more-trigger.open .chev {
+    transform: rotate(180deg);
+    opacity: 1;
+  }
+
+  /* 模拟看板工具栏与列 */
+  .ot-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 16px 26px 14px;
+    flex-wrap: wrap;
+  }
+  .ot-seg {
+    display: inline-flex;
+    padding: 3px;
+    border-radius: 10px;
+    background: var(--ot-hover);
+    gap: 2px;
+  }
+  .ot-seg span {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 26px;
+    padding: 0 10px;
+    border-radius: 7px;
+    font-size: 12.5px;
+    color: var(--ot-ink-2);
+  }
+  .ot-seg span.on {
+    background: var(--ot-surface);
+    color: var(--ot-ink);
+    font-weight: 500;
+    box-shadow: 0 1px 2px rgba(28, 27, 25, 0.06);
+  }
+  .ot-bar-grow { flex: 1; }
+  .ot-bar-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 30px;
+    padding: 0 10px;
+    border-radius: 8px;
+    font-size: 12.5px;
+    color: var(--ot-ink-2);
+  }
+  .ot-search-fake {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    width: 170px;
+    height: 30px;
+    padding: 0 10px;
+    border-radius: 8px;
+    background: var(--ot-hover);
+    color: var(--ot-ink-3);
+    font-size: 12.5px;
+  }
+  .ot-board {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 14px;
+    padding: 4px 26px 28px;
+  }
+  .ot-col-head {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 4px 4px 10px;
+    font-size: 13px;
+    font-weight: 500;
+  }
+  .ot-col-head .cnt {
+    color: var(--ot-ink-3);
+    font-weight: 400;
+    font-size: 12px;
+  }
+  .ot-dot {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    flex: none;
+  }
+  .ot-dot.todo { border: 1.6px dashed var(--ot-ink-4); }
+  .ot-dot.run { border: 2px solid var(--ot-run-line); border-top-color: var(--ot-run); }
+  .ot-dot.wait { background: var(--ot-wait-soft); border: 1.6px solid var(--ot-wait-dot); }
+  .ot-dot.done { background: var(--ot-done-dot); }
+  .ot-empty-slot {
+    height: 82px;
+    border-radius: 12px;
+    border: 1px dashed var(--ot-line-2);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--ot-ink-3);
+    font-size: 12.5px;
+  }
+  .ot-task-card {
+    background: var(--ot-surface);
+    border-radius: 12px;
+    padding: 13px 14px;
+    box-shadow: var(--ot-sh-card);
+  }
+  .ot-task-code {
+    font-size: 11.5px;
+    color: var(--ot-ink-3);
+    margin-bottom: 5px;
+  }
+  .ot-task-title {
+    font-weight: 600;
+    font-size: 13px;
+    line-height: 1.45;
+    margin-bottom: 4px;
+  }
+  .ot-task-sub {
+    font-size: 12px;
+    color: var(--ot-ink-3);
+    margin-bottom: 12px;
+  }
+  .ot-task-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--ot-ink-2);
+  }
+  .ot-task-done-tag {
+    color: var(--ot-done);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  /* ==================== 新增：顶栏高级下拉菜单 ==================== */
+  .ot-dropdown {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    width: 248px;
+    padding: 6px;
+    border-radius: 14px;
+    background: var(--ot-raised);
+    box-shadow: var(--ot-sh-pop);
+    z-index: 30;
+    transform-origin: top right;
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(-6px) scale(0.97);
+    transition: opacity 0.16s var(--ot-ease), transform 0.18s var(--ot-ease);
+  }
+  .ot-dropdown.open {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateY(0) scale(1);
+  }
+  .ot-dd-item {
+    width: 100%;
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 9px 10px;
+    border-radius: 9px;
+    transition: background 0.13s;
+  }
+  .ot-dd-item:hover {
+    background: var(--ot-hover);
+  }
+  .ot-dd-ico {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    background: var(--ot-tile-bg);
+    border: 1px solid var(--ot-tile-border);
+    color: var(--ot-ink-2);
+    margin-top: 1px;
+    transition: color 0.13s, background 0.13s;
+  }
+  .ot-dd-item:hover .ot-dd-ico {
+    color: var(--ot-ink);
+  }
+  .ot-dd-ico.feedback {
+    color: var(--ot-run);
+    background: var(--ot-run-soft);
+    border-color: transparent;
+  }
+  .ot-dd-body {
+    flex: 1;
+    min-width: 0;
+  }
+  .ot-dd-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .ot-dd-title {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--ot-ink);
+  }
+  .ot-dd-ver {
+    font-size: 11px;
+    padding: 1px 6px;
+    border-radius: 99px;
+    background: var(--ot-hover);
+    color: var(--ot-ink-3);
+    font-weight: 500;
+  }
+  .ot-dd-desc {
+    font-size: 11.5px;
+    color: var(--ot-ink-3);
+    margin-top: 1px;
+    line-height: 1.4;
+  }
+  .ot-dd-sep {
+    height: 1px;
+    background: var(--ot-line);
+    margin: 5px 8px;
+  }
+  .ot-dd-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 5px 10px 4px;
+    font-size: 11px;
+    color: var(--ot-ink-3);
+  }
+  .ot-dd-foot a {
+    color: var(--ot-ink-2);
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+  }
+  .ot-dd-foot a:hover { color: var(--ot-ink); }
+
+  /* ==================== 弹窗通用遮罩与容器 ==================== */
+  .ot-scrim {
+    position: absolute;
+    inset: 0;
+    z-index: 40;
+    background: var(--ot-scrim);
+    backdrop-filter: blur(5px);
+    -webkit-backdrop-filter: blur(5px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s var(--ot-ease);
+  }
+  .ot-scrim.open {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .ot-modal {
+    position: relative;
+    width: 100%;
+    background: var(--ot-surface);
+    border-radius: 18px;
+    box-shadow: var(--ot-sh-modal);
+    overflow: hidden;
+    transform: translateY(10px) scale(0.98);
+    transition: transform 0.22s var(--ot-ease);
+  }
+  .ot-scrim.open .ot-modal {
+    transform: translateY(0) scale(1);
+  }
+  .ot-modal-close {
+    position: absolute;
+    top: 14px;
+    right: 14px;
+    z-index: 4;
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--ot-ink-3);
+    transition: background 0.14s, color 0.14s;
+  }
+  .ot-modal-close:hover {
+    background: var(--ot-hover);
+    color: var(--ot-ink);
+  }
+
+  /* ==================== 重构后：关于任务看板弹窗 ==================== */
+  .about-modal {
+    max-width: 468px;
+  }
+  .about-hero {
+    position: relative;
+    padding: 30px 28px 22px;
+    overflow: hidden;
+  }
+  /* 柔和的弥散环境光，高级且克制 */
+  .about-hero::before {
+    content: "";
+    position: absolute;
+    inset: -40px -20px auto -20px;
+    height: 190px;
+    background:
+      radial-gradient(60% 80% at 18% 12%, var(--ot-ambient-1), transparent 72%),
+      radial-gradient(55% 75% at 86% 18%, var(--ot-ambient-2), transparent 70%),
+      radial-gradient(45% 65% at 54% 0%, var(--ot-ambient-3), transparent 72%);
+    pointer-events: none;
+  }
+  .about-brand-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+  /* 精雕应用图标 */
+  .about-app-icon {
+    width: 58px;
+    height: 58px;
+    border-radius: 16px;
+    flex: none;
+    background: linear-gradient(155deg, #2b2a27 0%, #171615 100%);
+    box-shadow:
+      0 10px 24px -8px rgba(28, 27, 25, 0.36),
+      0 2px 6px rgba(28, 27, 25, 0.16),
+      inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 4px;
+    padding-top: 0;
+  }
+  .ot-stage.dark .about-app-icon {
+    box-shadow:
+      0 12px 26px -8px rgba(0, 0, 0, 0.65),
+      0 0 0 1px rgba(255, 255, 255, 0.12),
+      inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  }
+  .about-app-icon .bar {
+    width: 11px;
+    border-radius: 0 0 4.5px 4.5px;
+  }
+  .about-app-icon .bar.b1 {
+    height: 39px;
+    background: rgba(255, 255, 255, 0.28);
+  }
+  .about-app-icon .bar.b2 {
+    height: 24px;
+    background: #87a1ff;
+  }
+  .about-app-icon .bar.b3 {
+    height: 31px;
+    background: #f5f4f1;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    padding-bottom: 4px;
+  }
+  .about-app-icon .bar.b3 svg {
+    width: 8px;
+    height: 8px;
+    stroke: #1d7a50;
+    stroke-width: 2.5;
+    fill: none;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .about-title-wrap {
+    min-width: 0;
+  }
+  .about-title-line {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    flex-wrap: wrap;
+  }
+  .about-title-line h2 {
+    margin: 0;
+    font-size: 20px;
+    line-height: 26px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+  }
+  .about-ver-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 22px;
+    padding: 0 8px;
+    border-radius: 99px;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--ot-ink-2);
+    background: var(--ot-surface);
+    box-shadow: 0 0 0 1px var(--ot-line-2);
+    transition: background 0.14s, color 0.14s;
+  }
+  .about-ver-pill:hover {
+    background: var(--ot-hover);
+    color: var(--ot-ink);
+  }
+  .about-ver-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--ot-done-dot);
+  }
+  .about-tagline {
+    margin-top: 4px;
+    font-size: 12.5px;
+    color: var(--ot-ink-3);
+  }
+  .about-desc {
+    position: relative;
+    margin: 18px 0 0;
+    font-size: 13.5px;
+    line-height: 1.72;
+    color: var(--ot-ink-2);
+  }
+
+  /* 2x2 Bento 信息网格 */
+  .about-body {
+    padding: 0 28px 22px;
+  }
+  .about-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .about-tile {
+    padding: 12px 14px;
+    border-radius: 12px;
+    background: var(--ot-tile-bg);
+    border: 1px solid var(--ot-tile-border);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  .about-tile.link-tile {
+    text-decoration: none;
+    color: inherit;
+    cursor: pointer;
+  }
+  .about-tile.link-tile:hover {
+    border-color: var(--ot-line-2);
+    background: var(--ot-hover);
+  }
+  .about-tile-k {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    color: var(--ot-ink-3);
+  }
+  .about-tile-v {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--ot-ink);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .about-tile-v .ext {
+    color: var(--ot-ink-3);
+    transition: transform 0.15s, color 0.15s;
+  }
+  .about-tile.link-tile:hover .ext {
+    color: var(--ot-ink);
+    transform: translate(1px, -1px);
+  }
+
+  .about-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 14px 28px;
+    border-top: 1px solid var(--ot-line);
+    background: var(--ot-sunken);
+  }
+  .about-copy {
+    font-size: 12px;
+    color: var(--ot-ink-3);
+  }
+  .about-foot-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .ot-btn.sm {
+    height: 28px;
+    padding: 0 10px;
+    font-size: 12px;
+    border-radius: 8px;
+  }
+
+  /* ==================== 新增：问题与建议（GitHub Issue）弹窗 ==================== */
+  .issue-modal {
+    max-width: 520px;
+  }
+  .issue-head {
+    padding: 22px 26px 16px;
+    border-bottom: 1px solid var(--ot-line);
+  }
+  .issue-head-title {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+  }
+  .issue-head-badge {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--ot-run-soft);
+    color: var(--ot-run);
+  }
+  .issue-head h2 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 22px;
+  }
+  .issue-head p {
+    margin: 5px 0 0;
+    font-size: 12.5px;
+    color: var(--ot-ink-3);
+  }
+  .issue-repo-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--ot-ink-2);
+    font-weight: 500;
+  }
+
+  .issue-body {
+    padding: 18px 26px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 15px;
+    max-height: 455px;
+    overflow-y: auto;
+  }
+
+  /* 类型三选一卡片 */
+  .issue-types {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .issue-type-btn {
+    padding: 10px 11px;
+    border-radius: 11px;
+    background: var(--ot-tile-bg);
+    border: 1px solid var(--ot-tile-border);
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+  }
+  .issue-type-btn:hover {
+    border-color: var(--ot-line-2);
+  }
+  .issue-type-btn.active {
+    background: var(--ot-surface);
+    border-color: var(--ot-ink);
+    box-shadow: 0 2px 8px -2px rgba(28, 27, 25, 0.12);
+  }
+  .ot-stage.dark .issue-type-btn.active {
+    background: var(--ot-raised);
+    border-color: var(--ot-ink);
+    box-shadow: 0 4px 12px -2px rgba(0, 0, 0, 0.45);
+  }
+  .issue-type-top {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--ot-ink);
+  }
+  .issue-type-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex: none;
+  }
+  .issue-type-dot.bug { background: var(--ot-danger); }
+  .issue-type-dot.feat { background: var(--ot-run); }
+  .issue-type-dot.ask { background: var(--ot-done-dot); }
+  .issue-type-sub {
+    font-size: 11px;
+    color: var(--ot-ink-3);
+    line-height: 1.35;
+  }
+
+  /* 表单字段 */
+  .fld {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .fld-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .fld-label {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--ot-ink);
+  }
+  .fld-label .req {
+    color: var(--ot-danger);
+    margin-left: 2px;
+  }
+  .fld-hint {
+    font-size: 11.5px;
+    color: var(--ot-ink-3);
+  }
+  .ot-inp {
+    width: 100%;
+    padding: 8px 11px;
+    border-radius: 9px;
+    border: 1px solid var(--ot-line-2);
+    background: var(--ot-surface);
+    color: var(--ot-ink);
+    font-size: 13px;
+    line-height: 1.5;
+    outline: none;
+    transition: border-color 0.15s, box-shadow 0.15s;
+  }
+  .ot-inp::placeholder {
+    color: var(--ot-ink-4);
+  }
+  .ot-inp:focus {
+    border-color: var(--ot-run);
+    box-shadow: 0 0 0 3px var(--ot-run-soft);
+  }
+  .ot-inp.bad {
+    border-color: var(--ot-danger);
+    box-shadow: 0 0 0 3px var(--ot-danger-soft);
+  }
+  textarea.ot-inp {
+    resize: vertical;
+    min-height: 108px;
+  }
+  .fld-err {
+    font-size: 11.5px;
+    color: var(--ot-danger);
+    margin-top: -2px;
+  }
+
+  /* 附带环境信息隐私卡片 */
+  .env-box {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 11px 13px;
+    border-radius: 11px;
+    background: var(--ot-tile-bg);
+    border: 1px solid var(--ot-tile-border);
+    cursor: pointer;
+    user-select: none;
+    transition: border-color 0.15s;
+  }
+  .env-box:hover {
+    border-color: var(--ot-line-2);
+  }
+  .env-chk {
+    width: 16px;
+    height: 16px;
+    border-radius: 5px;
+    border: 1.5px solid var(--ot-line-2);
+    background: var(--ot-surface);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    margin-top: 2px;
+    transition: background 0.14s, border-color 0.14s;
+  }
+  .env-chk.on {
+    background: var(--ot-primary);
+    border-color: var(--ot-primary);
+    color: var(--ot-on-primary);
+  }
+  .env-info { flex: 1; min-width: 0; }
+  .env-title {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--ot-ink);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .env-privacy {
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--ot-done);
+    background: var(--ot-done-soft);
+    padding: 0 6px;
+    border-radius: 99px;
+    line-height: 18px;
+  }
+  .env-meta {
+    margin-top: 3px;
+    font-size: 11.5px;
+    color: var(--ot-ink-3);
+  }
+
+  /* 提交前预览区（可展开） */
+  .preview-box {
+    border-radius: 10px;
+    border: 1px solid var(--ot-line);
+    background: var(--ot-sunken);
+    padding: 10px 12px;
+    font-size: 12px;
+    color: var(--ot-ink-2);
+    white-space: pre-wrap;
+    line-height: 1.6;
+  }
+  .preview-box-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 6px;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--ot-ink-3);
+  }
+
+  .issue-foot {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 14px 26px;
+    border-top: 1px solid var(--ot-line);
+    background: var(--ot-sunken);
+  }
+  .issue-foot-grow { flex: 1; }
+
+  /* 轻提示 Toast */
+  .ot-toast {
+    position: absolute;
+    left: 50%;
+    bottom: 20px;
+    z-index: 60;
+    transform: translate(-50%, 12px);
+    opacity: 0;
+    pointer-events: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 8px 14px;
+    border-radius: 10px;
+    background: #1f1e1c;
+    color: #ffffff;
+    font-size: 12.5px;
+    font-weight: 500;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
+    transition: opacity 0.18s, transform 0.2s var(--ot-ease);
+  }
+  .ot-stage.dark .ot-toast {
+    background: #f1f0ec;
+    color: #1c1b19;
+  }
+  .ot-toast.show {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+
+  @media (max-width: 720px) {
+    .ot-board { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .about-grid { grid-template-columns: 1fr; }
+    .issue-types { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+  <!-- 原型交互演示控制栏 -->
+  <div class="proto-toolbar">
+    <div class="proto-group">
+      <span class="proto-label">快速预览状态</span>
+      <button class="proto-tab" data-view="dropdown" onclick="switchView('dropdown')">1. 顶栏与下拉菜单</button>
+      <button class="proto-tab active" data-view="about" onclick="switchView('about')">2. 重构后的关于弹窗</button>
+      <button class="proto-tab" data-view="issue" onclick="switchView('issue')">3. 问题与建议弹窗</button>
+    </div>
+    <div class="proto-group">
+      <button class="proto-theme-btn" id="themeBtn" onclick="toggleTheme()">
+        <span id="themeIcon">🌙</span>
+        <span id="themeText">切换暗色预览</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- 模拟任务看板画布 -->
+  <div class="ot-stage" id="stage" onclick="handleStageClick(event)">
+    <!-- 顶栏：已去掉 v0.1.0，右侧新增下拉按钮 -->
+    <header class="ot-top">
+      <div class="ot-top-left">
+        <div class="ot-top-title">
+          <h1>任务看板</h1>
+        </div>
+        <div class="ot-top-sub">当前没有任务在执行</div>
+      </div>
+
+      <div class="ot-top-actions">
+        <button class="ot-btn ghost" onclick="showToast('演示：打开归档抽屉')">
+          <svg class="ico sm" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg>
+          <span>归档</span>
+        </button>
+
+        <!-- 新增：更多/帮助下拉按钮 -->
+        <button class="ot-btn ghost more-trigger" id="moreBtn" aria-haspopup="menu" aria-expanded="false" onclick="toggleDropdown(event)" title="关于与反馈">
+          <svg class="ico sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="5" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg>
+          <svg class="ico xs chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+
+        <button class="ot-btn primary" onclick="showToast('演示：打开新建任务弹窗')">
+          <svg class="ico sm" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+          <span>新建任务</span>
+        </button>
+
+        <!-- 下拉菜单面板 -->
+        <div class="ot-dropdown" id="moreDropdown" role="menu" onclick="event.stopPropagation()">
+          <button class="ot-dd-item" role="menuitem" onclick="openAbout()">
+            <div class="ot-dd-ico">
+              <svg class="ico sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+            </div>
+            <div class="ot-dd-body">
+              <div class="ot-dd-head">
+                <span class="ot-dd-title">关于任务看板</span>
+                <span class="ot-dd-ver">v0.1.0</span>
+              </div>
+              <div class="ot-dd-desc">查看版本、运行环境与项目信息</div>
+            </div>
+          </button>
+
+          <button class="ot-dd-item" role="menuitem" onclick="openIssue()">
+            <div class="ot-dd-ico feedback">
+              <svg class="ico sm" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M12 7v6"/><path d="M9 10h6"/></svg>
+            </div>
+            <div class="ot-dd-body">
+              <div class="ot-dd-head">
+                <span class="ot-dd-title">问题与建议</span>
+              </div>
+              <div class="ot-dd-desc">向 GitHub 仓库反馈 Bug 或新想法</div>
+            </div>
+          </button>
+
+          <div class="ot-dd-sep"></div>
+          <div class="ot-dd-foot">
+            <span>开源仓库</span>
+            <a href="https://github.com/dadadedahuamao/orca-tasks" target="_blank" rel="noopener" onclick="event.preventDefault(); showToast('将打开 github.com/dadadedahuamao/orca-tasks')">
+              orca-tasks
+              <svg class="ico xs" viewBox="0 0 24 24"><path d="M7 17 17 7"/><path d="M7 7h10v10"/></svg>
+            </a>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- 背景看板示意 -->
+    <div class="ot-bar">
+      <div class="ot-seg">
+        <span class="on">看板</span>
+        <span>列表</span>
+        <span>时间线</span>
+      </div>
+      <div class="ot-bar-grow"></div>
+      <div class="ot-bar-chip">全部项目</div>
+      <div class="ot-bar-chip">全部 Agent</div>
+      <div class="ot-bar-chip">筛选</div>
+      <div class="ot-search-fake">
+        <svg class="ico xs" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+        搜索任务
+      </div>
+    </div>
+
+    <div class="ot-board">
+      <div>
+        <div class="ot-col-head"><span class="ot-dot todo"></span>未开始 <span class="cnt">0</span></div>
+        <div class="ot-empty-slot">还没有待启动的任务</div>
+      </div>
+      <div>
+        <div class="ot-col-head"><span class="ot-dot run"></span>进行中 <span class="cnt">0</span></div>
+        <div class="ot-empty-slot">没有正在执行的任务</div>
+      </div>
+      <div>
+        <div class="ot-col-head"><span class="ot-dot wait"></span>待处理 <span class="cnt">0</span></div>
+        <div class="ot-empty-slot">没有需要你处理的事</div>
+      </div>
+      <div>
+        <div class="ot-col-head"><span class="ot-dot done"></span>已完成 <span class="cnt">1</span></div>
+        <div class="ot-task-card">
+          <div class="ot-task-code">ORC-001</div>
+          <div class="ot-task-title">参考 orca-tasks 项目，生成一个适配 codex 插件</div>
+          <div class="ot-task-sub">Codex 任务插件</div>
+          <div class="ot-task-foot">
+            <span>Antigravity</span>
+            <span class="ot-task-done-tag">✓ 昨天 22:12</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 弹窗 1：重构后的关于弹窗 ==================== -->
+    <div class="ot-scrim open" id="aboutScrim" onclick="closeModals()">
+      <div class="ot-modal about-modal" role="dialog" aria-modal="true" aria-label="关于任务看板" onclick="event.stopPropagation()">
+        <button class="ot-modal-close" aria-label="关闭" onclick="closeModals()">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+
+        <div class="about-hero">
+          <div class="about-brand-row">
+            <div class="about-app-icon" aria-hidden="true">
+              <div class="bar b1"></div>
+              <div class="bar b2"></div>
+              <div class="bar b3">
+                <svg viewBox="0 0 12 12"><path d="M2.5 6.3 5 8.8 9.5 3.6"/></svg>
+              </div>
+            </div>
+            <div class="about-title-wrap">
+              <div class="about-title-line">
+                <h2>任务看板</h2>
+                <button class="about-ver-pill" title="点击复制版本号" onclick="copyText('任务看板 v0.1.0', '已复制版本号 v0.1.0')">
+                  <span class="about-ver-dot"></span>
+                  <span>版本 0.1.0</span>
+                </button>
+              </div>
+              <div class="about-tagline">Orca 桌面端的跨项目 Agent 任务协作看板</div>
+            </div>
+          </div>
+
+          <p class="about-desc">
+            把多个项目的任务交给 Agent 执行，在一块看板上统一查看进度、处理提问并验收结果。
+          </p>
+        </div>
+
+        <div class="about-body">
+          <div class="about-grid">
+            <div class="about-tile">
+              <div class="about-tile-k">
+                <svg class="ico xs" viewBox="0 0 24 24"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                <span>开发者</span>
+              </div>
+              <div class="about-tile-v">程小虎</div>
+            </div>
+
+            <div class="about-tile">
+              <div class="about-tile-k">
+                <svg class="ico xs" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8"/><path d="M12 16v4"/></svg>
+                <span>运行环境</span>
+              </div>
+              <div class="about-tile-v">Orca 1.4.310 及以上</div>
+            </div>
+
+            <div class="about-tile">
+              <div class="about-tile-k">
+                <svg class="ico xs" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg>
+                <span>任务数据</span>
+              </div>
+              <div class="about-tile-v">保存在本机</div>
+            </div>
+
+            <a class="about-tile link-tile" href="https://github.com/dadadedahuamao/orca-tasks" target="_blank" rel="noopener" onclick="event.preventDefault(); showToast('将打开 GitHub 仓库：dadadedahuamao/orca-tasks')">
+              <div class="about-tile-k">
+                <svg class="ico xs" viewBox="0 0 24 24"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.4 5.4 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg>
+                <span>开源仓库</span>
+              </div>
+              <div class="about-tile-v">
+                <span>orca-tasks</span>
+                <svg class="ico xs ext" viewBox="0 0 24 24"><path d="M7 17 17 7"/><path d="M7 7h10v10"/></svg>
+              </div>
+            </a>
+          </div>
+        </div>
+
+        <div class="about-foot">
+          <div class="about-copy">© 2026 程小虎 · 保留所有权利</div>
+          <div class="about-foot-actions">
+            <button class="ot-btn ghost sm" onclick="copyDiagnostics()">
+              <svg class="ico xs" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              <span>复制信息</span>
+            </button>
+            <button class="ot-btn sm" onclick="openIssue()">
+              <svg class="ico xs" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+              <span>问题与建议</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 弹窗 2：问题与建议（GitHub Issue） ==================== -->
+    <div class="ot-scrim" id="issueScrim" onclick="closeModals()">
+      <div class="ot-modal issue-modal" role="dialog" aria-modal="true" aria-label="问题与建议" onclick="event.stopPropagation()">
+        <button class="ot-modal-close" aria-label="关闭" onclick="closeModals()">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+
+        <div class="issue-head">
+          <div class="issue-head-title">
+            <div class="issue-head-badge">
+              <svg class="ico sm" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M12 7v6"/><path d="M9 10h6"/></svg>
+            </div>
+            <h2>问题与建议</h2>
+          </div>
+          <p>
+            提交到 GitHub 仓库
+            <span class="issue-repo-chip">dadadedahuamao/orca-tasks</span>
+            ，将自动为您填充 Issue 模板
+          </p>
+        </div>
+
+        <div class="issue-body">
+          <!-- 反馈类型 -->
+          <div class="fld">
+            <span class="fld-label">反馈类型</span>
+            <div class="issue-types" role="radiogroup" aria-label="反馈类型">
+              <button class="issue-type-btn active" data-type="bug" onclick="selectIssueType('bug')">
+                <div class="issue-type-top">
+                  <span class="issue-type-dot bug"></span>
+                  <span>报告问题</span>
+                </div>
+                <div class="issue-type-sub">功能异常、报错或界面错位</div>
+              </button>
+
+              <button class="issue-type-btn" data-type="feat" onclick="selectIssueType('feat')">
+                <div class="issue-type-top">
+                  <span class="issue-type-dot feat"></span>
+                  <span>功能建议</span>
+                </div>
+                <div class="issue-type-sub">新能力构想或交互体验优化</div>
+              </button>
+
+              <button class="issue-type-btn" data-type="ask" onclick="selectIssueType('ask')">
+                <div class="issue-type-top">
+                  <span class="issue-type-dot ask"></span>
+                  <span>使用咨询</span>
+                </div>
+                <div class="issue-type-sub">使用疑问、配置或场景讨论</div>
+              </button>
+            </div>
+          </div>
+
+          <!-- 标题 -->
+          <div class="fld">
+            <div class="fld-head">
+              <label class="fld-label" for="issueTitle">标题<span class="req">*</span></label>
+              <span class="fld-hint" id="titleCount">0 / 100</span>
+            </div>
+            <input
+              id="issueTitle"
+              class="ot-inp"
+              type="text"
+              maxlength="100"
+              placeholder="例如：拖动任务卡片到已完成列后状态未及时刷新"
+              oninput="onIssueInput()"
+            />
+            <div class="fld-err" id="titleErr" style="display:none">请先填写简短清晰的标题</div>
+          </div>
+
+          <!-- 详细描述 -->
+          <div class="fld">
+            <div class="fld-head">
+              <label class="fld-label" for="issueDesc">详细描述</label>
+              <span class="fld-hint" id="descHint">建议包含复现步骤与预期结果</span>
+            </div>
+            <textarea
+              id="issueDesc"
+              class="ot-inp"
+              placeholder="1. 你执行了什么操作？&#10;2. 实际发生了什么现象？&#10;3. 你期望的结果是什么？"
+              oninput="onIssueInput()"
+            ></textarea>
+          </div>
+
+          <!-- 自动附带环境信息 -->
+          <div class="env-box" onclick="toggleEnv()">
+            <div class="env-chk on" id="envChk">
+              <svg class="ico xs" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>
+            </div>
+            <div class="env-info">
+              <div class="env-title">
+                <span>自动附带基础运行环境</span>
+                <span class="env-privacy">不含隐私数据</span>
+              </div>
+              <div class="env-meta">任务看板 v0.1.0 · Orca 1.4.310+ · Windows（不采集任务内容或本地路径）</div>
+            </div>
+          </div>
+
+          <!-- 可折叠预览 -->
+          <div class="preview-box" id="issuePreview" style="display:none">
+            <div class="preview-box-head">
+              <span>即将生成的 GitHub Issue 预览</span>
+              <span id="previewLabelTag">标签：bug</span>
+            </div>
+            <div id="previewContent"></div>
+          </div>
+        </div>
+
+        <div class="issue-foot">
+          <button class="ot-btn ghost sm" onclick="togglePreview()">
+            <svg class="ico xs" viewBox="0 0 24 24"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+            <span id="previewBtnText">预览模板</span>
+          </button>
+          <button class="ot-btn ghost sm" onclick="copyIssueMarkdown()">
+            <svg class="ico xs" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            <span>复制内容</span>
+          </button>
+          <span class="issue-foot-grow"></span>
+          <button class="ot-btn" onclick="closeModals()">取消</button>
+          <button class="ot-btn primary" onclick="submitIssue()">
+            <span>前往 GitHub 提交</span>
+            <svg class="ico xs" viewBox="0 0 24 24"><path d="M7 17 17 7"/><path d="M7 7h10v10"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 轻提示 -->
+    <div class="ot-toast" id="toast">
+      <span id="toastText">已复制</span>
+    </div>
+  </div>
+
+<script>
+  const ISSUE_TYPES = {
+    bug: {
+      label: 'bug',
+      prefix: '[Bug] ',
+      titlePh: '例如：拖动任务卡片到已完成列后状态未及时刷新',
+      descHint: '建议包含复现步骤与预期结果',
+      descPh: '1. 你执行了什么操作？\n2. 实际发生了什么现象？\n3. 你期望的结果是什么？',
+      sectionTitle: '### 问题描述与复现步骤'
+    },
+    feat: {
+      label: 'enhancement',
+      prefix: '[建议] ',
+      titlePh: '例如：支持按快捷键快速筛选待处理任务',
+      descHint: '说明使用场景与期望的交互效果',
+      descPh: '1. 你希望解决什么场景下的痛点？\n2. 期望怎样的功能或交互方式？',
+      sectionTitle: '### 场景与功能建议'
+    },
+    ask: {
+      label: 'question',
+      prefix: '[咨询] ',
+      titlePh: '例如：如何在多个工作区之间同步任务状态？',
+      descHint: '描述你遇到的疑问和当前配置',
+      descPh: '请描述你的使用疑问或想讨论的问题...',
+      sectionTitle: '### 咨询内容'
+    }
+  };
+
+  let currentType = 'bug';
+  let attachEnv = true;
+  let previewVisible = false;
+  let toastTimer = null;
+
+  function setActiveTab(view) {
+    document.querySelectorAll('.proto-tab').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.view === view);
+    });
+  }
+
+  function closeDropdown() {
+    const dd = document.getElementById('moreDropdown');
+    const btn = document.getElementById('moreBtn');
+    dd.classList.remove('open');
+    btn.classList.remove('open');
+    btn.setAttribute('aria-expanded', 'false');
+  }
+
+  function openDropdown() {
+    closeModals(false);
+    const dd = document.getElementById('moreDropdown');
+    const btn = document.getElementById('moreBtn');
+    dd.classList.add('open');
+    btn.classList.add('open');
+    btn.setAttribute('aria-expanded', 'true');
+    setActiveTab('dropdown');
+  }
+
+  function toggleDropdown(e) {
+    e.stopPropagation();
+    const dd = document.getElementById('moreDropdown');
+    if (dd.classList.contains('open')) {
+      closeDropdown();
+    } else {
+      openDropdown();
+    }
+  }
+
+  function closeModals(syncTab = true) {
+    document.getElementById('aboutScrim').classList.remove('open');
+    document.getElementById('issueScrim').classList.remove('open');
+    if (syncTab) setActiveTab('dropdown');
+  }
+
+  function openAbout() {
+    closeDropdown();
+    document.getElementById('issueScrim').classList.remove('open');
+    document.getElementById('aboutScrim').classList.add('open');
+    setActiveTab('about');
+  }
+
+  function openIssue() {
+    closeDropdown();
+    document.getElementById('aboutScrim').classList.remove('open');
+    document.getElementById('issueScrim').classList.add('open');
+    setActiveTab('issue');
+    updatePreview();
+  }
+
+  function switchView(view) {
+    if (view === 'dropdown') openDropdown();
+    else if (view === 'about') openAbout();
+    else if (view === 'issue') openIssue();
+  }
+
+  function handleStageClick(e) {
+    if (!e.target.closest('#moreBtn') && !e.target.closest('#moreDropdown')) {
+      closeDropdown();
+    }
+  }
+
+  function toggleTheme() {
+    const stage = document.getElementById('stage');
+    const isDark = stage.classList.toggle('dark');
+    document.getElementById('themeIcon').textContent = isDark ? '☀️' : '🌙';
+    document.getElementById('themeText').textContent = isDark ? '切换亮色预览' : '切换暗色预览';
+  }
+
+  function selectIssueType(type) {
+    currentType = type;
+    const cfg = ISSUE_TYPES[type];
+    document.querySelectorAll('.issue-type-btn').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.type === type);
+    });
+    document.getElementById('issueTitle').placeholder = cfg.titlePh;
+    document.getElementById('descHint').textContent = cfg.descHint;
+    document.getElementById('issueDesc').placeholder = cfg.descPh;
+    updatePreview();
+  }
+
+  function toggleEnv() {
+    attachEnv = !attachEnv;
+    const chk = document.getElementById('envChk');
+    chk.classList.toggle('on', attachEnv);
+    chk.innerHTML = attachEnv
+      ? '<svg class="ico xs" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>'
+      : '';
+    updatePreview();
+  }
+
+  function onIssueInput() {
+    const titleEl = document.getElementById('issueTitle');
+    document.getElementById('titleCount').textContent = titleEl.value.length + ' / 100';
+    if (titleEl.value.trim()) {
+      titleEl.classList.remove('bad');
+      document.getElementById('titleErr').style.display = 'none';
+    }
+    updatePreview();
+  }
+
+  function buildIssuePayload() {
+    const cfg = ISSUE_TYPES[currentType];
+    const rawTitle = document.getElementById('issueTitle').value.trim();
+    const rawDesc = document.getElementById('issueDesc').value.trim();
+    const fullTitle = rawTitle ? (cfg.prefix + rawTitle) : (cfg.prefix + '（待填写标题）');
+    const parts = [
+      cfg.sectionTitle,
+      rawDesc || '（请在此补充详细说明）'
+    ];
+    if (attachEnv) {
+      parts.push('', '### 运行环境', '- 插件版本：任务看板 v0.1.0', '- 宿主环境：Orca 1.4.310+', '- 操作系统：Windows');
+    }
+    const body = parts.join('\n');
+    const url = 'https://github.com/dadadedahuamao/orca-tasks/issues/new'
+      + '?labels=' + encodeURIComponent(cfg.label)
+      + '&title=' + encodeURIComponent(fullTitle)
+      + '&body=' + encodeURIComponent(body);
+    return { title: fullTitle, label: cfg.label, body, url };
+  }
+
+  function updatePreview() {
+    if (!previewVisible) return;
+    const p = buildIssuePayload();
+    document.getElementById('previewLabelTag').textContent = '标签：' + p.label;
+    document.getElementById('previewContent').textContent = '标题：' + p.title + '\n\n' + p.body;
+  }
+
+  function togglePreview() {
+    previewVisible = !previewVisible;
+    document.getElementById('issuePreview').style.display = previewVisible ? 'block' : 'none';
+    document.getElementById('previewBtnText').textContent = previewVisible ? '收起预览' : '预览模板';
+    updatePreview();
+  }
+
+  function copyText(text, msg) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).catch(() => {});
+    }
+    showToast(msg);
+  }
+
+  function copyDiagnostics() {
+    copyText('任务看板 v0.1.0\n运行环境：Orca 1.4.310 及以上\n数据存储：本机', '已复制版本与环境信息');
+  }
+
+  function copyIssueMarkdown() {
+    const p = buildIssuePayload();
+    copyText('# ' + p.title + '\n\n' + p.body, '已复制 Issue Markdown 内容');
+  }
+
+  function submitIssue() {
+    const titleEl = document.getElementById('issueTitle');
+    if (!titleEl.value.trim()) {
+      titleEl.classList.add('bad');
+      document.getElementById('titleErr').style.display = 'block';
+      return;
+    }
+    const p = buildIssuePayload();
+    showToast('已生成预填链接，将在浏览器打开 GitHub Issue 页面');
+    // 演示模式下同时展开预览方便确认生成的参数
+    if (!previewVisible) togglePreview();
+  }
+
+  function showToast(msg) {
+    const el = document.getElementById('toast');
+    document.getElementById('toastText').textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      closeDropdown();
+      closeModals();
+    }
+  });
+</script>
+</body>
+</html>

@@ -1,17 +1,31 @@
 // 演示模式：使用原型的演示数据渲染插件界面，供逐屏比对和交互验证。不进入插件产物
+declare const APP_VERSION: string
 import { render } from 'preact'
+import { useEffect, useState } from 'preact/hooks'
 import type { FeedItem, Run, Task, TaskView } from '../shared/types.ts'
 import { App, type Stage } from './app.tsx'
+import { Icon } from './base.tsx'
 import { type Api, env } from './env.ts'
 
-const D = (window as any).DEMO
-const params = new URLSearchParams(location.search)
-const scene = params.get('s') ?? ''
+const D = (window as unknown as { DEMO: any }).DEMO
+const params = new URLSearchParams((window as unknown as { SCENE?: string }).SCENE ?? location.search)
+const scene = params.get('s') ?? '00'
+const dark = params.get('theme') === 'dark'
+const bare = params.has('bare')
 const opened = Date.now()
 env.frozen = params.has('freeze')
 env.now = () => (env.frozen ? D.now : D.now + Date.now() - opened)
-if (params.get('theme') === 'dark') document.documentElement.classList.add('dark')
+if (dark) document.documentElement.classList.add('dark')
 if (env.frozen) document.documentElement.classList.add('freeze')
+
+const SCENES: [string, string][] = [
+  ['00', '任务看板'], ['16', '列表'], ['17', '时间线'], ['01', '新建任务'], ['02', '快速新建'], ['37', '选择项目'], ['38', '搜索项目'],
+  ['27', '设置排期'], ['15', '编辑任务'], ['03', '执行确认'], ['32', 'Agent 未安装'], ['21', '停止执行'], ['22', '退回修改'],
+  ['30', '等你授权'], ['28', '执行失败'], ['33', '完成后可撤销'], ['23', '移入归档'], ['07', '归档与同步会话'], ['08', '归档设置'], ['24', '恢复任务'],
+  ['09', '项目筛选'], ['10', 'Agent 筛选'], ['11', '搜索任务'], ['12', '更多筛选'], ['13', '任务菜单'], ['14', '修改优先级'], ['25', '删除任务'],
+  ['29', '首次使用'], ['31', '还没有项目'], ['34', '后台未连接'], ['36', '关于与自动更新'], ['39', '问题与建议'], ['40', '远程环境'],
+  ['41', '提示词建单'], ['42', '新建任务默认设置'], ['43', '批量选择任务'], ['44', '批量删除确认'], ['45', '检测到新版本']
+]
 
 const minute = Math.floor(D.now / 6e4)
 const tasks: Task[] = ['29', '31', '34'].includes(scene)
@@ -69,16 +83,26 @@ const calls: Record<string, (v: any) => unknown> = {
   snapshot: () => {
     if (scene === '34') throw { code: 'unavailable' }
     const empty = scene === '31'
+    const remote = scene === '40'
+    const baseProjects = empty ? [] : D.projects.map((p: any) => ({ ...p, git: true, local: true }))
+    const baseWorkspaces = empty ? [] : D.workspaces.map((w: any) => ({ ...w, local: true }))
+    const envs = remote ? [{ id: 'east', name: '云端开发机', online: true, agents: D.agents }] : []
+    if (remote) {
+      baseProjects.push({ id: 'east:cloud-api', rawId: 'cloud-api', envId: 'east', envName: '云端开发机', name: '云端接口网关', dir: 'cloud-api', git: true, local: false })
+      baseWorkspaces.push({ id: 'east:w-cloud-api', rawId: 'w-cloud-api', envId: 'east', envName: '云端开发机', projectId: 'east:cloud-api', name: '主工作树', branch: 'main', path: '/srv/work/cloud-api', local: false })
+    }
     return {
       tasks: tasks.map(view),
-      projects: empty ? [] : D.projects.map((p: any) => ({ ...p, git: true, local: true })),
-      workspaces: empty ? [] : D.workspaces.map((w: any) => ({ ...w, local: true })),
+      projects: baseProjects,
+      workspaces: baseWorkspaces,
       agents: D.agents,
+      envs,
       settings: { archiveChatWithTask: true, ...D.settings },
       prefer: { workspaceId: 'w1', agent: 'codex' },
       ui: null
     }
   },
+  refresh: () => ({ envs: scene === '40' ? [{ id: 'east', name: '云端开发机', online: true, agents: D.agents }] : [] }),
   detail: (v) => {
     const r = need(v.id).run
     return { id: v.id, feed: [...(r?.feed ?? [])], files: r?.files ?? [], term: '', messages: r?.messages, result: r?.result }
@@ -151,9 +175,43 @@ const calls: Record<string, (v: any) => unknown> = {
     return { n: 1, type: head.slice(5).split(';')[0], data: head.endsWith(';base64') ? body : btoa(decodeURIComponent(body)) }
   },
   'ui.save': () => null,
-  'update.status': () => ({ phase: 'idle', currentVersion: '1.1.0', available: false }),
-  'update.check': () => ({ phase: 'latest', currentVersion: '1.1.0', available: false, lastCheckedAt: env.now() }),
-  'update.install': () => ({ phase: 'done', currentVersion: '1.1.0', installedVersion: '1.1.0', available: false })
+  'update.status': () =>
+    scene === '45'
+      ? {
+          phase: 'available',
+          currentVersion: APP_VERSION,
+          available: true,
+          lastCheckedAt: env.now(),
+          latest: {
+            version: '1.2.0',
+            assetName: 'orca-tasks-v1.2.0.zip',
+            downloadUrl: 'https://github.com/dadadedahuamao/orca-tasks/releases',
+            sha256: 'demo',
+            size: 310000,
+            releaseUrl: 'https://github.com/dadadedahuamao/orca-tasks/releases',
+            notes: '示例更新：支持卡片前置操作、批量删除、提示词建单与自动更新。'
+          }
+        }
+      : { phase: 'idle', currentVersion: APP_VERSION, available: false },
+  'update.check': () =>
+    scene === '45'
+      ? {
+          phase: 'available',
+          currentVersion: APP_VERSION,
+          available: true,
+          lastCheckedAt: env.now(),
+          latest: {
+            version: '1.2.0',
+            assetName: 'orca-tasks-v1.2.0.zip',
+            downloadUrl: 'https://github.com/dadadedahuamao/orca-tasks/releases',
+            sha256: 'demo',
+            size: 310000,
+            releaseUrl: 'https://github.com/dadadedahuamao/orca-tasks/releases',
+            notes: '示例更新：支持卡片前置操作、批量删除、提示词建单与自动更新。'
+          }
+        }
+      : { phase: 'latest', currentVersion: APP_VERSION, available: false, lastCheckedAt: env.now() },
+  'update.install': () => ({ phase: 'done', currentVersion: APP_VERSION, installedVersion: APP_VERSION, available: false })
 }
 const api: Api = {
   request: async (key, v) => JSON.parse(JSON.stringify((await calls[key]!(v && JSON.parse(JSON.stringify(v)))) ?? null)),
@@ -242,7 +300,23 @@ function play(c: Stage) {
       c.setModal({ type: 'run', id: 't31' })
     },
     '35': () => {},
-    '33': () => c.x.accept(view(need('t30')))
+    '33': () => c.x.accept(view(need('t30'))),
+    '39': () => c.setModal({ type: 'feedback' }),
+    '40': () => {
+      c.setModal({ type: 'new', init: draft })
+      setTimeout(() => c.root.querySelector<HTMLElement>('.modal [aria-label=项目]')?.click(), 80)
+    },
+    '41': () => c.setModal({ type: 'prompt' }),
+    '42': () => c.setModal({ type: 'defaults' }),
+    '43': () => {
+      c.root.querySelector<HTMLElement>('[data-k=batch]')?.click()
+      setTimeout(() => {
+        c.root.querySelector<HTMLElement>('[data-id="t31"] .ck')?.click()
+        c.root.querySelector<HTMLElement>('[data-id="t34"] .ck')?.click()
+      }, 80)
+    },
+    '44': () => c.setModal({ type: 'delete', ids: ['t31', 't34'] }),
+    '45': () => c.setModal({ type: 'about' })
   }
   const choose = (q?: string) => {
     c.setModal({ type: 'new', init: draft })
@@ -256,4 +330,155 @@ function play(c: Stage) {
   }
   go[scene]?.()
 }
-render(<App api={api} stage={play} />, document.getElementById('app')!)
+
+/** 顶部原型场景切换条 */
+function ProtoBar() {
+  const go = (p: Record<string, string | null>) => {
+    const q = new URLSearchParams(location.search)
+    for (const [k, v] of Object.entries(p)) v ? q.set(k, v) : q.delete(k)
+    location.search = q.toString()
+  }
+  const idx = Math.max(0, SCENES.findIndex(([id]) => id === scene))
+  const step = (n: number) => go({ s: SCENES[(idx + SCENES.length + n) % SCENES.length]![0] })
+  return (
+    <div class="pt-bar">
+      <b>任务看板 for Orca</b>
+      <span>v{APP_VERSION} 交互原型，界面操作均可直接体验</span>
+      <i />
+      <button aria-label="上一个场景" onClick={() => step(-1)}>
+        <Icon n="chevron-left" />
+      </button>
+      <select aria-label="场景" value={SCENES[idx]![0]} onChange={(e) => go({ s: e.currentTarget.value })}>
+        {SCENES.map(([id, label]) => (
+          <option value={id}>{`${id} ${label}`}</option>
+        ))}
+      </select>
+      <button aria-label="下一个场景" onClick={() => step(1)}>
+        <Icon n="chevron-right" />
+      </button>
+      <button onClick={() => go({ theme: dark ? null : 'dark' })}>{dark ? '浅色' : '深色'}</button>
+    </div>
+  )
+}
+
+/** 模拟 Orca 桌面端窗口外壳与状态栏 */
+function OrcaPrototype() {
+  const [spin, setSpin] = useState(0)
+  const runningCount = tasks.filter((t) => !t.archivedAt && t.status === 'running').length
+  const pendingCount = tasks.filter((t) => !t.archivedAt && t.status === 'pending').length
+  useEffect(() => {
+    if (env.frozen) return
+    const timer = setInterval(() => setSpin((s) => (s + 1) % 8), 160)
+    return () => clearInterval(timer)
+  }, [])
+  if (bare) return <App api={api} stage={play} />
+  const wsList: [string, string, string, string, [string, string][]][] = [
+    ['XH', '星海商城', '#e5ddf6', '#5b3ba8', [['main', '现在'], ['refactor/cache', '2 小时']]],
+    ['DD', '订单服务', '#fbe2d0', '#9a4a12', [['main', '昨天'], ['fix/order-page', '3 小时']]],
+    ['YY', '运营中心', '#d5ecdf', '#1d6b46', [['feat/agent-log', '12 分钟'], ['main', '昨天']]],
+    ['BZ', '帮助中心', '#d8e6fa', '#244f9c', [['main', '5 分钟']]]
+  ]
+  return (
+    <div class="pt">
+      <ProtoBar />
+      <div class="pt-win">
+        <div class="orca">
+          <nav class="rail" aria-hidden="true">
+            {['menu', 'layers', 'bell', 'list', 'calendar-clock', 'ellipsis'].map((n) => (
+              <span class={n === 'layers' ? 'on' : ''}>
+                <Icon n={n} />
+              </span>
+            ))}
+            <i style="flex:1" />
+            <Icon n="crosshair" />
+            <Icon n="settings" />
+          </nav>
+          <aside class="side" aria-hidden="true">
+            <div class="w">
+              <Icon n="panel-left" />
+              <i style="flex:1" />
+              <Icon n="arrow-left" />
+              <Icon n="arrow-right" />
+            </div>
+            <div class="find">
+              <Icon n="search" />
+              搜索
+            </div>
+            <div class="sh">
+              项目
+              <Icon n="plus" />
+            </div>
+            {wsList.map(([k, label, bg, fg, branches]) => (
+              <>
+                <div class="pj">
+                  <i style={`background:${bg};color:${fg}`}>{k}</i>
+                  <span class="trunc">{label}</span>
+                </div>
+                {branches.map(([b, t]) => (
+                  <div class="ws">
+                    <Icon n="git-branch" />
+                    <span class="trunc">{b}</span>
+                    <small>{t}</small>
+                  </div>
+                ))}
+              </>
+            ))}
+            <div class="hid">
+              已隐藏的项目（1）
+              <Icon n="chevron-right" />
+            </div>
+          </aside>
+          <main class="center">
+            <div class="tabsx" aria-hidden="true">
+              <span class="on">
+                <Icon n="columns-3" />
+                任务看板
+                <Icon n="x" />
+              </span>
+              <span>
+                <Icon n="plus" />
+              </span>
+            </div>
+            <div class="path" aria-hidden="true">
+              <b>C:/Users/me/.orca/任务中心/任务看板</b>
+              <Icon n="refresh-cw" />
+              <Icon n="pen-tool" />
+              <Icon n="code" />
+              <Icon n="ellipsis" />
+            </div>
+            <div class="orca-app">
+              <App api={api} stage={play} />
+            </div>
+          </main>
+          <footer class="foot">
+            <button type="button">
+              <Icon n="chart-column" />
+              任务中心
+            </button>
+            {runningCount > 0 && (
+              <button type="button" class="r">
+                <b>{'⣾⣽⣻⢿⡿⣟⣯⣷'[spin]}</b>
+                <span>{runningCount} 进行中</span>
+              </button>
+            )}
+            {pendingCount > 0 && (
+              <button type="button" class="w">
+                <Icon n="bell" />
+                <span>{pendingCount} 待处理</span>
+              </button>
+            )}
+            <i style="flex:1" />
+            <button type="button" title="切换浅色与深色" onClick={() => document.documentElement.classList.toggle('dark')}>
+              <Icon n="moon" />
+              切换主题
+            </button>
+            <Icon n="coffee" />
+            <Icon n="keyboard" />
+          </footer>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+render(<OrcaPrototype />, document.getElementById('app')!)

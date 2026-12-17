@@ -18,15 +18,39 @@
     { id: 'w7', projectId: 'kb', name: '主工作树', branch: 'main', path: 'D:\\work\\star-kb' }
   ]
   // 项目很多时的选择效果
-  if (['37', '38'].includes(new URLSearchParams(location.search).get('s')))
+  if (['37', '38'].includes(new URLSearchParams(window.SCENE ?? location.search).get('s')))
     [['星海工具集', 'star-tools'], ['星海监控台', 'star-monitor'], ['订单中心', 'order-center'], ['数据看板', 'data-board'], ['移动端', 'mobile-app'], ['公共组件', 'common-ui'], ['官网', 'website'], ['部署脚本', 'deploy'], ['图像处理', 'image-tools'], ['笔记服务', 'notes-api']].forEach(([name, dir]) => {
       projects.push({ id: dir, name, dir })
       workspaces.push({ id: 'w-' + dir, projectId: dir, name: '主工作树', branch: 'main', path: 'D:\\work\\' + dir })
     })
   const agents = [
-    { id: 'codex', name: 'Codex', installed: true, models: [{ id: 'gpt-6-luna', name: 'GPT-6-Luna' }] },
-    { id: 'claude', name: 'Claude Code', installed: true },
-    { id: 'antigravity', name: 'Antigravity', installed: true }
+    {
+      id: 'codex',
+      name: 'Codex',
+      installed: true,
+      models: [
+        { id: 'gpt-5.4', name: 'GPT-5.4', defaultEffort: 'high', efforts: [{ value: 'low', label: '低' }, { value: 'medium', label: '中' }, { value: 'high', label: '高' }, { value: 'xhigh', label: '超高' }] },
+        { id: 'gpt-5.3-codex', name: 'GPT-5.3 Codex', defaultEffort: 'medium', efforts: [{ value: 'low', label: '低' }, { value: 'medium', label: '中' }, { value: 'high', label: '高' }] }
+      ]
+    },
+    {
+      id: 'claude',
+      name: 'Claude Code',
+      installed: true,
+      models: [
+        { id: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6', defaultEffort: 'medium', efforts: [{ value: 'low', label: '低' }, { value: 'medium', label: '中' }, { value: 'high', label: '高' }] },
+        { id: 'claude-opus-4-6', name: 'Claude Opus 4.6', defaultEffort: 'high', efforts: [{ value: 'medium', label: '中' }, { value: 'high', label: '高' }] }
+      ]
+    },
+    {
+      id: 'antigravity',
+      name: 'Antigravity',
+      installed: true,
+      models: [
+        { id: 'gemini-4-neon', name: 'Gemini 4 Neon', defaultEffort: 'high', efforts: [{ value: 'low', label: '低' }, { value: 'medium', label: '中' }, { value: 'high', label: '高' }] },
+        { id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen', defaultEffort: 'medium', efforts: [{ value: 'low', label: '低' }, { value: 'medium', label: '中' }, { value: 'high', label: '高' }] }
+      ]
+    }
   ]
   // 示例截图，用矢量图代替真实图片
   const shot = (body, w = 640, h = 400) => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" font-family="sans-serif">${body}</svg>`)

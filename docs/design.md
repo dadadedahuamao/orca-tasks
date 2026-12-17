@@ -6,14 +6,14 @@
 
 一个开发者可能同时让 Codex 整理启动步骤，让 Claude Code 补充接口文档，还要等另一个会话确认迁移方案。切换项目时，他需要知道哪件事正在等自己，以及点进去会操作哪份代码。
 
-因此，入口显示最少的信息，主视图负责跨项目比较，详情只在选中任务时出现。
+因此，入口显示最少的信息，主视图负责跨项目比较，高频核心动作直接前置在任务卡片底部，需要完整上下文时一键直开 Orca 独立新窗口。
 
 | 位置 | 设计决定 | 使用理由 |
 | --- | --- | --- |
 | 左下角状态栏 | 始终显示「任务中心」，有任务时后面跟着「3 进行中」「1 待处理」，点击都打开看板。「进行中」为绿色并带转动图形，Orca 的状态栏只提供绿、橙、红几种颜色，因此与看板内的蓝色不同 | 位置固定，不随项目折叠，用户在聊天时也能看到需要关注的变化。早期设计是侧栏最下方单独一行，但 Orca 不允许插件占用侧栏，因此放到紧邻的状态栏 |
 | 中间标签页 | 复用一个「任务看板」标签页，默认显示四列，支持列表与时间线 | 保留项目树和已打开的会话，给跨项目比较留出足够宽度 |
-| 右侧详情 | 点击卡片后展开，关闭后返回原来的上下文 | 只在排查、审阅或确认时占用横向空间 |
-| 归档 | 已完成任务可手动归档，默认完成 7 天后自动归档 | 限制已完成列的长度，同时保留查找历史记录的入口。天数可以调整或关闭 |
+| 卡片前置操作与独立会话 | 移除右侧详情抽屉与内嵌会话弹窗，按任务状态在卡片底部直接展示核心操作按钮；点击「打开会话」直开 Orca 独立新窗口 | 减少重复切换与嵌套弹窗，在看板即可完成执行、停止、确认、验收、归档与批量清理 |
+| 归档抽屉 | 已完成任务可手动归档，默认完成 7 天后自动归档，内置「同步归档会话」快捷开关 | 限制已完成列的长度，同时联动宿主的会话归档与取消归档；天数可以调整或关闭 |
 
 ## 如何阅读卡片
 
@@ -27,11 +27,11 @@
 
 ## 从创建到归档
 
-1. **明确范围。** 在「新建任务」填写任务、项目、工作区、Agent 和验收标准。可按需排期、使用独立工作树。「仅创建」先进入未开始列。「创建并执行」表达立即启动意图。选择项目时可按项目名或文件夹名搜索，项目超过 6 个时还会把最近用过的 3 个排在最前。
-2. **核对执行目标。** 已有任务点击「执行」后展示项目、工作区和 Agent。实际接入时应核对工作区是否可用，缺失时提示重选，防止在错误目录启动。启动成功后记录任务与会话的关联，避免重复点击造成多次启动。
-3. **跟踪运行。** 在详情里查看当前步骤、会话内容和变更文件，也可以打开会话窗口随时补充要求。停止执行只中断当前工作，已经写入的改动仍需检查。
-4. **处理人工决策。** 展示阻塞原因和当前方案，允许确认或附修改意见退回。「确认方案」只确认所展示的范围，不自动扩大执行权限。
-5. **完成与查阅。** 满足验收条件后进入已完成列。归档保留历史，恢复后重新出现在看板中。删除任务应独立确认，不连带删除代码或原会话。
+1. **明确范围与默认设置。** 在「新建任务」填写任务、项目、工作区、双栏供应商/模型、推理等级和验收标准。可按需排期、使用独立工作树；通过「新建任务默认设置」统一预设默认 Agent、模型、推理强度与优先级，并同步作用于提示词建单与本机 MCP 会话建单。「提示词建单」支持自然语言生成结构化建单提示词并一键复制。「仅创建」先进入未开始列，「创建并执行」表达立即启动意图。选择项目时可按项目名或文件夹名搜索，项目超过 6 个时还会把最近用过的 3 个排在最前。
+2. **核对执行目标。** 已有任务点击卡片底部「执行任务」后展示项目、工作区和 Agent。实际接入时核对工作区是否可用，缺失时提示重选，防止在错误目录启动。启动成功后记录任务与会话的关联，避免重复点击造成多次启动。
+3. **跟踪运行与直开独立窗口。** 卡片直接展示耗时与 12 分钟工具调用节奏柱图；点击卡片上的「打开会话」直接打开 Orca 独立新窗口查看完整对话或补充要求，不再使用看板内嵌会话弹窗。停止执行只中断当前工作，已经写入的改动仍需检查。
+4. **处理人工决策。** 待处理卡片直接呈现等待原因与就地操作（如确认方案、验收通过、退回修改、继续会话、去处理授权）。「确认方案」只确认所展示的范围，不自动扩大执行权限。
+5. **完成、批量清理与联动归档。** 满足验收条件后进入已完成列，可在卡片一键「移入归档」。归档抽屉提供「同步归档会话」快捷开关，归档与恢复时联动宿主会话状态；支持「批量选择」多选删除非运行中任务，并自动清理独占关联会话、保留共享会话。
 
 ### 会话状态与任务状态
 
@@ -53,27 +53,21 @@
 - 剪贴板同时有文字和图片时（例如从表格复制）粘贴文字。
 - 处理中先显示同样大小的占位，这时不能提交。悬停缩略图出现移除按钮，点击查看大图，左右方向键翻页，Esc 返回表单。
 
-## 39 个界面与入口
+## 界面与入口索引
 
 下表可在 GitHub 上逐张打开。编号对应 `prototype/screens/` 中的文件名。
 
 | 从哪里进入 | 效果图 |
 | --- | --- |
 | 左下角「任务中心」、顶部视图切换 | [00 看板](prototype/screens/00.webp) · [16 列表](prototype/screens/16.webp) · [17 时间线](prototype/screens/17.webp) |
-| 右上角新建、列标题加号、表单内排期 | [01 新建任务](prototype/screens/01.webp) · [02 快速新建](prototype/screens/02.webp) · [37 选择项目](prototype/screens/37.webp) · [38 搜索项目](prototype/screens/38.webp) · [27 设置排期](prototype/screens/27.webp) |
-| 未开始卡片、执行按钮 | [18 未开始详情](prototype/screens/18.webp) · [03 执行确认](prototype/screens/03.webp) |
-| 进行中卡片、详情页签与底部操作 | [04 执行动态](prototype/screens/04.webp) · [19 任务说明](prototype/screens/19.webp) · [35 查看图片](prototype/screens/35.webp) · [26 文件变更](prototype/screens/26.webp) · [20 会话窗口](prototype/screens/20.webp) · [21 停止执行](prototype/screens/21.webp) |
-| 待处理卡片、退回修改 | [05 等待确认](prototype/screens/05.webp) · [22 退回修改](prototype/screens/22.webp) |
-| 已完成卡片、归档与恢复 | [06 完成记录](prototype/screens/06.webp) · [23 移入归档](prototype/screens/23.webp) · [07 归档列表](prototype/screens/07.webp) · [08 归档设置](prototype/screens/08.webp) · [24 恢复任务](prototype/screens/24.webp) |
-| 看板筛选工具栏 | [09 项目](prototype/screens/09.webp) · [10 Agent](prototype/screens/10.webp) · [11 搜索](prototype/screens/11.webp) · [12 高级筛选](prototype/screens/12.webp) |
-| 卡片右上角省略号、优先级标记 | [13 更多操作](prototype/screens/13.webp) · [14 优先级](prototype/screens/14.webp) · [15 编辑](prototype/screens/15.webp) · [25 删除确认](prototype/screens/25.webp) |
-| 异常与边界情况 | [28 执行失败](prototype/screens/28.webp) · [30 等你授权](prototype/screens/30.webp) · [32 Agent 未安装](prototype/screens/32.webp) · [34 后台未连接](prototype/screens/34.webp) |
-| 首次使用与撤销 | [29 首次使用](prototype/screens/29.webp) · [31 还没有项目](prototype/screens/31.webp) · [33 完成后可撤销](prototype/screens/33.webp) |
-| 标题旁的版本号 | [36 关于](prototype/screens/36.webp) |
-| 深色主题 | [00 看板](prototype/screens/00-dark.webp) · [04 执行动态](prototype/screens/04-dark.webp) · [16 列表](prototype/screens/16-dark.webp) |
+| 新建任务、提示词建单、默认设置与排期 | [01 新建任务](prototype/screens/01.webp) · [02 快速新建](prototype/screens/02.webp) · [41 提示词建单](prototype/screens/41.webp) · [42 默认设置](prototype/screens/42.webp) · [37 选择项目](prototype/screens/37.webp) · [38 搜索项目](prototype/screens/38.webp) · [40 远程环境](prototype/screens/40.webp) · [27 设置排期](prototype/screens/27.webp) |
+| 执行确认、停止与人工处理 | [03 执行确认](prototype/screens/03.webp) · [21 停止执行](prototype/screens/21.webp) · [22 退回修改](prototype/screens/22.webp) · [33 完成后可撤销](prototype/screens/33.webp) |
+| 批量操作与归档抽屉 | [43 批量选择](prototype/screens/43.webp) · [44 批量删除确认](prototype/screens/44.webp) · [23 移入归档](prototype/screens/23.webp) · [07 归档与同步会话](prototype/screens/07.webp) · [08 归档设置](prototype/screens/08.webp) · [24 恢复任务](prototype/screens/24.webp) |
+| 看板筛选工具栏与卡片菜单 | [09 项目](prototype/screens/09.webp) · [10 Agent](prototype/screens/10.webp) · [11 搜索](prototype/screens/11.webp) · [12 高级筛选](prototype/screens/12.webp) · [13 更多操作](prototype/screens/13.webp) · [14 优先级](prototype/screens/14.webp) · [15 编辑](prototype/screens/15.webp) · [25 删除确认](prototype/screens/25.webp) |
+| 异常与边界情况 | [28 执行失败](prototype/screens/28.webp) · [30 等你授权](prototype/screens/30.webp) · [32 Agent 未安装](prototype/screens/32.webp) · [34 后台未连接](prototype/screens/34.webp) · [29 首次使用](prototype/screens/29.webp) · [31 还没有项目](prototype/screens/31.webp) |
+| 标题下拉菜单：关于、更新与反馈 | [36 关于与自动更新](prototype/screens/36.webp) · [45 检测到新版本](prototype/screens/45.webp) · [39 问题与建议](prototype/screens/39.webp) |
+| 深色主题与窄窗口 | [00 深色看板](prototype/screens/00-dark.webp) · [01 深色新建](prototype/screens/01-dark.webp) · [16 深色列表](prototype/screens/16-dark.webp) · [00 窄窗口](prototype/screens/00-narrow.webp) |
 
 ## 原型与插件的关系
 
-原型用真实组件还原 Orca 窗口，数据只存在于当前页面，不启动 Agent。插件使用同一份样式、图标和字体，组件结构一一对应，两者逐屏比对没有像素差异。
-
-修改界面时先改原型，再改插件中的同名组件，最后重新比对。能力取舍与实测结论见[开发方案](development-plan.md)。
+执行 `npm run prototype` 直接基于插件真实 UI 源码（`src/editor/app.tsx`）与演示数据构建自包含单文件原型 `docs/prototype/Orca-Tasks.html`，与正式插件共享同一份组件、样式、图标和字体，不存在双份维护漂移。能力取舍与实测结论见[开发方案](development-plan.md)。
