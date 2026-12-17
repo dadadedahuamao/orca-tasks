@@ -466,7 +466,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
   }, [canBatch, selectMode])
   useEffect(() => {
     if (!selectedIds.length) return
-    const valid = new Set(tasks.filter((o) => !o.archivedAt && o.status !== 'running').map((o) => o.id))
+    const valid = new Set(tasks.filter((o) => !o.archivedAt).map((o) => o.id))
     const next = selectedIds.filter((id) => valid.has(id))
     if (next.length !== selectedIds.length) setSelectedIds(next)
   }, [tasks, selectedIds])
@@ -512,16 +512,16 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
     setSelectMode(true)
     setSelectedIds([])
   }
+  /** 切换单个任务的批量勾选状态，不限制任务状态 */
   const toggleTaskSelect = (item: TaskView) => {
-    if (item.status === 'running') return fail({ message: '进行中的任务无法删除，请先停止' })
     setSelectedIds((prev) => (prev.includes(item.id) ? prev.filter((id) => id !== item.id) : [...prev, item.id]))
   }
+  /** 批量勾选或取消勾选指定任务集合，覆盖全部状态 */
   const toggleGroupSelect = (items: TaskView[]) => {
-    const elig = items.filter((item) => item.status !== 'running')
-    if (!elig.length) return fail({ message: '当前没有可删除的任务（进行中的任务需先停止）' })
-    const allPicked = elig.every((item) => selectedSet.has(item.id))
-    const eligIds = new Set(elig.map((item) => item.id))
-    setSelectedIds((prev) => (allPicked ? prev.filter((id) => !eligIds.has(id)) : [...new Set([...prev, ...elig.map((item) => item.id)])]))
+    if (!items.length) return
+    const allPicked = items.every((item) => selectedSet.has(item.id))
+    const ids = new Set(items.map((item) => item.id))
+    setSelectedIds((prev) => (allPicked ? prev.filter((id) => !ids.has(id)) : [...new Set([...prev, ...items.map((item) => item.id)])]))
   }
   const batch: BatchState = {
     on: selectMode && canBatch,
@@ -529,20 +529,20 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
     toggle: toggleTaskSelect,
     toggleGroup: toggleGroupSelect
   }
-  const deleteTargets = modal?.type === 'delete' ? modal.ids.map((id) => byId(id)).filter((item): item is TaskView => !!item && item.status !== 'running') : []
+  const deleteTargets = modal?.type === 'delete' ? modal.ids.map((id) => byId(id)).filter((item): item is TaskView => !!item) : []
+  /** 渲染批量操作栏，支持全选当前筛选结果中的所有状态任务 */
   const batchBar = () => {
     if (!batch.on) return null
-    const eligibleInResult = list.filter((item) => item.status !== 'running')
     const resultState = groupCheckState(list, selectedSet)
     const count = selectedIds.length
     return (
       <div class="batch-bar" role="region" aria-label="批量操作栏">
         <TriCheck
           state={resultState}
-          disabled={!eligibleInResult.length}
+          disabled={!list.length}
           cls="batch-all"
           label="全选当前结果"
-          title={eligibleInResult.length ? '全选或取消全选当前筛选结果中可删除的任务' : '当前结果没有可删除的任务'}
+          title={list.length ? '全选或取消全选当前筛选结果中的所有任务' : '当前结果没有可选择的任务'}
           onClick={() => toggleGroupSelect(list)}
         >
           <span>全选当前结果</span>

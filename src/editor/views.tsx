@@ -152,13 +152,12 @@ export interface BatchState {
   toggleGroup(items: TaskView[]): void
 }
 
-/** 计算一组任务中可删除项的勾选三态 */
+/** 计算一组任务的勾选三态，涵盖所有任务状态 */
 export function groupCheckState(items: TaskView[], selected: Set<string>): 'none' | 'some' | 'all' {
-  const elig = items.filter((t) => t.status !== 'running')
-  if (!elig.length) return 'none'
-  const hit = elig.filter((t) => selected.has(t.id)).length
+  if (!items.length) return 'none'
+  const hit = items.filter((t) => selected.has(t.id)).length
   if (!hit) return 'none'
-  return hit === elig.length ? 'all' : 'some'
+  return hit === items.length ? 'all' : 'some'
 }
 
 /* ---------- 看板 ---------- */
@@ -168,8 +167,7 @@ function Card({ t, q, x, batch }: { t: TaskView; q: string; x: Actions; batch?: 
   const a = agentOf(t.agent, t.envId)
   const envName = envNameOf(t)
   const selecting = !!batch?.on
-  const running = t.status === 'running'
-  const picked = selecting && !running && batch!.selected.has(t.id)
+  const picked = selecting && batch!.selected.has(t.id)
   const ctx = (e: MouseEvent) => {
     if (selecting) return
     e.preventDefault()
@@ -189,7 +187,7 @@ function Card({ t, q, x, batch }: { t: TaskView; q: string; x: Actions; batch?: 
     ;(e.currentTarget as HTMLElement).classList.remove('drag')
     x.drag(null)
   }
-  const cls = 'card' + (selecting ? ' batching' : '') + (picked ? ' picked' : '') + (selecting && running ? ' locked' : '')
+  const cls = 'card' + (selecting ? ' batching' : '') + (picked ? ' picked' : '')
   return (
     <article
       class={cls}
@@ -210,9 +208,7 @@ function Card({ t, q, x, batch }: { t: TaskView; q: string; x: Actions; batch?: 
         {selecting ? (
           <TriCheck
             state={picked ? 'all' : 'none'}
-            disabled={running}
-            label={running ? `${code(t)} 正在进行中，无法删除` : `选择 ${code(t)}`}
-            title={running ? '进行中的任务无法删除，请先停止' : undefined}
+            label={`选择 ${code(t)}`}
             onClick={stop(() => batch!.toggle(t))}
           />
         ) : (
@@ -281,7 +277,7 @@ export function Board({ list, f, x, dragging, batch }: { list: TaskView[]; f: Fi
         const items = list.filter((t) => t.status === s).sort(ORDER[s])
         const can = !selecting && !!dragging && x.canDrop(dragging, s)
         const cls = 'col' + (can && over === s ? ' over' : '') + (!selecting && dragging && !can && dragging.status !== s ? ' no' : '')
-        const canSelectCol = selecting && s !== 'running' && items.length > 0
+        const canSelectCol = selecting && items.length > 0
         return (
           <section
             class={cls}
@@ -341,9 +337,8 @@ export function List({ list, f, x, batch }: { list: TaskView[]; f: Filter; x: Ac
   const row = (t: TaskView) => {
     const a = agentOf(t.agent, t.envId)
     const envName = envNameOf(t)
-    const running = t.status === 'running'
-    const picked = selecting && !running && batch!.selected.has(t.id)
-    const cls = 'tr' + (selecting ? ' batching' : '') + (picked ? ' picked' : '') + (selecting && running ? ' locked' : '')
+    const picked = selecting && batch!.selected.has(t.id)
+    const cls = 'tr' + (selecting ? ' batching' : '') + (picked ? ' picked' : '')
     return (
       <div
         class={cls}
@@ -360,9 +355,7 @@ export function List({ list, f, x, batch }: { list: TaskView[]; f: Filter; x: Ac
           {selecting && (
             <TriCheck
               state={picked ? 'all' : 'none'}
-              disabled={running}
-              label={running ? `${code(t)} 正在进行中，无法删除` : `选择 ${code(t)}`}
-              title={running ? '进行中的任务无法删除，请先停止' : undefined}
+              label={`选择 ${code(t)}`}
               onClick={stop(() => batch!.toggle(t))}
             />
           )}
@@ -424,18 +417,14 @@ export function List({ list, f, x, batch }: { list: TaskView[]; f: Filter; x: Ac
                 {selecting && (
                   <>
                     <span class="grow" />
-                    {s === 'running' ? (
-                      <span class="batch-note">进行中不可删除</span>
-                    ) : (
-                      <TriCheck
-                        state={groupCheckState(items, batch!.selected)}
-                        cls="col-all"
-                        label={`全选${STATUS[s]}分组`}
-                        onClick={() => batch!.toggleGroup(items)}
-                      >
-                        <span>全选本组</span>
-                      </TriCheck>
-                    )}
+                    <TriCheck
+                      state={groupCheckState(items, batch!.selected)}
+                      cls="col-all"
+                      label={`全选${STATUS[s]}分组`}
+                      onClick={() => batch!.toggleGroup(items)}
+                    >
+                      <span>全选本组</span>
+                    </TriCheck>
                   </>
                 )}
               </div>

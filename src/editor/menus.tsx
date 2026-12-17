@@ -168,8 +168,8 @@ export function TaskMenu({ t, p, x }: { t: TaskView; p: PopState; x: Actions }) 
   const r = t.run
   const reachable = !!(r?.hasSession || r?.hasTerminal)
   const ask = (type: 'edit' | 'run' | 'reject' | 'stop' | 'move' | 'restore') => () => x.modal({ type, id: t.id })
+  /** 打开当前任务的删除确认弹窗，不限制任务状态 */
   const askDelete = () => {
-    if (s === 'running') return x.warn('进行中的任务无法删除，请先停止')
     x.modal({ type: 'delete', ids: [t.id] })
   }
   const copy = () => {
@@ -236,8 +236,8 @@ export function TaskMenu({ t, p, x }: { t: TaskView; p: PopState; x: Actions }) 
         </MI>
       )}
       <div class="sep" />
-      <MI icon="trash-2" danger disabled={s === 'running'} onClick={askDelete}>
-        {s === 'running' ? '删除任务（请先停止）' : '删除任务'}
+      <MI icon="trash-2" danger onClick={askDelete}>
+        删除任务
       </MI>
     </Pop>
   )

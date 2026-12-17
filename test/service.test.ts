@@ -231,17 +231,15 @@ test('停止、验收、归档、撤销与自动归档', async () => {
   assert.equal(x.task(id).archivedAt, undefined, '恢复后不会立刻再归档')
 })
 
-test('进行中任务禁止删除；停止后删除不会因迟到结果写回', async () => {
+test('进行中任务可直接删除，同步关闭独占终端且不会因迟到结果写回', async () => {
   const x = await setup()
   const { id, term } = await x.working()
-  await assert.rejects(x.s.delete(id), /进行中的任务无法删除/)
-  x.status(term, 'done')
-  await wait(30)
   const res = await x.s.delete(id)
   assert.deepEqual(res.deletedIds, [id])
   assert.equal(res.deletedSessions, 1)
-  assert.ok(!x.world.terminals.includes(term), '删除任务应同步关闭独占终端')
-  await wait()
+  assert.ok(!x.world.terminals.includes(term), '删除进行中任务应同步关闭独占终端')
+  x.status(term, 'done')
+  await wait(30)
   await x.store.flush()
   assert.equal(x.store.tasks.size, 0)
   assert.ok(!x.kv.data.has('task:' + id))
@@ -352,7 +350,7 @@ test('同步归档会话默认开启，兼容旧配置，且联动终端归档�
   assert.ok(!x.calls.some((c) => c[0] === 'agent.resume'), '关闭开关后恢复任务不应触发 resume')
 })
 
-test('批量删除跳过进行中任务，同步清理独占终端并保留共享终端', async () => {
+test('批量删除支持所有状态（含进行中），同步清理独占终端并保留共享终端', async () => {
   const x = await setup()
   const a = await x.s.save(x.input({ title: '未开始任务 A' }))
   const cRes = await x.s.save(x.input({ title: '待验收任务 C', run: true }))
@@ -377,18 +375,25 @@ test('批量删除跳过进行中任务，同步清理独占终端并保留共�
   const sharedTerm = x.task(c.id).run!.terminalId!
   x.task(d.id).run!.terminalId = sharedTerm
 
-  // 全部是进行中任务时拒绝批量删除
-  await assert.rejects(x.s.deleteMany([b.id]), /进行中的任务无法删除/)
-
-  // 混合批量删除：A 删除、B 跳过、C 删除但共享终端因 D 仍存在而保留
+  // 混合批量删除：未开始 A、进行中 B、待处理 C 全部直接删除，B 独占终端同步关闭，C 共享终端因 D 仍存在而保留
   const r1 = await x.s.deleteMany([a.task.id, b.id, c.id])
-  assert.deepEqual(r1.deletedIds, [a.task.id, c.id])
-  assert.equal(r1.skipped.length, 1)
-  assert.equal(r1.skipped[0]!.id, b.id)
-  assert.equal(r1.deletedSessions, 0)
+  assert.deepEqual(r1.deletedIds, [a.task.id, b.id, c.id])
+  assert.equal(r1.skipped.length, 0)
+  assert.equal(r1.deletedSessions, 1)
   assert.equal(r1.retainedSessions, 1)
+  assert.ok(!x.world.terminals.includes(bTerm), '进行中任务 B 的独占终端应同步关闭')
   assert.ok(x.world.terminals.includes(sharedTerm), '仍被任务 D 关联的共享终端不应关闭')
-  assert.ok(x.store.tasks.has(b.id), '进行中任务 B 应被保留')
+  assert.ok(!x.store.tasks.has(b.id), '进行中任务 B 应被直接删除')
+
+  // 单个进行中任务也支持直接删除，不卡控状态
+  const eRes = await x.s.save(x.input({ title: '进行中任务 E', run: true }))
+  const eTerm = x.task(eRes.task.id).run!.terminalId!
+  x.status(eTerm, 'working', 'sess-e')
+  const rSingle = await x.s.delete(eRes.task.id)
+  assert.deepEqual(rSingle.deletedIds, [eRes.task.id])
+  assert.equal(rSingle.deletedSessions, 1)
+  assert.ok(!x.store.tasks.has(eRes.task.id), '单个进行中任务应被直接删除')
+  assert.ok(!x.world.terminals.includes(eTerm), '单个进行中任务的独占终端应同步关闭')
 
   // 再删除 D 时该终端变为独占，同步关闭
   const r2 = await x.s.delete(d.id)

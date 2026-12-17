@@ -140,7 +140,7 @@ const calls: Record<string, (v: any) => unknown> = {
   'task.restore': (v) => ({ task: push(Object.assign(need(v.id), { archivedAt: undefined })) }),
   'task.delete': (v) => calls['task.deleteMany']!({ ids: [v.id] }),
   'task.deleteMany': (v: { ids: string[] }) => {
-    const targets = v.ids.map((id) => tasks.find((o) => o.id === id)).filter((t): t is Task => !!t && t.status !== 'running')
+    const targets = v.ids.map((id) => tasks.find((o) => o.id === id)).filter((t): t is Task => !!t)
     const delSet = new Set(targets.map((t) => t.id))
     const remainingChats = new Set(tasks.filter((t) => !delSet.has(t.id) && t.run?.chat).map((t) => t.run!.chat!))
     const exclusive = new Set<string>()

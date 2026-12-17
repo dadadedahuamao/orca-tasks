@@ -1120,14 +1120,13 @@ export class Service {
       return { deleted: false, failure: { sessionId: ref.id, taskCode: ref.taskCode, remote, message: msg } }
     }
   }
-  /** 永久删除单个任务并按独占/共享规则同步清理关联会话 */
+  /** 永久删除单个任务并按独占/共享规则同步清理关联会话，支持任意状态 */
   async delete(id: string): Promise<DeleteResult> {
     this.writable()
-    const t = this.need(id)
-    if (t.status === 'running') throw new UserError('进行中的任务无法删除，请先停止', 'conflict')
+    this.need(id)
     return this.deleteMany([id])
   }
-  /** 批量永久删除多个任务，自动保护进行中任务并按独占/共享规则清理关联会话 */
+  /** 批量永久删除多个任务，支持所有状态并按独占/共享规则清理关联会话 */
   async deleteMany(ids: string[]): Promise<DeleteResult> {
     this.writable()
     const uniqueIds = [...new Set((ids ?? []).map((x) => String(x ?? '').trim()).filter(Boolean))]
@@ -1138,17 +1137,10 @@ export class Service {
     for (const id of uniqueIds) {
       const t = this.store.tasks.get(id)
       if (!t) continue
-      if (t.status === 'running') {
-        const reason = '进行中的任务无法删除，请先停止'
-        skipped.push({ id: t.id, code: code(t), title: t.title, reason })
-        this.log(`跳过删除进行中任务：${code(t)} ${t.title}`)
-        continue
-      }
       targets.push(t)
     }
 
     if (!targets.length) {
-      if (skipped.length) throw new UserError('进行中的任务无法删除，请先停止', 'conflict')
       throw new UserError('任务已经不存在', 'invalid_params')
     }
 

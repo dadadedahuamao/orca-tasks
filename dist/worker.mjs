@@ -280,11 +280,9 @@ function chatApi(cli) {
     rename: (id, name, envId) => cli(["chat", "rename", "--session", id, "--name", name, ...envArgs(envId)]),
     closeTerminal: (id, envId) => cli(["terminal", "close", "--terminal", id, ...envArgs(envId)]),
     activate: (selector, envId) => cli(["worktree", "activate", "--worktree", selector, ...envArgs(envId)], { timeout: 1e4 }),
-    openWindow: async (selector, envId) => {
-      const r = await cli(["open", "--new-window", "--worktree", selector, ...envArgs(envId)], { timeout: 15e3 });
-      if (r?.windowKey) await cli(["window", "focus", r.windowKey], { timeout: 5e3 }).catch(() => {
-      });
-      return r;
+    listWindows: async () => {
+      const r = await cli(["window", "list"], { timeout: 5e3 });
+      return r.windows ?? [];
     },
     listAgents: async (envId) => {
       const r = await cli(["agent", "list", ...envArgs(envId)], { timeout: 5e3 });
@@ -1182,6 +1180,8 @@ var Service = class {
   ticking = false;
   metaJson = "";
   lastFocus;
+  /** 当前主窗口实际聚焦的工作区（包含隐藏的任务中心），用于切换结果校验 */
+  activeWorkspaceId;
   /** 正在由看板启动、需要指定模型的会话。新建工作树时还不知道工作区 */
   launching = [];
   constructor(d) {
@@ -1242,8 +1242,9 @@ var Service = class {
     this.metaJson = json;
     this.d.post("meta", this.meta());
   }
-  /** 记住看板之外最近使用的工作区，新建任务时默认选中 */
+  /** 记录当前焦点工作区，并记住看板之外最近使用的业务工作区供新建任务默认选中 */
   onFocus(workspaceId) {
+    this.activeWorkspaceId = workspaceId;
     if (workspaceId && this.workspaces.some((w) => w.id === workspaceId)) this.lastFocus = workspaceId;
   }
   /** 任务新建的工作树换成它来源的工作区，新任务不应接着在别的任务里做 */
@@ -1818,22 +1819,43 @@ var Service = class {
     if (!ok) throw new UserError(`${agentName(t.agent)} 恢复后没有响应，请打开终端查看`);
     await this.sleep(600);
   }
-  /** 轮询确认宿主是否已切到目标工作区 */
+  /** 轮询确认当前主窗口是否已切到目标工作区 */
   async waitWorkspaceFocused(workspaceId) {
     if (!workspaceId) return false;
-    if (this.lastFocus === workspaceId) return true;
+    if (this.activeWorkspaceId === workspaceId) return true;
     for (let i = 0; i < 4; i++) {
       if (i > 0) await this.sleep(50);
-      if (this.lastFocus === workspaceId) return true;
+      if (this.activeWorkspaceId === workspaceId) return true;
       const ctx = await this.call("workspace.readContext").catch(() => null);
+      if (ctx?.workspaceId) this.activeWorkspaceId = ctx.workspaceId;
       if (ctx?.workspaceId === workspaceId) {
-        this.lastFocus = workspaceId;
+        if (this.workspaces.some((w) => w.id === workspaceId)) this.lastFocus = workspaceId;
         return true;
       }
     }
     return false;
   }
-  /** 打开任务关联的独立会话新窗口或聚焦对应终端 */
+  /** 检查目标工作区是否正被另一个独立的 Orca 窗口占用 */
+  async findOccupiedWindow(r) {
+    if (!this.d.chat?.listWindows) return null;
+    try {
+      const windows = await this.d.chat.listWindows();
+      const inst = r.workspaceId?.match(/^(?:identity:)?wt2:[^:]+:(.+)$/)?.[1];
+      return windows.find((w) => {
+        if (!w || w.kind === "main" || w.windowKey === "main" || w.live === false) return false;
+        return (w.claims ?? []).some((c) => {
+          if (inst && c.instanceId && c.instanceId === inst) return true;
+          if (r.workspaceId && c.workspaceKey && c.workspaceKey === r.workspaceId) return true;
+          const claimPath = c.workspaceKey?.includes("::") ? c.workspaceKey.slice(c.workspaceKey.indexOf("::") + 2) : "";
+          return !!(r.path && claimPath && samePath(r.path, claimPath));
+        });
+      }) ?? null;
+    } catch (e) {
+      this.log(`查询 Orca 窗口占用状态失败：${textOf(e)}`);
+      return null;
+    }
+  }
+  /** 在当前窗口切换到任务会话所在工作区或聚焦对应终端 */
   async focus(id) {
     const t = this.need(id);
     const r = t.run;
@@ -1881,6 +1903,17 @@ var Service = class {
         }
       }
       if (!focused) {
+        const occupied = await this.findOccupiedWindow(r);
+        if (occupied) {
+          this.log(`任务 ${code(t)} 所在工作区正被独立窗口占用（${occupied.title ?? occupied.windowKey ?? "独立窗口"}），不新开窗口并返回提示`);
+          return {
+            occupied: true,
+            windowTitle: occupied.title ?? "",
+            projectName: this.projects.find((p) => p.id === t.projectId)?.name ?? t.projectName,
+            branch: r.branch || t.branch,
+            title: `${code(t)} ${t.title}`
+          };
+        }
         this.log(`任务 ${code(t)} 未能在当前窗口切换到目标工作区，返回手动定位提示`);
         return {
           fallback: true,
@@ -2111,14 +2144,13 @@ var Service = class {
       return { deleted: false, failure: { sessionId: ref2.id, taskCode: ref2.taskCode, remote, message: msg } };
     }
   }
-  /** 永久删除单个任务并按独占/共享规则同步清理关联会话 */
+  /** 永久删除单个任务并按独占/共享规则同步清理关联会话，支持任意状态 */
   async delete(id) {
     this.writable();
-    const t = this.need(id);
-    if (t.status === "running") throw new UserError("进行中的任务无法删除，请先停止", "conflict");
+    this.need(id);
     return this.deleteMany([id]);
   }
-  /** 批量永久删除多个任务，自动保护进行中任务并按独占/共享规则清理关联会话 */
+  /** 批量永久删除多个任务，支持所有状态并按独占/共享规则清理关联会话 */
   async deleteMany(ids) {
     this.writable();
     const uniqueIds = [...new Set((ids ?? []).map((x) => String(x ?? "").trim()).filter(Boolean))];
@@ -2128,16 +2160,9 @@ var Service = class {
     for (const id of uniqueIds) {
       const t = this.store.tasks.get(id);
       if (!t) continue;
-      if (t.status === "running") {
-        const reason = "进行中的任务无法删除，请先停止";
-        skipped.push({ id: t.id, code: code(t), title: t.title, reason });
-        this.log(`跳过删除进行中任务：${code(t)} ${t.title}`);
-        continue;
-      }
       targets.push(t);
     }
     if (!targets.length) {
-      if (skipped.length) throw new UserError("进行中的任务无法删除，请先停止", "conflict");
       throw new UserError("任务已经不存在", "invalid_params");
     }
     const deletingSet = new Set(targets.map((t) => t.id));
