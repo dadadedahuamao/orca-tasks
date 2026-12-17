@@ -4,7 +4,7 @@
   <p><strong>面向 Orca 桌面端的跨项目任务看板插件</strong></p>
   <p>四列看板 / 列表 / 时间线、Codex 与 Claude Code 聊天会话执行、Git Worktree 隔离、图片附件、已配对远程运行环境、文件变更统计与自动归档</p>
   <p>
-    <a href="https://github.com/dadadedahuamao/orca-tasks"><img src="https://img.shields.io/badge/Version-v1.0.0-2563eb" height="20" alt="Version v1.0.0" /></a>
+    <a href="https://github.com/dadadedahuamao/orca-tasks"><img src="https://img.shields.io/badge/Version-v1.1.0-2563eb" height="20" alt="Version v1.1.0" /></a>
     <img src="https://img.shields.io/badge/Orca-%3E%3D1.4.310-0f172a" height="20" alt="Orca >= 1.4.310" />
     <img src="https://img.shields.io/badge/Node.js-%3E%3D20-339933" height="20" alt="Node.js >= 20" />
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-475569" height="20" alt="Platform" />
@@ -271,6 +271,18 @@ npm run check
 ---
 
 ## 更新日志
+
+### v1.1.0
+
+**新增功能**
+- 支持每 2 小时后台静默自动检查更新（首次打开延迟 10 秒检测，失败 10 分钟后自动重试），采用条件请求与本地缓存减少流量。
+- 支持顶栏下拉按钮蓝点、下拉菜单「有新版本」提示与关于页详情三级轻量提醒。
+- 支持一键下载官方发行包、校验 SHA-256 完整性并自动更新插件，兼容原有源码安装用户且完整保留任务数据与配置；支持 Orca 权限变更拦截提示与本地源码未提交改动保护。
+- 新增三端统一版本一致性校验脚本、发行包打包流程与 GitHub Releases 自动发布流水线。
+
+**界面优化**
+- 重新设计「关于任务看板」弹窗，采用浅色/深色自适应山湖插画、简洁布局与独立更新操作按钮。
+- 移除版本号复制按钮，保留「问题与建议」本地编辑、预览、复制与 GitHub Issue 预填流程。
 
 ### v1.0.0
 

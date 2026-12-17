@@ -1,6 +1,7 @@
 node_modules/
 .demo/
 release/
+release-artifacts/
 servers.local.txt
 
 # npm / 构建缓存与日志

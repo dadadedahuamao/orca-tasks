@@ -4,7 +4,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 var VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
-var SERVER_VERSION = true ? "1.0.0" : "1.0.0";
+var SERVER_VERSION = true ? "1.1.0" : "1.0.0";
 var TOOLS = [
   {
     name: "open_board",
