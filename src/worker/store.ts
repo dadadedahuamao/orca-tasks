@@ -15,7 +15,7 @@ const size = (v: unknown) => Buffer.byteLength(JSON.stringify(v))
 
 export class Store {
   tasks = new Map<string, Task>()
-  settings: Settings = { autoArchiveDays: 7 }
+  settings: Settings = { autoArchiveDays: 7, archiveChatWithTask: true }
   readOnly = false
   /** 最近一次写入失败的原因 */
   lastError = ''
@@ -37,7 +37,12 @@ export class Store {
   async load() {
     const meta = ((await this.kv.get('meta')) ?? {}) as { version?: number; nextNo?: number; settings?: Settings; scope?: string }
     if ((meta.version ?? VERSION) > VERSION) this.readOnly = true
-    if (meta.settings) this.settings = { ...this.settings, ...meta.settings }
+    if (meta.settings) {
+      this.settings = {
+        autoArchiveDays: typeof meta.settings.autoArchiveDays === 'number' ? meta.settings.autoArchiveDays : this.settings.autoArchiveDays,
+        archiveChatWithTask: typeof meta.settings.archiveChatWithTask === 'boolean' ? meta.settings.archiveChatWithTask : true
+      }
+    }
     const keys = await this.kv.keys()
     const stale: (() => Promise<void>)[] = []
     for (const key of keys.filter((k) => k.startsWith('arc:'))) {

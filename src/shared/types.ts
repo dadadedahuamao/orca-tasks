@@ -138,7 +138,12 @@ export interface Agent {
   /** 配置里的默认模型当前账号用不了 */
   badDefault?: string
 }
-export interface Settings { autoArchiveDays: number }
+/** 归档相关配置，archiveChatWithTask 默认为 true */
+export interface Settings {
+  autoArchiveDays: number
+  /** 归档任务时自动归档对应会话，恢复任务时同步取消归档 */
+  archiveChatWithTask: boolean
+}
 
 export interface Snapshot {
   tasks: TaskView[]

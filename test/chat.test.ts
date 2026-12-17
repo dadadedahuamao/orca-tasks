@@ -303,3 +303,50 @@ test('独立新窗口打开失败时降级切换原窗口，全部失败返回�
   assert.deepEqual(activated, ['id:w1', 'path:D:/work/app'])
   assert.deepEqual(res, { fallback: true, projectName: '平台', branch: 'main', title: 'ORC-001 修复分页' })
 })
+
+test('同步归档会话开关开启时聊天会话跟随归档与取消归档，关闭时互不影响', async () => {
+  const ops: [string, string][] = []
+  const chat: ChatApi = {
+    start: async () => ({ chat: 'c-sync' }),
+    create: async () => ({ chat: 'c-sync' }),
+    read: async () => [user('任务说明')],
+    send: async () => ({}),
+    rename: async () => ({}),
+    closeTerminal: async () => ({}),
+    archive: async (id) => void ops.push(['archive', id]),
+    unarchive: async (id) => void ops.push(['unarchive', id])
+  }
+  const x = await setup({ chat })
+  const { task } = await x.s.save(x.input({ run: true }))
+  x.s.onStatus({ paneKey: 'structured-agent-session-c-sync:leaf', sessionId: 's1', workspaceListId: 'w1', state: 'working' })
+  x.s.onStatus({ paneKey: 'structured-agent-session-c-sync:leaf', sessionId: 's1', workspaceListId: 'w1', state: 'done', mainAgent: { outcome: 'success' } })
+  await wait(40)
+  x.s.accept(task.id)
+
+  const { undo } = x.s.archive(task.id)
+  await wait()
+  assert.deepEqual(ops, [['archive', 'c-sync']])
+
+  x.s.undo(undo)
+  await wait()
+  assert.deepEqual(ops, [['archive', 'c-sync'], ['unarchive', 'c-sync']])
+
+  x.s.archive(task.id)
+  await wait()
+  x.s.restore(task.id)
+  await wait()
+  assert.deepEqual(ops, [
+    ['archive', 'c-sync'],
+    ['unarchive', 'c-sync'],
+    ['archive', 'c-sync'],
+    ['unarchive', 'c-sync']
+  ])
+
+  ops.length = 0
+  x.s.saveSettings({ archiveChatWithTask: false })
+  x.s.archive(task.id)
+  await wait()
+  x.s.restore(task.id)
+  await wait()
+  assert.deepEqual(ops, [])
+})

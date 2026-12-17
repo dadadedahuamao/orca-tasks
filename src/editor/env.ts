@@ -14,7 +14,7 @@ export const db: Meta & Pick<Snapshot, 'prefer'> & { recent: string[]; envs: Rem
   workspaces: [],
   agents: [],
   envs: [],
-  settings: { autoArchiveDays: 7 },
+  settings: { autoArchiveDays: 7, archiveChatWithTask: true },
   prefer: {},
   recent: []
 }

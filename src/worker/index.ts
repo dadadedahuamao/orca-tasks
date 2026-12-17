@@ -87,7 +87,7 @@ export default async function activate(orca: OrcaWorkerApi) {
   on('task.restore', (v: Id) => s.restore(v.id))
   on('task.delete', (v: Id) => s.delete(v.id))
   on('task.undo', (v: { token: string }) => s.undo(v.token))
-  on('settings.save', (v: { autoArchiveDays: number }) => s.saveSettings(v.autoArchiveDays))
+  on('settings.save', (v: { autoArchiveDays?: number; archiveChatWithTask?: boolean }) => s.saveSettings(v))
   on('image.put', (v: ImagePart) => s.images.put(v))
   on('image.thumb', (v: Id) => s.images.thumb(v.id))
   on('image.read', (v: Id & { i: number }) => s.images.read(v.id, v.i))

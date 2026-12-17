@@ -302,3 +302,47 @@ test('项目带上所在文件夹的名称', async () => {
   const x = await setup()
   assert.deepEqual(x.s.projects.map((p) => p.dir), ['app', 'docs'])
 })
+
+test('同步归档会话默认开启，兼容旧配置，且联动终端归档与恢复', async () => {
+  const kv = memory(new Map([['meta', { version: 1, nextNo: 2, settings: { autoArchiveDays: 3 } }]]))
+  const x = await setup({ kv })
+  assert.deepEqual(x.store.settings, { autoArchiveDays: 3, archiveChatWithTask: true })
+
+  // 开关开启时：手动归档关闭终端，恢复时同步重新打开会话
+  const { id, term } = await x.working()
+  x.status(term, 'done')
+  await wait()
+  x.s.accept(id)
+  const { undo } = x.s.archive(id)
+  await wait()
+  assert.ok(!x.world.terminals.includes(term), '归档任务时应同步关闭终端')
+  assert.equal(x.task(id).run!.terminalId, undefined)
+
+  // 撤销归档时同步恢复会话
+  x.s.undo(undo)
+  await wait()
+  assert.ok(x.calls.some((c) => c[0] === 'agent.resume'), '撤销归档时应同步恢复会话')
+  const resumedTerm = x.task(id).run!.terminalId
+  assert.ok(resumedTerm)
+
+  // 再次归档后通过 restore 恢复，同样同步关闭与恢复
+  x.calls.length = 0
+  x.s.archive(id)
+  await wait()
+  assert.ok(!x.world.terminals.includes(resumedTerm!))
+  x.s.restore(id)
+  await wait()
+  assert.ok(x.calls.some((c) => c[0] === 'agent.resume'), '恢复任务时应同步恢复会话')
+
+  // 关闭同步归档会话开关后：归档与恢复都不触碰终端会话
+  const saved = x.s.saveSettings({ archiveChatWithTask: false })
+  assert.deepEqual(saved, { autoArchiveDays: 3, archiveChatWithTask: false })
+  const liveTerm = x.task(id).run!.terminalId!
+  x.calls.length = 0
+  x.s.archive(id)
+  await wait()
+  assert.ok(x.world.terminals.includes(liveTerm), '关闭开关后归档任务不应关闭终端')
+  x.s.restore(id)
+  await wait()
+  assert.ok(!x.calls.some((c) => c[0] === 'agent.resume'), '关闭开关后恢复任务不应触发 resume')
+})

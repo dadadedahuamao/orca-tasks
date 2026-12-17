@@ -771,11 +771,22 @@ export class Service {
     this.undos.set(token, { at: this.now(), before })
     return { task: this.view(t), undo: token }
   }
+  /** 撤销最近一次可撤销的任务状态变更，若撤销的是归档则按配置同步恢复会话 */
   undo(token: string) {
     const u = this.undos.get(token)
     this.undos.delete(token)
     if (!u || this.now() - u.at > UNDO_FOR) throw new UserError('已经超过可撤销的时间')
-    return { task: this.view(this.add(u.before)) }
+    const cur = this.store.tasks.get(u.before.id)
+    const unarchiving = !!cur?.archivedAt && !u.before.archivedAt
+    if (unarchiving && this.store.settings.archiveChatWithTask && u.before.run && !u.before.run.chat && cur?.run && !cur.run.terminalId) {
+      u.before.run.terminalId = undefined
+    }
+    const restored = this.add(u.before)
+    if (unarchiving) {
+      this.log(`撤销任务归档：${code(restored)}`)
+      void this.syncSessionArchive(restored, false)
+    }
+    return { task: this.view(restored) }
   }
   accept(id: string) {
     if (this.need(id).status === 'running') throw new UserError('任务正在执行，请先停止或等待结束', 'conflict')
@@ -793,9 +804,16 @@ export class Service {
       Object.assign(t, { status: 'todo', reason: undefined, doneAt: undefined, run: undefined })
     })
   }
+  /** 归档已完成任务，并在开启同步归档会话时联动处理对应会话 */
   archive(id: string) {
     if (this.need(id).status !== 'done') throw new UserError('只有已完成的任务可以归档', 'conflict')
-    return this.undoable(id, (t) => this.slim(t))
+    const res = this.undoable(id, (t) => this.slim(t))
+    const t = this.store.tasks.get(id)
+    if (t) {
+      this.log(`手动归档任务：${code(t)}`)
+      void this.syncSessionArchive(t, true)
+    }
+    return res
   }
   /** 归档时精简记录，控制存储占用 */
   private slim(t: Task) {
@@ -807,6 +825,7 @@ export class Service {
     t.run.feed = t.run.feed.slice(0, 12).map(({ names: _, ...f }) => f)
     t.run.files = t.run.files.slice(0, 50)
   }
+  /** 恢复已归档任务到看板，并在开启同步归档会话时联动取消归档对应会话 */
   restore(id: string) {
     this.writable()
     const t = this.need(id)
@@ -814,7 +833,55 @@ export class Service {
     t.archivedAt = undefined
     // 超过期限的任务从恢复时重新计时，否则会立刻被再次归档
     if (days && t.doneAt && this.now() - t.doneAt > days * DAY) t.doneAt = this.now()
-    return { task: this.view(this.touch(t)) }
+    this.log(`恢复归档任务：${code(t)}`)
+    const view = this.view(this.touch(t))
+    void this.syncSessionArchive(t, false)
+    return { task: view }
+  }
+  /** 按同步归档会话开关联动归档或恢复任务关联会话，异常仅记录日志不阻断任务状态流转 */
+  private async syncSessionArchive(t: Task, archived: boolean) {
+    if (!this.store.settings.archiveChatWithTask) return
+    const r = t.run
+    if (!r) return
+    if (r.chat) {
+      const fn = archived ? this.d.chat?.archive : this.d.chat?.unarchive
+      if (!fn) {
+        this.log(`${archived ? '归档' : '恢复'}任务 ${code(t)} 时跳过同步${archived ? '归档' : '取消归档'}聊天会话：Orca 宿主暂未开放对应接口`)
+        return
+      }
+      try {
+        await (r.envId ? fn(r.chat, r.envId) : fn(r.chat))
+        this.log(`已随任务 ${code(t)} 同步${archived ? '归档' : '取消归档'}聊天会话：${r.chat}`)
+      } catch (e) {
+        this.log(`随任务 ${code(t)} 同步${archived ? '归档' : '取消归档'}聊天会话失败：${textOf(e)}`)
+      }
+      return
+    }
+    if (archived) {
+      if (!r.terminalId) return
+      const tid = r.terminalId
+      this.open.delete(tid)
+      r.terminalId = undefined
+      this.store.put(t)
+      try {
+        await this.closeTerminal(tid, r.envId)
+        this.log(`已随任务 ${code(t)} 归档关闭对应终端会话：${tid}`)
+      } catch (e) {
+        this.log(`随任务 ${code(t)} 归档关闭终端失败：${textOf(e)}`)
+      }
+      return
+    }
+    if (!r.sessionId || r.terminalId || r.envId || !RESUMABLE.has(t.agent)) return
+    try {
+      const res = await this.call('agent.resume', { workspaceId: r.workspaceId, agent: t.agent, sessionId: r.sessionId })
+      if (!t.archivedAt && t.run === r && res?.terminalId) {
+        r.terminalId = res.terminalId
+        this.touch(t)
+      }
+      this.log(`已随任务 ${code(t)} 恢复重新打开会话：${r.sessionId}`)
+    } catch (e) {
+      this.log(`随任务 ${code(t)} 恢复重新打开会话失败：${textOf(e)}`)
+    }
   }
   delete(id: string) {
     this.writable()
@@ -837,16 +904,22 @@ export class Service {
     if (draft) for (const id of this.imagesOf({ images: draft.images, accept: [...(draft.accept ?? []), ...(draft.line ? [draft.line] : [])] })) used.add(id)
     await this.images.clean(used, only).catch((e) => this.log('清理图片失败：' + textOf(e)))
   }
-  saveSettings(days: number): Settings {
+  /** 保存归档设置，支持兼容单传自动归档天数或按字段增量更新 */
+  saveSettings(input: number | Partial<Settings>): Settings {
     this.writable()
+    const patch: Partial<Settings> = typeof input === 'number' ? { autoArchiveDays: input } : input ?? {}
+    const days = patch.autoArchiveDays ?? this.store.settings.autoArchiveDays
     if (![0, 3, 7, 30].includes(days)) throw new UserError('不支持的天数', 'invalid_params')
-    this.store.settings = { autoArchiveDays: days }
+    const archiveChatWithTask =
+      typeof patch.archiveChatWithTask === 'boolean' ? patch.archiveChatWithTask : this.store.settings.archiveChatWithTask
+    this.store.settings = { autoArchiveDays: days, archiveChatWithTask }
     this.store.saveMeta()
+    this.log(`更新归档设置：autoArchiveDays=${days}，archiveChatWithTask=${archiveChatWithTask}`)
     this.sweep()
     this.d.post('meta', this.meta())
     return this.store.settings
   }
-  /** 自动归档 */
+  /** 自动归档已到期的已完成任务，并按配置同步归档会话 */
   sweep() {
     const days = this.store.settings.autoArchiveDays
     if (!days || this.store.readOnly) return
@@ -854,6 +927,8 @@ export class Service {
       if (t.status !== 'done' || t.archivedAt || !t.doneAt || this.now() - t.doneAt <= days * DAY) continue
       this.slim(t)
       this.touch(t)
+      this.log(`到期自动归档任务：${code(t)}`)
+      void this.syncSessionArchive(t, true)
     }
   }
 

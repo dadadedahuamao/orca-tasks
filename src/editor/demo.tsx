@@ -63,7 +63,7 @@ const calls: Record<string, (v: any) => unknown> = {
       projects: empty ? [] : D.projects.map((p: any) => ({ ...p, git: true, local: true })),
       workspaces: empty ? [] : D.workspaces.map((w: any) => ({ ...w, local: true })),
       agents: D.agents,
-      settings: D.settings,
+      settings: { archiveChatWithTask: true, ...D.settings },
       prefer: { workspaceId: 'w1', agent: 'codex' },
       ui: null
     }
@@ -109,7 +109,7 @@ const calls: Record<string, (v: any) => unknown> = {
     tasks[tasks.findIndex((o) => o.id === t.id)] = t
     return { task: push(t) }
   },
-  'settings.save': (v) => v,
+  'settings.save': (v) => Object.assign(D.settings, { archiveChatWithTask: true, ...D.settings, ...v }),
   'image.put': (v) => {
     const parts = (uploads[v.key] ??= [])
     parts.push(v.data)

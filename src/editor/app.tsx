@@ -1,6 +1,6 @@
 // 应用根组件：载入数据、接收推送、执行操作、保存界面状态
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
-import type { Meta, Snapshot, Status, Task, TaskInput, TaskView } from '../shared/types.ts'
+import type { Meta, Settings, Snapshot, Status, Task, TaskInput, TaskView } from '../shared/types.ts'
 import { addDays, code, dayKey, monday, range, recentProjects } from '../shared/util.ts'
 import { type Anchor, Icon, rectOf, surfaceOpen } from './base.tsx'
 import { Archive, Drawer, type Tab, useDetail } from './drawer.tsx'
@@ -58,7 +58,8 @@ export interface Actions {
   /** 在独立新窗口打开会话或切换到终端 */
   terminal(t: TaskView): void
   sure(type: ConfirmType, t: TaskView): void
-  policy(days: number): void
+  /** 保存归档设置，支持部分字段增量更新 */
+  policy(settings: Partial<Settings>, opts?: { close?: boolean; toast?: string }): void
   /** 刷新 Agent 与模型元数据 */
   refreshModels(): Promise<void>
 }
@@ -134,8 +135,15 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
   const say = (text: string, undo?: string) => setToast({ text, undo, k: Math.random() })
   const fail = (e: unknown) => setToast({ text: messageOf(e), bad: true, k: Math.random() })
   const put = (t: TaskView) => setTasks((l) => (l.some((o) => o.id === t.id) ? l.map((o) => (o.id === t.id ? t : o)) : [...l, t]))
+  /** 合并并刷新后台元数据，兼容旧版本缺失 archiveChatWithTask 字段 */
   const applyMeta = (m: Partial<Meta>) => {
-    Object.assign(db, m)
+    const nextSettings: Settings = m.settings
+      ? {
+          autoArchiveDays: typeof m.settings.autoArchiveDays === 'number' ? m.settings.autoArchiveDays : db.settings.autoArchiveDays,
+          archiveChatWithTask: typeof m.settings.archiveChatWithTask === 'boolean' ? m.settings.archiveChatWithTask : true
+        }
+      : db.settings
+    Object.assign(db, m, { settings: nextSettings })
     repaint((n) => n + 1)
   }
 
@@ -353,11 +361,11 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
         say(type === 'stop' ? '任务已停止' : '任务已删除')
       })
     },
-    policy: (days) =>
+    policy: (settings, opts) =>
       void act(async () => {
-        applyMeta({ settings: await api.request('settings.save', { autoArchiveDays: days }) })
-        openModal(null)
-        say('归档设置已保存')
+        applyMeta({ settings: await api.request('settings.save', settings) })
+        if (opts?.close !== false) openModal(null)
+        say(opts?.toast ?? '归档设置已保存')
       }),
     refreshModels: async () => {
       const m: Meta = await api.request('meta.refresh', {}, SLOW)
