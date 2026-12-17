@@ -4,7 +4,7 @@
   <p><strong>面向 Orca 桌面端的跨项目任务看板插件</strong></p>
   <p>四列看板 / 列表 / 时间线、Codex 与 Claude Code 聊天会话执行、Git Worktree 隔离、图片附件、已配对远程运行环境、文件变更统计与自动归档</p>
   <p>
-    <a href="https://github.com/dadadedahuamao/orca-tasks"><img src="https://img.shields.io/badge/Version-v1.3.0-2563eb" height="20" alt="Version v1.3.0" /></a>
+    <a href="https://github.com/dadadedahuamao/orca-tasks"><img src="https://img.shields.io/badge/Version-v1.4.0-2563eb" height="20" alt="Version v1.4.0" /></a>
     <img src="https://img.shields.io/badge/Orca-%3E%3D1.4.310-0f172a" height="20" alt="Orca >= 1.4.310" />
     <img src="https://img.shields.io/badge/Node.js-%3E%3D20-339933" height="20" alt="Node.js >= 20" />
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-475569" height="20" alt="Platform" />
@@ -280,6 +280,11 @@ npm run check
 ---
 
 ## 更新日志
+
+### v1.4.0
+- 归档与恢复任务时同步归档或恢复本机 Codex 会话，遇会话占用自动入队并由后台重试，弹窗按实际会话支持情况显示提示
+- 恢复「打开会话」优先使用独立新窗口，并保留当前窗口降级切换兜底
+- 修复系统代理下 HTTPS 请求绕过隧道直连导致检查更新超时的问题
 
 ### v1.3.0
 - 「提示词建单」支持在所选项目直接创建会话，按需求、截图和默认状态建单。本机项目通过文件路径传递截图，远程项目支持纯文字。发送后自动定位到本机项目的新会话。
