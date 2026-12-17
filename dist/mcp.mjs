@@ -4,7 +4,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 var VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
-var SERVER_VERSION = true ? "1.1.1" : "1.0.0";
+var SERVER_VERSION = true ? "1.2.0" : "1.0.0";
 var TOOLS = [
   {
     name: "open_board",
@@ -32,7 +32,8 @@ var TOOLS = [
         agent: { type: "string", description: "指定执行 Agent 编号，不填则使用默认设置" },
         model: { type: "string", description: "指定模型标识，不填则使用默认设置" },
         effort: { type: "string", description: "指定推理强度，不填则使用默认设置" },
-        run: { type: "boolean", description: "创建后是否立即启动执行" }
+        run: { type: "boolean", description: "创建后是否立即启动执行" },
+        orcaSessionId: { type: "string", description: "已有 Orca 聊天会话编号（支持纯 ID 或 structured-agent-session-*）；传入后直接绑定追踪该会话，不发送新消息、不打断原会话执行" }
       }
     },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false }

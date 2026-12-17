@@ -198,6 +198,14 @@ var NoChat = class extends Error {
 };
 var LIMIT = 100;
 var ref = (id) => `orca_session_id:${id}`;
+function normalizeOrcaSessionId(raw) {
+  const text = raw.trim();
+  if (!text) return "";
+  const withoutRef = text.replace(/^orca_session_id:/i, "").trim();
+  const structured = withoutRef.match(/^structured-agent-session-([^:\s]+)(?::.*)?$/i);
+  if (structured?.[1]) return structured[1].trim();
+  return withoutRef;
+}
 function chatApi(cli) {
   const common = (o) => [
     "--agent",
@@ -262,8 +270,18 @@ function chatApi(cli) {
     },
     showAgent: async (id, envId) => {
       try {
-        const r = await cli(["agent", "show", ref(id), ...envArgs(envId)], { timeout: 5e3 });
-        return r.agent ?? (r.state ? r : null);
+        const r = await cli(
+          ["agent", "show", ref(id), ...envArgs(envId)],
+          { timeout: 5e3 }
+        );
+        const place = Array.isArray(r.places) ? r.places.find((p) => p && typeof p === "object") : void 0;
+        const picked = r.agent ?? place ?? (r.state ? r : null);
+        if (!picked) return null;
+        return {
+          ...picked,
+          orcaSessionId: picked.orcaSessionId ?? r.orcaSessionId ?? id,
+          kind: picked.kind ?? r.kind
+        };
       } catch {
         return null;
       }
@@ -1312,6 +1330,89 @@ var Service = class {
   checks(list) {
     return (list ?? []).map((a) => ({ text: String(a?.text ?? "").trim().slice(0, 300), done: !!a?.done, images: this.pics(a?.images, 4) })).filter((a) => a.text || a.images).slice(0, 30).map((a) => ({ ...a, text: a.text || "与图片一致" }));
   }
+  /** 只读查询指定 Orca 聊天会话的当前状态，不发送消息也不打断会话执行 */
+  async inspectSession(rawSessionId, envId) {
+    const sessionId = normalizeOrcaSessionId(rawSessionId);
+    if (!sessionId) throw new UserError("请提供有效的 Orca 会话编号", "invalid_params");
+    let info = null;
+    if (this.d.chat?.showAgent) {
+      info = await this.d.chat.showAgent(sessionId, envId).catch(() => null);
+    }
+    if (!info && this.d.chat?.listAgents) {
+      const list = await this.d.chat.listAgents(envId).catch(() => []);
+      info = list.find((x) => x.orcaSessionId === sessionId || x.paneKey?.includes(sessionId)) ?? null;
+    }
+    return { sessionId, info };
+  }
+  /** 校验已有 Orca 聊天会话可被绑定，返回归一化编号与只读探查结果 */
+  async prepareAttachSession(rawSessionId, w) {
+    const { sessionId, info } = await this.inspectSession(rawSessionId, w.envId);
+    const conflict = this.tracked().find((x) => x.run?.chat === sessionId);
+    if (conflict) throw new UserError(`该会话已关联到任务 ${code(conflict)}`, "conflict");
+    if (!info) {
+      const readable = this.d.chat ? await this.d.chat.read(sessionId, w.envId).then(() => true, () => false) : false;
+      if (!readable) throw new UserError("未找到指定的 Orca 会话，请确认会话编号和环境是否正确", "invalid_params");
+    }
+    return { sessionId, info };
+  }
+  /** 将新建任务直接绑定到已有 Orca 聊天会话，仅同步状态与消息，不发送新指令 */
+  async attachExistingSession(t, w, sessionId, info) {
+    const now = this.now();
+    const name = agentName(t.agent);
+    const run = {
+      workspaceId: w.id,
+      rawWorkspaceId: w.rawId,
+      envId: w.envId,
+      envName: w.envName,
+      branch: w.branch,
+      path: w.path,
+      local: w.local,
+      chat: sessionId,
+      sessionId: info?.sessionId,
+      terminalId: info?.terminalId,
+      startedAt: now,
+      seenWorking: true,
+      marks: false,
+      now: info?.state === "working" ? "正在执行" : "已关联已有会话",
+      calls: [],
+      feed: [],
+      files: []
+    };
+    if (w.local) {
+      run.base = await this.git.head(w.path);
+    }
+    pushFeed(run, {
+      at: now,
+      kind: "start",
+      text: `关联已有 ${name} 会话`,
+      detail: run.envName ? `${run.envName} · ${run.branch || run.path}` : run.branch || run.path
+    });
+    Object.assign(t, { status: "running", reason: void 0, doneAt: void 0, envId: w.envId, envName: w.envName, run });
+    if (this.d.chat) {
+      await this.readChat(t, info?.state === "done");
+    }
+    if (info?.state === "waiting" || info?.state === "blocked") {
+      this.pend(t, "permission", `${name} 在等你确认一项请求，请到会话里处理。`, { kind: "ask", text: "等待确认" });
+    } else if (info?.state === "done") {
+      const { said, error } = turnOf(run.messages ?? []);
+      const mark = splitMark(said);
+      const msg = mark.text;
+      run.result = msg || run.result;
+      if (error) this.pend(t, "failed", error, { kind: "fail", text: "执行失败" });
+      else if (!mark.done && asksQuestion(msg)) this.pend(t, "question", msg, { kind: "ask", text: "等你确认" });
+      else this.pend(t, "review", msg || "本轮执行已结束，请检查结果。", { kind: "done", text: "本轮执行结束" });
+      if (mark.done && !error) run.reported = true;
+    } else {
+      this.touch(t);
+    }
+    this.missing.delete(t.id);
+    this.worked.delete(t.id);
+    this.replay();
+    void this.collectFiles(t);
+    this.log(`已将任务 ${code(t)} 绑定到已有 Orca 会话：${sessionId}（状态：${t.status}${t.reason ? `/${t.reason}` : ""}）`);
+    return this.view(t);
+  }
+  /** 创建或更新任务；创建时传入 orcaSessionId 可直接绑定已有会话而不启动新会话 */
   async save(v) {
     this.writable();
     const title = String(v.title ?? "").trim().slice(0, 120);
@@ -1336,10 +1437,16 @@ var Service = class {
     } : {};
     const extra = { ...common, ...place, agent: v.agent || "codex", worktree: !!v.worktree };
     if (old) return { task: this.view(this.touch(Object.assign(old, extra))) };
+    const rawSessionId = typeof v.orcaSessionId === "string" ? v.orcaSessionId.trim() : "";
+    const attached = rawSessionId ? await this.prepareAttachSession(rawSessionId, w) : void 0;
+    const effectiveAgent = v.agent || attached?.info?.agent || "codex";
     const now = this.now();
     const no = this.store.takeNo();
-    const t = { id: `t${no}-${now.toString(36)}`, no, status: "todo", createdAt: now, updatedAt: now, ...extra };
+    const t = { id: `t${no}-${now.toString(36)}`, no, status: "todo", createdAt: now, updatedAt: now, ...extra, agent: effectiveAgent };
     this.add(t);
+    if (attached) {
+      return { task: await this.attachExistingSession(t, w, attached.sessionId, attached.info) };
+    }
     if (!v.run) return { task: this.view(t) };
     try {
       return { task: await this.run(t.id, t.worktree ? "new" : "here", false) };
@@ -1666,22 +1773,15 @@ var Service = class {
           ].filter(Boolean)
         )
       ];
-      if (this.d.chat?.openWindow) {
-        for (const sel of selectors) {
-          try {
-            await this.d.chat.openWindow(sel);
-            this.log(`已通过独立新窗口打开任务 ${code(t)} 会话（选择器：${sel}）`);
-            return null;
-          } catch (e) {
-            this.log(`通过独立新窗口打开任务 ${code(t)} 失败（${sel}）：${textOf(e)}`);
-          }
-        }
-      }
       await this.call("workspace.open", { workspaceId: r.workspaceId }).catch((e) => {
         this.log(`通过 workspace.open 切换工作区失败（${r.workspaceId}）：${textOf(e)}`);
       });
       let focused = await this.waitWorkspaceFocused(r.workspaceId);
-      if (!focused && this.d.chat?.activate) {
+      if (focused) {
+        this.log(`已在当前窗口切换到任务 ${code(t)} 会话所在工作区（${r.workspaceId}）`);
+        return null;
+      }
+      if (this.d.chat?.activate) {
         for (const sel of selectors) {
           try {
             await this.d.chat.activate(sel);
@@ -1696,7 +1796,7 @@ var Service = class {
         }
       }
       if (!focused) {
-        this.log(`任务 ${code(t)} 未能自动打开独立窗口或切换工作区，返回手动定位提示`);
+        this.log(`任务 ${code(t)} 未能在当前窗口切换到目标工作区，返回手动定位提示`);
         return {
           fallback: true,
           projectName: this.projects.find((p) => p.id === t.projectId)?.name ?? t.projectName,
@@ -2357,7 +2457,7 @@ var Service = class {
       for (const t of list) {
         if (this.busy.has(t.id)) continue;
         const r = t.run;
-        const a = agents.find((x) => r.sessionId && x.sessionId === r.sessionId) ?? agents.find((x) => r.terminalId && x.terminalId === r.terminalId);
+        const a = agents.find((x) => r.chat && (x.orcaSessionId === r.chat || x.paneKey?.includes(r.chat))) ?? agents.find((x) => r.sessionId && x.sessionId === r.sessionId) ?? agents.find((x) => r.terminalId && x.terminalId === r.terminalId);
         if (a) this.sync(t, r, a);
         else await this.gone(t, r, workspaceId);
       }
@@ -2442,6 +2542,26 @@ var Service = class {
     this.missing.set(t.id, n);
     if (n < 2) return;
     this.missing.delete(t.id);
+    if (r.chat && this.d.chat) {
+      const shown = await this.d.chat.showAgent?.(r.chat).catch(() => null);
+      if (shown) {
+        this.sync(t, r, shown);
+        return;
+      }
+      const entries = await this.d.chat.read(r.chat).catch(() => void 0);
+      if (entries && entries.length > 0) {
+        if (t.status === "pending" && !r.interactive && t.reason !== "permission") return;
+        const before = r.calls.reduce((sum, [, c]) => sum + c, 0);
+        await this.readChat(t);
+        const after = r.calls.reduce((sum, [, c]) => sum + c, 0);
+        const tail = entries.at(-1);
+        if (after > before || tail?.kind === "tool") return;
+        if (t.status === "running" && r.seenWorking) {
+          void this.finish(t);
+          return;
+        }
+      }
+    }
     const terminals = await this.call("terminal.list", { workspaceId }).then((x) => x.terminals, () => []);
     const exists2 = !!r.terminalId && terminals.some((x) => x.id === r.terminalId);
     if (t.status === "pending" && !r.interactive && t.reason !== "permission") {
@@ -2650,19 +2770,27 @@ var Bridge = class {
     if (method === "board.open") return this.openBoard();
     throw new UserError(`不支持的桥接方法 ${method}`, "invalid_params");
   }
-  /** 供外部会话调用：在 Orca 看板中创建任务并按需立即启动 */
+  /** 供外部会话调用：在 Orca 看板中创建任务，支持按需立即启动或绑定已有 Orca 会话 */
   async createTask(params) {
     const service2 = this.deps.service;
     const title = String(params.title ?? "").trim();
     if (!title) throw new UserError("请填写任务标题", "invalid_params");
+    const rawSessionInput = typeof params.orcaSessionId === "string" && params.orcaSessionId.trim() ? params.orcaSessionId.trim() : typeof params.orcaTabId === "string" && params.orcaTabId.trim() ? params.orcaTabId.trim() : "";
+    const normalizedSessionId = rawSessionInput ? normalizeOrcaSessionId(rawSessionInput) : "";
+    if (rawSessionInput && !normalizedSessionId) throw new UserError("请提供有效的 Orca 会话编号", "invalid_params");
     const snap = await service2.snapshot();
-    const workspace = resolveWorkspace(service2, String(params.project ?? ""), snap.prefer.workspaceId);
+    const inspected = normalizedSessionId ? await service2.inspectSession(normalizedSessionId) : void 0;
+    const projectInput = String(params.project ?? "").trim();
+    const matchedBySession = !projectInput && inspected?.info?.worktreeId ? service2.workspaces.find((w) => w.id === inspected.info.worktreeId || w.rawId === inspected.info.worktreeId) : void 0;
+    const workspace = matchedBySession ?? resolveWorkspace(service2, projectInput, snap.prefer.workspaceId);
     const defaults = snap.settings.taskDefaults;
+    const explicitAgent = typeof params.agent === "string" && params.agent.trim() ? params.agent.trim() : void 0;
     const chosen = pickAgentForWorkspace(service2, workspace, defaults, {
-      agent: typeof params.agent === "string" ? params.agent : void 0,
+      agent: explicitAgent ?? inspected?.info?.agent,
       model: typeof params.model === "string" ? params.model : void 0,
       effort: typeof params.effort === "string" ? params.effort : void 0
     });
+    const boundAgent = normalizedSessionId && !explicitAgent && inspected?.info?.agent ? inspected.info.agent : chosen.agent;
     const rawPriority = typeof params.priority === "string" ? params.priority : void 0;
     const priority = rawPriority && PRIORITIES2.has(rawPriority) ? rawPriority : defaults?.priority ?? "normal";
     const accept = (Array.isArray(params.acceptance) ? params.acceptance : []).map((item) => ({ text: String(item ?? "").trim(), done: false })).filter((item) => item.text);
@@ -2672,18 +2800,19 @@ var Bridge = class {
       accept,
       projectId: workspace.projectId,
       workspaceId: workspace.id,
-      agent: chosen.agent,
-      model: chosen.model,
-      effort: chosen.effort,
+      agent: boundAgent,
+      model: boundAgent === chosen.agent ? chosen.model : void 0,
+      effort: boundAgent === chosen.agent ? chosen.effort : void 0,
       priority,
       worktree: !!params.worktree,
       start: typeof params.start === "string" ? params.start : void 0,
       due: typeof params.due === "string" ? params.due : void 0,
-      run: !!params.run
+      run: normalizedSessionId ? false : !!params.run,
+      ...normalizedSessionId ? { orcaSessionId: normalizedSessionId } : {}
     });
     const created = saved.task;
     this.deps.log?.(
-      `本机建单桥接已创建任务：${code(created)} ${created.title}（${created.projectName}，agent=${created.agent}，model=${created.model ?? "default"}，effort=${created.effort ?? "default"}，priority=${created.priority}，run=${!!params.run}）`
+      `本机建单桥接已创建任务：${code(created)} ${created.title}（${created.projectName}，agent=${created.agent}，model=${created.model ?? "default"}，effort=${created.effort ?? "default"}，priority=${created.priority}，run=${!normalizedSessionId && !!params.run}${normalizedSessionId ? `，orcaSessionId=${normalizedSessionId}` : ""}）`
     );
     return {
       code: code(created),
@@ -2692,6 +2821,7 @@ var Bridge = class {
       status: STATUS_LABEL[created.status],
       priority: created.priority,
       due: created.due,
+      ...normalizedSessionId ? { orcaSessionId: normalizedSessionId } : {},
       error: saved.error
     };
   }
@@ -3731,7 +3861,7 @@ async function activate(orca) {
     hides: center.owns
   });
   const updater = new Updater({
-    currentVersion: true ? "1.1.1" : "1.1.0",
+    currentVersion: true ? "1.2.0" : "1.1.0",
     repo: UPDATE_REPO,
     kv,
     cli: orcaCli,
