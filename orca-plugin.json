@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "task-center",
   "name": "任务看板",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "把多个项目的任务交给 Agent 执行，在一块看板上查看进度、处理提问并验收结果。",
   "author": { "name": "程小虎" },
   "execution": "trusted-worker",
