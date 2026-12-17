@@ -52,7 +52,7 @@ export function Archive({ list, x }: { list: TaskView[]; x: Actions }) {
             <div class="note-row">
               <div class="grow">
                 <div class="note-title">同步归档会话</div>
-                <span class="note-sub">{syncChat ? '归档或恢复任务时，对应会话同步跟随' : '仅归档或恢复任务，对应会话保持原状'}</span>
+                <span class="note-sub">{syncChat ? '本机 Codex 会话和终端随任务归档或恢复，其他聊天暂不支持' : '仅归档或恢复任务，对应会话保持原状'}</span>
               </div>
               <button
                 type="button"

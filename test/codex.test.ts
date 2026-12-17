@@ -5,6 +5,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import type { ChatApi } from '../src/worker/chat.ts'
 import { type ArchiveResult, type CodexApi, codexApi, codexHomes, NoCodex } from '../src/worker/codex.ts'
+import { followText } from '../src/shared/util.ts'
 import { memory, setup, wait } from './helpers.ts'
 
 const A = '01a27c7f-cfa9-7932-a7a1-f7f8d3b0dfc1'
@@ -228,4 +229,32 @@ test('终端里的 Codex 任务先关闭终端再归档，恢复和打开时先�
   await wait()
   assert.deepEqual(box.ops, [[A, false]])
   assert.ok(x.calls.some((c) => c[0] === 'agent.resume'))
+})
+
+test('归档提示按会话实际支持情况显示', async () => {
+  const { codex } = fake()
+  const x = await setup({ chat: chatOf(), codex })
+  const viewOf = (id: string) => x.s.view(x.task(id))
+  const text = (id: string, sync = true) => followText('move', viewOf(id), sync)
+  const id = await finished(x)
+  assert.equal(viewOf(id).run!.follow, 'archive')
+  assert.match(text(id), /同步归档对应会话/)
+  assert.match(text(id, false), /对应会话保持原状/)
+  assert.match(followText('restore', viewOf(id), true), /同步取消归档对应会话/)
+
+  // 没有会话编号、远程环境或其他 Agent 的聊天不能归档
+  x.task(id).run!.sessionId = undefined
+  assert.equal(viewOf(id).run!.follow, 'none')
+  Object.assign(x.task(id).run!, { sessionId: A, envId: 'east' })
+  assert.equal(viewOf(id).run!.follow, 'none')
+  x.task(id).run!.envId = undefined
+  x.task(id).agent = 'claude'
+  assert.equal(viewOf(id).run!.follow, 'none')
+  assert.match(text(id), /暂不支持同步归档/)
+
+  // 终端任务关闭终端，没有会话的任务不提会话
+  Object.assign(x.task(id).run!, { chat: undefined, terminalId: 'term1' })
+  assert.match(text(id), /关闭对应终端/)
+  const { task } = await x.s.save(x.input())
+  assert.ok(!/会话|终端/.test(text(task.id)))
 })

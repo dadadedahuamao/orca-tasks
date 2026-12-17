@@ -225,6 +225,7 @@ export class Service {
     const { run: r, ...rest } = t
     if (!r) return rest
     const sessionKeys = this.sessionRefsOf(t).map((s) => s.key)
+    const follow = this.followOf(t)
     return {
       ...rest,
       branch: r.branch,
@@ -239,6 +240,7 @@ export class Service {
         chat: !!r.chat,
         hasSession: !!r.chat || !!r.sessionId && RESUMABLE.has(t.agent),
         hasTerminal: !!r.terminalId,
+        ...(follow ? { follow } : {}),
         ...(sessionKeys.length ? { sessionKeys } : {})
       }
     }
@@ -1056,6 +1058,15 @@ export class Service {
     } catch (e) {
       this.log(`随任务 ${code(t)} 恢复重新打开会话失败：${textOf(e)}`)
     }
+  }
+  /** 判断归档任务时会话能否跟随，供界面如实提示，规则与 syncSessionArchive 保持一致 */
+  private followOf(t: Task): NonNullable<TaskView['run']>['follow'] {
+    const r = t.run
+    if (!r) return undefined
+    const codex = this.usesCodex(t) && !!r.sessionId
+    if (r.chat) return this.d.chat?.archive || codex ? 'archive' : 'none'
+    if (codex) return 'archive'
+    return r.terminalId || (r.sessionId && !r.envId && RESUMABLE.has(t.agent)) ? 'close' : undefined
   }
   /** 判断任务的会话是否由本机 Codex 保存，远程环境的会话无法在本机归档 */
   private usesCodex(t: Task) {

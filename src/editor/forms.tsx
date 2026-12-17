@@ -2,7 +2,7 @@
 import type { ComponentChildren } from 'preact'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { Check as Criterion, Priority, TaskDefaults, TaskInput, TaskView } from '../shared/types.ts'
-import { addDays, code, dayKey, md, monday, pad, range } from '../shared/util.ts'
+import { addDays, code, dayKey, followText, md, monday, pad, range } from '../shared/util.ts'
 import type { Actions } from './app.tsx'
 import { AgentMark, AgentModelPicker, type Anchor, Check, EnvTag, Icon, Modal, type Option, Picker, Pop, Portal, Prio, PRIORITIES, ProjectPicker, rectOf, STATUS } from './base.tsx'
 import { PIC_MAX, PicButton, Pics, pasted, upload } from './images.tsx'
@@ -493,22 +493,16 @@ export const CONFIRM: Record<ConfirmType, { title: string; text: string; ok: str
   restore: { title: '恢复任务', text: '任务会重新显示在「已完成」列，保留原来的执行记录。', ok: '恢复到看板', cls: 'primary' }
 }
 const STOP_CHAT = '会让 Agent 停下当前工作，会话仍然保留。已经写入的文件改动不会撤回，任务移到「待处理」等你检查。'
-/** 通用操作确认弹窗，移入归档与恢复任务时按同步归档会话配置动态提示 */
+/** 通用操作确认弹窗，移入归档与恢复任务时按会话实际支持情况动态提示 */
 export function Confirm({ type, t, x }: { type: ConfirmType; t: TaskView; x: Actions }) {
   const c = CONFIRM[type]
   const syncChat = db.settings.archiveChatWithTask !== false
   const bodyText =
     type === 'stop' && t.run?.chat
       ? STOP_CHAT
-      : type === 'move'
-        ? syncChat
-          ? '任务会从看板隐藏，并同步归档对应会话。执行记录和会话关联都会保留，随时可以恢复。'
-          : '任务会从看板隐藏，对应会话保持原状。执行记录和会话关联都会保留，随时可以恢复。'
-        : type === 'restore'
-          ? syncChat
-            ? '任务会重新显示在「已完成」列，并同步取消归档对应会话，保留原来的执行记录。'
-            : '任务会重新显示在「已完成」列，对应会话保持原状，保留原来的执行记录。'
-          : c.text
+      : type === 'stop'
+        ? c.text
+        : followText(type, t, syncChat)
   const foot = (
     <>
       <span class="grow" />
@@ -687,7 +681,7 @@ export function Policy({ x }: { x: Actions }) {
       <div class="modal-switch">
         <div class="grow">
           <div class="note-title">同步归档会话</div>
-          <span class="note-sub">开启后，归档或恢复任务时对应会话自动跟随</span>
+          <span class="note-sub">本机 Codex 会话和终端随任务归档或恢复，其他聊天暂不支持</span>
         </div>
         <button
           type="button"

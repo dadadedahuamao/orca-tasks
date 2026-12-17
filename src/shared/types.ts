@@ -107,6 +107,8 @@ export interface TaskView extends Omit<Task, 'run'> {
     chat: boolean
     hasSession: boolean
     hasTerminal: boolean
+    /** 归档任务时会话怎样跟随：archive 归档会话，close 关闭终端并在恢复时重新打开，none 暂不支持。没有会话时为空 */
+    follow?: 'archive' | 'close' | 'none'
     /** 关联会话唯一标识列表，用于删除确认弹窗区分独占与共享会话 */
     sessionKeys?: string[]
   }

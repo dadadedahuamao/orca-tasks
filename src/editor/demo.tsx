@@ -55,6 +55,7 @@ const view = ({ run: r, ...t }: Task): TaskView => ({
     chat: !!r.chat,
     hasSession: !!r.chat,
     hasTerminal: !!r.terminalId,
+    follow: r.chat ? (t.agent === 'codex' ? 'archive' : 'none') : r.terminalId ? 'close' : undefined,
     ...(r.chat ? { sessionKeys: [`chat:local:${r.chat}`] } : {})
   }
 })

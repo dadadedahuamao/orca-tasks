@@ -1,3 +1,5 @@
+import type { TaskView } from './types.ts'
+
 export const DAY = 864e5
 export const pad = (n: number) => String(n).padStart(2, '0')
 export const code = (t: { no: number }) => 'ORC-' + String(t.no).padStart(3, '0')
@@ -64,4 +66,17 @@ export const findProjects = <T extends { name: string; dir?: string; envName?: s
     return i === 0 ? 0 : i > 0 ? 1 : p.dir?.toLowerCase().includes(k) ? 2 : p.envName?.toLowerCase().includes(k) ? 3 : 4
   }
   return [0, 1, 2, 3].flatMap((n) => list.filter((p) => rank(p) === n))
+}
+
+/** 说明归档或恢复任务时对应会话会怎样，按同步开关和会话实际支持情况给出 */
+export function followText(type: 'move' | 'restore', t: TaskView, sync: boolean) {
+  const move = type === 'move'
+  const follow = t.run?.follow
+  const head = move ? '任务会从看板隐藏' : '任务会重新显示在「已完成」列'
+  const tail = move ? '执行记录和会话关联都会保留，随时可以恢复。' : '原来的执行记录会保留。'
+  if (!follow) return `${head}。${move ? '执行记录会保留，随时可以恢复。' : tail}`
+  if (!sync) return `${head}，对应会话保持原状。${tail}`
+  if (follow === 'none') return `${head}。这个会话暂不支持同步归档，会保持原状。${tail}`
+  if (follow === 'close') return `${head}，并${move ? '关闭对应终端' : '重新打开对应终端会话'}。${tail}`
+  return move ? `${head}，并同步归档对应会话；会话还在 Orca 中打开时，会在关闭或空闲后自动归档。${tail}` : `${head}，并同步取消归档对应会话。${tail}`
 }
