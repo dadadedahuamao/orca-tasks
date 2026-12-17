@@ -10,7 +10,7 @@ import { type Anchor, Icon, rectOf, surfaceOpen, TriCheck } from './base.tsx'
 import { Archive } from './drawer.tsx'
 import { agentOf, type Api, db, defaultsSummary, env, hasRemoteEnvs, onlineEnvs } from './env.ts'
 import { bindImages, upload } from './images.tsx'
-import { Help } from './help.tsx'
+import { Help, UpdateToast } from './help.tsx'
 import { clearSentPrompt, PromptModal } from './prompt.tsx'
 import { Confirm, CONFIRM, type ConfirmType, DefaultsModal, DeleteConfirm, type Draft, Policy, Reject, RunModal, TaskForm } from './forms.tsx'
 import { AgentPop, FilterPop, PrioPop, ProjectPop, TaskMenu } from './menus.tsx'
@@ -587,6 +587,14 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
       (e) => setUpdate((prev) => ({ ...prev, phase: 'error', errorTitle: '更新安装失败', errorMessage: messageOf(e) }))
     )
   }
+  /** 记录忽略指定版本的右下角浮卡提醒 */
+  const dismissUpdateNow = (version: string) => {
+    setUpdate((prev) => ({ ...prev, dismissedVersion: version }))
+    void api.request('update.dismiss', { version }).then(
+      (s: UpdateState | null) => s && setUpdate(s),
+      () => {}
+    )
+  }
   const t = modal && 'id' in modal ? byId(modal.id) : undefined
   const pt = byId(pop?.id)
   const extra = f.status.length + f.priority.length + (f.updated ? 1 : 0)
@@ -819,6 +827,15 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
       {modal?.type === 'delete' && deleteTargets.length > 0 && <DeleteConfirm targets={deleteTargets} allTasks={tasks} x={x} />}
       {t && modal?.type === 'reject' && <Reject t={t} text={modal.text} x={x} />}
       <Help x={x} modal={modal} pop={pop} say={say} update={update} onCheckUpdate={checkUpdateNow} onInstallUpdate={installUpdateNow} runningCount={nRun} />
+      <UpdateToast
+        update={update}
+        modalOpen={modal?.type === 'about'}
+        onInstallUpdate={installUpdateNow}
+        onDismissUpdate={dismissUpdateNow}
+        onOpenAbout={() => openModal({ type: 'about' })}
+        say={say}
+        runningCount={nRun}
+      />
       {modal?.type === 'prompt' && <PromptModal onClose={x.closeModal} busy={busy} onStart={startPrompt} />}
       {modal?.type === 'defaults' && <DefaultsModal x={x} />}
       {modal?.type === 'policy' && <Policy x={x} />}

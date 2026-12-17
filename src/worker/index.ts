@@ -133,6 +133,7 @@ export default async function activate(orca: OrcaWorkerApi) {
   on('update.status', () => updater.status())
   on('update.check', (v: { force?: boolean; silent?: boolean } | null) => updater.check({ force: !!v?.force, silent: !!v?.silent }))
   on('update.install', (v: { forceStandalone?: boolean } | null) => updater.install({ forceStandalone: !!v?.forceStandalone }))
+  on('update.dismiss', (v: { version?: string } | null) => updater.dismiss(v?.version))
 
   orca.events.on('agent.status.changed', (e) => void ready.then(() => s.onStatus(e as StatusEvent)).catch((err) => log('处理状态失败：' + (err as Error).message)))
   const changed = () => void ready.then(() => s.refresh()).catch(() => {})

@@ -3120,6 +3120,7 @@ var Bridge = class {
 // src/worker/updater.ts
 import { execFile as execFile5 } from "node:child_process";
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { access as access3, mkdir as mkdir5, readFile as readFile6, rm as rm3 } from "node:fs/promises";
 import os7 from "node:os";
 import path10 from "node:path";
@@ -3585,7 +3586,7 @@ var REQUEST_TIMEOUT_MS = 15e3;
 var DOWNLOAD_TIMEOUT_MS = 9e4;
 var REQUIRED_FILES = ["orca-plugin.json", "dist/worker.mjs", "dist/editor/index.html"];
 async function defaultCheckDirtyRepo(dir) {
-  if (!dir) return false;
+  if (!dir || !existsSync(path10.join(dir, ".git"))) return false;
   return new Promise((resolve) => {
     execFile5(
       "git",
@@ -3671,7 +3672,8 @@ var Updater = class {
           lastCheckedAt: typeof saved.lastCheckedAt === "number" ? saved.lastCheckedAt : void 0,
           lastAttemptAt: typeof saved.lastAttemptAt === "number" ? saved.lastAttemptAt : void 0,
           etag: typeof saved.etag === "string" ? saved.etag : void 0,
-          latest: this.sanitizeRelease(saved.latest)
+          latest: this.sanitizeRelease(saved.latest),
+          dismissedVersion: typeof saved.dismissedVersion === "string" ? normalizeVersion(saved.dismissedVersion) || void 0 : void 0
         };
       }
       if (this.cache.latest && isNewerVersion(this.cache.latest.version, this.state.currentVersion)) {
@@ -3679,11 +3681,13 @@ var Updater = class {
           phase: "available",
           available: true,
           latest: this.cache.latest,
-          lastCheckedAt: this.cache.lastCheckedAt
+          lastCheckedAt: this.cache.lastCheckedAt,
+          dismissedVersion: this.cache.dismissedVersion
         });
         this.deps.log(`已从本地缓存恢复新版提醒：v${this.cache.latest.version}`);
       } else {
         this.state.lastCheckedAt = this.cache.lastCheckedAt;
+        this.state.dismissedVersion = this.cache.dismissedVersion;
       }
     } catch (err) {
       this.deps.log(`读取更新缓存失败：${err.message}`);
@@ -3696,6 +3700,17 @@ var Updater = class {
       ...this.state,
       runningCount: Math.max(0, this.deps.runningCount())
     };
+  }
+  /** 记录用户忽略的更新版本号，使右下角浮卡不再主动弹出同一版本 */
+  async dismiss(version) {
+    await this.init();
+    const target = normalizeVersion(version ?? this.state.latest?.version ?? this.cache.latest?.version ?? "");
+    if (!target) return this.status();
+    this.cache.dismissedVersion = target;
+    await this.persistCache();
+    this.deps.log(`用户已忽略版本更新浮卡提醒：v${target}`);
+    this.setState({ dismissedVersion: target });
+    return this.status();
   }
   /** 判断当前是否到达下一次后台自动检测时间 */
   shouldAutoCheck() {
@@ -4213,6 +4228,7 @@ async function activate(orca) {
   on("update.status", () => updater.status());
   on("update.check", (v) => updater.check({ force: !!v?.force, silent: !!v?.silent }));
   on("update.install", (v) => updater.install({ forceStandalone: !!v?.forceStandalone }));
+  on("update.dismiss", (v) => updater.dismiss(v?.version));
   orca.events.on("agent.status.changed", (e) => void ready.then(() => s.onStatus(e)).catch((err) => log("处理状态失败：" + err.message)));
   const changed = () => void ready.then(() => s.refresh()).catch(() => {
   });
