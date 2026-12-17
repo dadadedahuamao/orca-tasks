@@ -6,7 +6,7 @@ var __export = (target, all) => {
 
 // src/worker/index.ts
 import { mkdir as mkdir6, readFile as readFile7, writeFile as writeFile5 } from "node:fs/promises";
-import path10 from "node:path";
+import path11 from "node:path";
 
 // src/worker/agents.ts
 import { access, constants } from "node:fs/promises";
@@ -80,8 +80,8 @@ function pickAgentForWorkspace(service2, workspace, defaults, requested = {}) {
 import { randomBytes } from "node:crypto";
 import { mkdir as mkdir3, readFile as readFile5, rename, rm as rm2, writeFile as writeFile3 } from "node:fs/promises";
 import http from "node:http";
-import os5 from "node:os";
-import path7 from "node:path";
+import os6 from "node:os";
+import path8 from "node:path";
 
 // src/shared/util.ts
 var DAY = 864e5;
@@ -550,6 +550,83 @@ var Center = class {
   }
 };
 
+// src/worker/codex.ts
+import { execFile as execFile2 } from "node:child_process";
+import { access as access2, readdir, realpath } from "node:fs/promises";
+import os3 from "node:os";
+import path4 from "node:path";
+var NoCodex = class extends Error {
+};
+var THREAD = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+function orcaDir(env, user) {
+  if (env.ORCA_USER_DATA_PATH) return env.ORCA_USER_DATA_PATH;
+  if (process.platform === "win32") return path4.join(env.APPDATA || path4.join(user, "AppData", "Roaming"), "orca");
+  if (process.platform === "darwin") return path4.join(user, "Library", "Application Support", "orca");
+  return path4.join(env.XDG_CONFIG_HOME || path4.join(user, ".config"), "orca");
+}
+async function codexHomes(env = process.env, user = os3.homedir()) {
+  const orca = orcaDir(env, user);
+  const accounts = await readdir(path4.join(orca, "codex-accounts")).catch(() => []);
+  const all = [
+    env.CODEX_HOME,
+    path4.join(user, ".codex"),
+    path4.join(orca, "codex-runtime-home", "home"),
+    ...accounts.map((id) => path4.join(orca, "codex-accounts", id, "home"))
+  ];
+  const real = await Promise.all(all.map((dir) => dir ? realpath(dir).catch(() => "") : ""));
+  return [...new Set(real.filter(Boolean))];
+}
+async function holds(dir, threadId) {
+  const files = await readdir(dir, { recursive: true }).catch((e) => {
+    if (e.code === "ENOENT") return [];
+    throw e;
+  });
+  const id = threadId.toLowerCase();
+  return files.some((f) => /\.jsonl(?:\.zst)?$/i.test(f) && f.toLowerCase().replace(/\.jsonl(?:\.zst)?$/, "").endsWith("-" + id));
+}
+async function findCodex(env) {
+  const names = process.platform === "win32" ? ["codex.exe", "codex.cmd"] : ["codex"];
+  for (const dir of searchDirs(env))
+    for (const name of names) {
+      const file = path4.join(dir, name);
+      if (await access2(file).then(() => true, () => false)) return file;
+    }
+  throw new NoCodex("找不到 Codex 命令行");
+}
+async function runCodex(home, args) {
+  const bin = await findCodex(process.env);
+  const env = { ...process.env, CODEX_HOME: home };
+  delete env.ELECTRON_RUN_AS_NODE;
+  const script = /\.cmd$/i.test(bin);
+  const file = script ? process.env.ComSpec || "cmd.exe" : bin;
+  const argv = script ? ["/d", "/s", "/c", `""${bin}" ${args.join(" ")}"`] : args;
+  await new Promise(
+    (ok, fail) => execFile2(file, argv, { env, timeout: 3e4, windowsHide: true, windowsVerbatimArguments: script }, (e, _out, stderr) => {
+      if (!e) return ok();
+      const reason = String(stderr).split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("WARNING")).at(-1);
+      fail(new Error(reason || e.message));
+    })
+  );
+}
+function codexApi(exec = runCodex, homes = codexHomes) {
+  return {
+    /** 在保存了该会话的每个主目录里切换归档状态 */
+    async setArchived(threadId, archived) {
+      if (!THREAD.test(threadId)) return "missing";
+      let result = "missing";
+      for (const home of await homes()) {
+        const active = await holds(path4.join(home, "sessions"), threadId);
+        const stored = await holds(path4.join(home, "archived_sessions"), threadId);
+        if (archived ? active : stored) {
+          await exec(home, [archived ? "archive" : "unarchive", threadId]);
+          result = "changed";
+        } else if ((active || stored) && result === "missing") result = "already";
+      }
+      return result;
+    }
+  };
+}
+
 // src/worker/git.ts
 var git_exports = {};
 __export(git_exports, {
@@ -558,11 +635,11 @@ __export(git_exports, {
   head: () => head,
   sinceBaseline: () => sinceBaseline
 });
-import { execFile as execFile2 } from "node:child_process";
+import { execFile as execFile3 } from "node:child_process";
 import { readFile as readFile2, stat } from "node:fs/promises";
-import path4 from "node:path";
+import path5 from "node:path";
 var git = (cwd, ...args) => new Promise(
-  (ok, no) => execFile2("git", ["-c", "core.quotepath=off", "--no-optional-locks", ...args], { cwd, windowsHide: true, timeout: 1e4, maxBuffer: 8 << 20, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }, (e, out) => e ? no(e) : ok(out))
+  (ok, no) => execFile3("git", ["-c", "core.quotepath=off", "--no-optional-locks", ...args], { cwd, windowsHide: true, timeout: 1e4, maxBuffer: 8 << 20, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }, (e, out) => e ? no(e) : ok(out))
 );
 var MAX = 200;
 var isOurs = (p) => p.startsWith(".orca/tasks/");
@@ -592,7 +669,7 @@ async function changes(root, base) {
       const p = rest.join("	");
       if (p && !isOurs(p)) out.push({ path: p, add: Number(add) || 0, del: Number(del) || 0 });
     }
-    for (const p of extra.split("\0").filter((x) => x && !isOurs(x)).slice(0, MAX)) out.push({ path: p, add: await lineCount(path4.join(top, p)), del: 0 });
+    for (const p of extra.split("\0").filter((x) => x && !isOurs(x)).slice(0, MAX)) out.push({ path: p, add: await lineCount(path5.join(top, p)), del: 0 });
     return out;
   } catch {
     return null;
@@ -610,10 +687,10 @@ var baselineOf = (list) => Object.fromEntries(list.slice(0, MAX).map((f) => [f.p
 var sinceBaseline = (list, baseline = {}) => list.filter((f) => baseline[f.path] !== sig(f)).slice(0, MAX);
 
 // src/worker/images.ts
-import { mkdir as mkdir2, readdir, readFile as readFile3, rm, stat as stat2, writeFile as writeFile2 } from "node:fs/promises";
-import os3 from "node:os";
-import path5 from "node:path";
-var ROOT = path5.join(os3.homedir(), ".orca", "task-images");
+import { mkdir as mkdir2, readdir as readdir2, readFile as readFile3, rm, stat as stat2, writeFile as writeFile2 } from "node:fs/promises";
+import os4 from "node:os";
+import path6 from "node:path";
+var ROOT = path6.join(os4.homedir(), ".orca", "task-images");
 var NAME2 = /^[a-z0-9]+-[a-z0-9]+\.(png|jpg|gif|webp)$/;
 var TYPE = { png: "image/png", jpg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
 var THUMB = /^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/=]+$/;
@@ -626,12 +703,12 @@ var Images = class _Images {
   dir;
   /** scope 区分不同的 Orca 数据目录，清理时不会删掉别处的图片 */
   constructor(scope, root = ROOT) {
-    this.dir = path5.join(root, scope);
+    this.dir = path6.join(root, scope);
   }
   static valid = (id) => typeof id === "string" && NAME2.test(id);
   file(id) {
     if (!_Images.valid(id)) throw invalid("图片编号不正确");
-    return path5.join(this.dir, id);
+    return path6.join(this.dir, id);
   }
   /** 单条请求有大小上限，图片分段上传。收到最后一段时返回编号 */
   async put(p) {
@@ -667,7 +744,7 @@ var Images = class _Images {
   }
   /** 删除没有被引用的图片。only 只检查指定的几张，不看存放时间 */
   async clean(used, only) {
-    const ids = only ?? (await readdir(this.dir).catch(() => [])).filter(_Images.valid);
+    const ids = only ?? (await readdir2(this.dir).catch(() => [])).filter(_Images.valid);
     for (const id of ids) {
       if (used.has(id)) continue;
       const f = this.file(id);
@@ -683,8 +760,8 @@ var Images = class _Images {
 
 // src/worker/models.ts
 import { readFile as readFile4 } from "node:fs/promises";
-import os4 from "node:os";
-import path6 from "node:path";
+import os5 from "node:os";
+import path7 from "node:path";
 var SUPPORTED = /* @__PURE__ */ new Set(["codex", "claude", "antigravity"]);
 var ID = /^[\w.:/\-[\]]+$/;
 var MAX2 = 16;
@@ -692,7 +769,7 @@ function codexDefault(toml) {
   const top = toml.split(/^\s*\[/m)[0];
   return /^\s*model\s*=\s*["']([^"']+)["']/m.exec(top)?.[1];
 }
-async function withModels(agents, ask, home = process.env.CODEX_HOME || path6.join(os4.homedir(), ".codex"), checkLocalConfig = true) {
+async function withModels(agents, ask, home = process.env.CODEX_HOME || path7.join(os5.homedir(), ".codex"), checkLocalConfig = true) {
   return Promise.all(
     agents.map(async (a) => {
       if (!a.installed || !SUPPORTED.has(a.id)) return a;
@@ -708,7 +785,7 @@ async function withModels(agents, ask, home = process.env.CODEX_HOME || path6.jo
         };
       });
       if (!models.length) return a;
-      const own = checkLocalConfig && a.id === "codex" ? codexDefault(await readFile4(path6.join(home, "config.toml"), "utf8").catch(() => "")) : void 0;
+      const own = checkLocalConfig && a.id === "codex" ? codexDefault(await readFile4(path7.join(home, "config.toml"), "utf8").catch(() => "")) : void 0;
       return { ...a, models: models.slice(0, MAX2), ...own && !models.some((m) => m.id === own) ? { badDefault: own } : {} };
     })
   );
@@ -1143,6 +1220,9 @@ var BOOT_WAIT = 2e4;
 var UNDO_FOR = 3e4;
 var ORPHAN_FOR = 1e4;
 var HALT_WAIT = 9e4;
+var ARCHIVE_RETRY = 6e4;
+var ARCHIVE_RETRY_SLOW = 30 * 6e4;
+var ARCHIVE_GIVE_UP = 7 * DAY;
 var isLocal = (hostId) => !hostId || hostId === "local";
 var textOf = (e) => String(e?.message ?? e);
 var cut3 = (s, n) => s.length > n ? s.slice(0, n - 1) + "…" : s;
@@ -1178,6 +1258,10 @@ var Service = class {
   reading = /* @__PURE__ */ new Map();
   edits = /* @__PURE__ */ new WeakMap();
   undos = /* @__PURE__ */ new Map();
+  /** Codex 会话归档依次执行，避免归档和撤销交错 */
+  codexJobs = Promise.resolve();
+  /** 下次重试 Codex 会话归档的时间，排队或执行中为无穷大 */
+  codexRetryAt = /* @__PURE__ */ new Map();
   bar = "";
   ticking = false;
   metaJson = "";
@@ -1915,6 +1999,10 @@ var Service = class {
       }
     return this.exclusive(id, async () => {
       if (!r.sessionId || !RESUMABLE.has(t.agent)) throw new UserError("终端已经关闭");
+      if (t.archivedAt && this.usesCodex(t)) {
+        r.archiving = void 0;
+        await this.d.codex.setArchived(r.sessionId, false).catch((e) => this.log(`打开任务 ${code(t)} 前取消归档 Codex 会话失败：${textOf(e)}`));
+      }
       const res = await this.call("agent.resume", { workspaceId: r.workspaceId, agent: t.agent, sessionId: r.sessionId }).catch((e) => {
         throw new UserError("恢复会话失败：" + textOf(e));
       });
@@ -2022,6 +2110,7 @@ var Service = class {
     if (!r) return;
     if (r.chat) {
       const fn = archived ? this.d.chat?.archive : this.d.chat?.unarchive;
+      if (!fn && this.usesCodex(t)) return this.syncCodexArchive(t, archived);
       if (!fn) {
         this.log(`${archived ? "归档" : "恢复"}任务 ${code(t)} 时跳过同步${archived ? "归档" : "取消归档"}聊天会话：Orca 宿主暂未开放对应接口`);
         return;
@@ -2035,7 +2124,7 @@ var Service = class {
       return;
     }
     if (archived) {
-      if (!r.terminalId) return;
+      if (!r.terminalId) return this.usesCodex(t) ? this.syncCodexArchive(t, true) : void 0;
       const tid = r.terminalId;
       this.open.delete(tid);
       r.terminalId = void 0;
@@ -2046,7 +2135,12 @@ var Service = class {
       } catch (e) {
         this.log(`随任务 ${code(t)} 归档关闭终端失败：${textOf(e)}`);
       }
+      if (this.usesCodex(t) && t.archivedAt && this.store.tasks.get(t.id) === t) await this.syncCodexArchive(t, true);
       return;
+    }
+    if (this.usesCodex(t)) {
+      await this.syncCodexArchive(t, false);
+      if (t.archivedAt || t.run !== r || this.store.tasks.get(t.id) !== t) return;
     }
     if (!r.sessionId || r.terminalId || r.envId || !RESUMABLE.has(t.agent)) return;
     try {
@@ -2059,6 +2153,65 @@ var Service = class {
     } catch (e) {
       this.log(`随任务 ${code(t)} 恢复重新打开会话失败：${textOf(e)}`);
     }
+  }
+  /** 判断任务的会话是否由本机 Codex 保存，远程环境的会话无法在本机归档 */
+  usesCodex(t) {
+    return !!this.d.codex && t.agent === "codex" && !!t.run && !t.run.envId;
+  }
+  /** 记下要归档或取消归档的 Codex 会话并立即尝试一次，待办随任务保存，重启后继续 */
+  async syncCodexArchive(t, archived) {
+    const r = t.run;
+    if (!r.sessionId) {
+      this.log(`${archived ? "归档" : "恢复"}任务 ${code(t)} 时跳过同步 Codex 会话：没有记录到 Codex 会话编号`);
+      return;
+    }
+    r.archiving = { to: archived, since: this.now() };
+    this.store.put(t);
+    await this.queueCodexArchive(t.id, true);
+  }
+  /** 将任务的 Codex 会话归档待办排入队列，first 表示首次尝试，失败时记录原因 */
+  queueCodexArchive(id, first = false) {
+    this.codexRetryAt.set(id, Infinity);
+    this.codexJobs = this.codexJobs.then(() => this.applyCodexArchive(id, first)).catch((e) => this.log("同步 Codex 会话归档异常：" + textOf(e)));
+    return this.codexJobs;
+  }
+  /** 执行任务当前的 Codex 会话归档待办，失败时保留待办等待重试，完成或放弃后清除 */
+  async applyCodexArchive(id, first) {
+    const t = this.store.tasks.get(id);
+    const r = t?.run;
+    const want = r?.archiving;
+    if (!t || !r?.sessionId || !want) return void this.codexRetryAt.delete(id);
+    const what = `任务 ${code(t)} 的 Codex 会话 ${r.sessionId}`;
+    const verb = want.to ? "归档" : "取消归档";
+    let note;
+    if (!this.store.settings.archiveChatWithTask) note = `「同步归档会话」已关闭，不再${verb}${what}`;
+    else if (want.to && [...this.store.tasks.values()].some((o) => o.id !== id && !o.archivedAt && o.run?.sessionId === r.sessionId))
+      note = `${what}仍被其他未归档任务使用，暂不归档`;
+    else
+      try {
+        const result = await this.d.codex.setArchived(r.sessionId, want.to);
+        note = result === "missing" ? `本机没有找到${what}，跳过${verb}` : result === "already" ? `${what}已经是${want.to ? "归档" : "未归档"}状态` : `已同步${verb}${what}`;
+      } catch (e) {
+        const waited = this.now() - want.since;
+        if (!(e instanceof NoCodex) && waited < ARCHIVE_GIVE_UP) {
+          if (first) this.log(`${what}暂时无法${verb}，可能仍在 Orca 中打开，稍后自动重试：${textOf(e)}`);
+          this.codexRetryAt.set(id, this.now() + (waited < 36e5 ? ARCHIVE_RETRY : ARCHIVE_RETRY_SLOW));
+          return;
+        }
+        note = `${verb}${what}失败：${textOf(e)}`;
+      }
+    this.log(note);
+    const cur = this.store.tasks.get(id);
+    if (cur?.run?.archiving !== want) return;
+    cur.run.archiving = void 0;
+    this.codexRetryAt.delete(id);
+    this.store.put(cur);
+  }
+  /** 重试到期的 Codex 会话归档待办，包括重启前遗留的 */
+  retryCodexArchive() {
+    if (!this.d.codex || this.store.readOnly) return;
+    for (const t of this.store.tasks.values())
+      if (t.run?.archiving && (this.codexRetryAt.get(t.id) ?? 0) <= this.now()) void this.queueCodexArchive(t.id);
   }
   /** 提取单个任务关联的本地与远程会话引用列表 */
   sessionRefsOf(t) {
@@ -2081,6 +2234,7 @@ var Service = class {
     this.reading.delete(id);
     this.missing.delete(id);
     this.grace.delete(id);
+    this.codexRetryAt.delete(id);
     this.worked.delete(id);
     this.readAt.delete(id);
     for (const [token, entry] of this.undos) {
@@ -2478,7 +2632,7 @@ var Service = class {
     const r = t.run;
     if (!r?.local) return;
     const all = await this.git.changes(r.path, r.base);
-    const files = all ? this.git.sinceBaseline(all, r.baseline) : [...this.edits.get(r) ?? []].map((path11) => ({ path: path11, add: -1, del: -1 }));
+    const files = all ? this.git.sinceBaseline(all, r.baseline) : [...this.edits.get(r) ?? []].map((path12) => ({ path: path12, add: -1, del: -1 }));
     if (t.run !== r || t.archivedAt || JSON.stringify(files) === JSON.stringify(r.files)) return;
     r.files = files;
     this.touch(t, true);
@@ -2494,6 +2648,7 @@ var Service = class {
       for (const t of this.tracked())
         if (t.run.chat && t.status === "running" && this.now() - (this.readAt.get(t.id) ?? 0) > 1e4) await this.readChat(t);
       this.store.retry();
+      this.retryCodexArchive();
     } catch (e) {
       this.log("对账失败：" + textOf(e));
     } finally {
@@ -2682,7 +2837,7 @@ var MAX_BODY = 1024 * 1024;
 var STATUS_LABEL = { todo: "未开始", running: "进行中", pending: "待处理", done: "已完成" };
 var PRIORITIES2 = /* @__PURE__ */ new Set(["urgent", "high", "normal", "low"]);
 function defaultBridgeDir() {
-  return process.env.ORCA_TASKS_BRIDGE_DIR || path7.join(os5.homedir(), ".orca-tasks");
+  return process.env.ORCA_TASKS_BRIDGE_DIR || path8.join(os6.homedir(), ".orca-tasks");
 }
 function normalizeMatchPath(raw) {
   const cleaned = raw.replace(/[\\/]+/g, "/").replace(/\/+$/, "");
@@ -2758,7 +2913,7 @@ var Bridge = class {
   constructor(deps) {
     this.deps = deps;
     this.dir = deps.dir ?? defaultBridgeDir();
-    this.file = path7.join(this.dir, "bridge.json");
+    this.file = path8.join(this.dir, "bridge.json");
     this.token = randomBytes(24).toString("hex");
   }
   /** 启动本机环回监听并原子写入桥接信息文件 */
@@ -2919,11 +3074,11 @@ var Bridge = class {
 };
 
 // src/worker/updater.ts
-import { execFile as execFile4 } from "node:child_process";
+import { execFile as execFile5 } from "node:child_process";
 import { createHash } from "node:crypto";
-import { access as access2, mkdir as mkdir5, readFile as readFile6, rm as rm3 } from "node:fs/promises";
-import os6 from "node:os";
-import path9 from "node:path";
+import { access as access3, mkdir as mkdir5, readFile as readFile6, rm as rm3 } from "node:fs/promises";
+import os7 from "node:os";
+import path10 from "node:path";
 
 // src/shared/update.ts
 var UPDATE_INTERVAL_MS = 2 * 60 * 60 * 1e3;
@@ -2993,7 +3148,7 @@ function summarizeReleaseNotes(notes, maxLines = 4, maxChars = 220) {
 }
 
 // src/worker/http.ts
-import { execFile as execFile3 } from "node:child_process";
+import { execFile as execFile4 } from "node:child_process";
 import http2 from "node:http";
 import https from "node:https";
 import tls from "node:tls";
@@ -3055,7 +3210,7 @@ function readEnvProxy(env = process.env) {
 }
 async function readWindowsSystemProxy() {
   return new Promise((resolve) => {
-    execFile3(
+    execFile4(
       "reg",
       ["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings"],
       { windowsHide: true, timeout: 3e3, maxBuffer: 1 << 20 },
@@ -3074,7 +3229,7 @@ async function readWindowsSystemProxy() {
 }
 async function readMacSystemProxy() {
   return new Promise((resolve) => {
-    execFile3("scutil", ["--proxy"], { timeout: 3e3, maxBuffer: 1 << 20 }, (err, stdout) => {
+    execFile4("scutil", ["--proxy"], { timeout: 3e3, maxBuffer: 1 << 20 }, (err, stdout) => {
       if (err || !stdout) return resolve(null);
       const enabled = /HTTPSEnable\s*:\s*1/.test(stdout);
       if (!enabled) return resolve(null);
@@ -3289,7 +3444,7 @@ function createProxyAwareFetch(logOrOpts) {
 
 // src/worker/zip.ts
 import { mkdir as mkdir4, writeFile as writeFile4 } from "node:fs/promises";
-import path8 from "node:path";
+import path9 from "node:path";
 import { deflateRawSync, inflateRawSync } from "node:zlib";
 var CRC_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -3317,10 +3472,10 @@ function safeEntryPath(destDir, entryName) {
   if (normalized.startsWith("/") || /^[a-zA-Z]:/.test(normalized)) {
     throw new Error(`安装包包含非法绝对路径：${entryName}`);
   }
-  const resolvedRoot = path8.resolve(destDir);
-  const resolvedTarget = path8.resolve(resolvedRoot, normalized);
-  const rel = path8.relative(resolvedRoot, resolvedTarget);
-  if (!rel || rel.startsWith("..") || path8.isAbsolute(rel)) {
+  const resolvedRoot = path9.resolve(destDir);
+  const resolvedTarget = path9.resolve(resolvedRoot, normalized);
+  const rel = path9.relative(resolvedRoot, resolvedTarget);
+  if (!rel || rel.startsWith("..") || path9.isAbsolute(rel)) {
     throw new Error(`安装包包含越界路径：${entryName}`);
   }
   return resolvedTarget;
@@ -3373,7 +3528,7 @@ async function extractZip(archive, destDir) {
   const extracted = [];
   for (const entry of entries) {
     const target = safeEntryPath(destDir, entry.name);
-    await mkdir4(path8.dirname(target), { recursive: true });
+    await mkdir4(path9.dirname(target), { recursive: true });
     await writeFile4(target, entry.data);
     extracted.push(entry.name);
   }
@@ -3388,7 +3543,7 @@ var REQUIRED_FILES = ["orca-plugin.json", "dist/worker.mjs", "dist/editor/index.
 async function defaultCheckDirtyRepo(dir) {
   if (!dir) return false;
   return new Promise((resolve) => {
-    execFile4(
+    execFile5(
       "git",
       ["--no-optional-locks", "status", "--porcelain"],
       { cwd: dir, windowsHide: true, timeout: 5e3, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } },
@@ -3401,7 +3556,7 @@ async function defaultCheckDirtyRepo(dir) {
 }
 async function exists(file) {
   try {
-    await access2(file);
+    await access3(file);
     return true;
   } catch {
     return false;
@@ -3453,7 +3608,7 @@ var Updater = class {
     this.deps = deps;
     this.now = deps.now ?? Date.now;
     this.fetchImpl = deps.fetchImpl ?? createProxyAwareFetch(deps.log);
-    this.updatesDir = deps.updatesDir ?? path9.join(os6.homedir(), ".orca", "task-center-updates");
+    this.updatesDir = deps.updatesDir ?? path10.join(os7.homedir(), ".orca", "task-center-updates");
     this.checkDirtyRepo = deps.checkDirtyRepo ?? defaultCheckDirtyRepo;
     this.state = {
       phase: "idle",
@@ -3654,8 +3809,8 @@ var Updater = class {
         return this.status();
       }
     }
-    const workDir = path9.join(this.updatesDir, `tmp-${release.version}-${this.now()}`);
-    const releaseDir = path9.join(this.updatesDir, "releases", `v${release.version}`);
+    const workDir = path10.join(this.updatesDir, `tmp-${release.version}-${this.now()}`);
+    const releaseDir = path10.join(this.updatesDir, "releases", `v${release.version}`);
     this.deps.log(`开始下载并安装插件更新：v${release.version}`);
     this.reportProgress("downloading", 5, release);
     try {
@@ -3671,7 +3826,7 @@ var Updater = class {
       await extractZip(archive, workDir);
       await this.validateExtractedPlugin(workDir, release.version);
       await rm3(releaseDir, { recursive: true, force: true });
-      await mkdir5(path9.dirname(releaseDir), { recursive: true });
+      await mkdir5(path10.dirname(releaseDir), { recursive: true });
       await extractZip(archive, releaseDir);
       await rm3(workDir, { recursive: true, force: true });
       this.reportProgress("installing", 92, release);
@@ -3755,11 +3910,11 @@ var Updater = class {
   /** 验证解压后的插件目录包含必需运行文件且版本号与目标版本一致 */
   async validateExtractedPlugin(dir, expectedVersion) {
     for (const rel of REQUIRED_FILES) {
-      if (!await exists(path9.join(dir, rel))) {
+      if (!await exists(path10.join(dir, rel))) {
         throw new Error(`安装包内容不完整，缺少 ${rel}`);
       }
     }
-    const manifest = JSON.parse(await readFile6(path9.join(dir, "orca-plugin.json"), "utf8"));
+    const manifest = JSON.parse(await readFile6(path10.join(dir, "orca-plugin.json"), "utf8"));
     if (manifest.id !== "task-center") throw new Error("安装包插件标识不匹配");
     if (normalizeVersion(manifest.version ?? "") !== normalizeVersion(expectedVersion)) {
       throw new Error(`安装包内版本号（${manifest.version ?? "未知"}）与目标版本（${expectedVersion}）不一致`);
@@ -3946,6 +4101,7 @@ async function activate(orca) {
     log,
     post,
     chat: chatApi(orcaCli),
+    codex: codexApi(),
     remote,
     detect: async () => withModels(await detectAgents(() => orcaCli(["agent", "installed"])), (id) => orcaCli(["agent", "models", "--agent", id])),
     hides: center.owns
@@ -4048,9 +4204,9 @@ async function activate(orca) {
     let error = "";
     for (const w of order2.slice(0, 5)) {
       try {
-        const dir = path10.join(w.path, ".orca", "tasks");
+        const dir = path11.join(w.path, ".orca", "tasks");
         await mkdir6(dir, { recursive: true });
-        await keep(path10.join(dir, ".gitignore"), "*\n");
+        await keep(path11.join(dir, ".gitignore"), "*\n");
         await placeBoard(dir);
         if (w !== cur) await orca.host.call("workspace.open", { workspaceId: w.id });
         await orca.host.call("editor.open", { workspaceId: w.id, path: `.orca/tasks/${BOARD}` });

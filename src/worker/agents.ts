@@ -21,7 +21,8 @@ const ALWAYS = new Set(['codex', 'claude'])
 export const RESUMABLE = new Set(KNOWN.map(([id]) => id))
 export const agentName = (id: string) => KNOWN.find((k) => k[0] === id)?.[1] ?? id
 
-function searchDirs(env: NodeJS.ProcessEnv) {
+/** 列出查找命令行的目录：PATH 加上常见的用户级安装位置 */
+export function searchDirs(env: NodeJS.ProcessEnv) {
   const home = os.homedir()
   const raw = env.PATH ?? env.Path ?? ''
   const extra =

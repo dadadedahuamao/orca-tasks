@@ -8,6 +8,7 @@ import { Bridge } from './bridge.ts'
 import { BOARD, Center, placeBoard } from './center.ts'
 import { chatApi } from './chat.ts'
 import { orcaCli } from './cli.ts'
+import { codexApi } from './codex.ts'
 import type { ImagePart } from './images.ts'
 import { withModels } from './models.ts'
 import { RemoteDiscovery } from './remote.ts'
@@ -55,6 +56,7 @@ export default async function activate(orca: OrcaWorkerApi) {
     log,
     post,
     chat: chatApi(orcaCli),
+    codex: codexApi(),
     remote,
     detect: async () => withModels(await detectAgents(() => orcaCli(['agent', 'installed'])), (id) => orcaCli(['agent', 'models', '--agent', id])),
     hides: center.owns

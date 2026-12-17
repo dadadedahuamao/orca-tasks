@@ -1,6 +1,7 @@
 import os from 'node:os'
 import path from 'node:path'
 import type { ChatApi } from '../src/worker/chat.ts'
+import type { CodexApi } from '../src/worker/codex.ts'
 import { Service, type StatusEvent, type ToolEvent } from '../src/worker/service.ts'
 import { Store, type KV } from '../src/worker/store.ts'
 import type { TaskInput } from '../src/shared/types.ts'
@@ -26,7 +27,7 @@ export function memory(data = new Map<string, unknown>()): KV & { data: Map<stri
 }
 export const wait = (ms = 15) => new Promise((r) => setTimeout(r, ms))
 
-export async function setup(opt: { kv?: ReturnType<typeof memory>; now?: number; chat?: ChatApi; imageRoot?: string } = {}) {
+export async function setup(opt: { kv?: ReturnType<typeof memory>; now?: number; chat?: ChatApi; codex?: CodexApi; imageRoot?: string } = {}) {
   const kv = opt.kv ?? memory()
   const clock = { t: opt.now ?? new Date(2026, 0, 14, 10).getTime() }
   const calls: [string, any][] = []
@@ -102,6 +103,7 @@ export async function setup(opt: { kv?: ReturnType<typeof memory>; now?: number;
   const s = new Service({
     host, store, git, pace: 0.005, now: () => clock.t,
     chat: opt.chat,
+    codex: opt.codex,
     post: (e, p) => posts.push([e, p]),
     imageRoot: opt.imageRoot ?? path.join(os.tmpdir(), 'task-images-none'),
     detect: async () => [{ id: 'claude', name: 'Claude Code', installed: true }]

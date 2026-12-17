@@ -57,6 +57,8 @@ export interface Run {
   seen?: number
   /** 已经要求停止，这个时间之前的工作信号不算重新开始 */
   halt?: number
+  /** 尚未完成的 Codex 会话归档（true）或取消归档（false），会话被占用时由后台重试 */
+  archiving?: { to: boolean; since: number }
 }
 
 export interface Task {

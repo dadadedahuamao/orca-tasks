@@ -208,6 +208,7 @@ orca plugin install .
 | 配置项 | 默认值 | 说明 |
 | --- | --- | --- |
 | 自动归档周期 (`autoArchiveDays`) | `完成 7 天后` | 在归档抽屉「设置」中切换：完成 `3 天` / `7 天` / `30 天` 后自动归档，或 `从不自动归档`（`0`） |
+| 同步归档会话 (`archiveChatWithTask`) | `开启` | 归档或恢复任务时同步处理对应会话：终端会话随之关闭或重新打开；本机 Codex 会话通过 `codex archive` / `codex unarchive` 归档或取消归档，会话仍在 Orca 中打开时由后台自动重试，关闭聊天标签页或空闲约半小时后完成。Claude Code 等其他 Agent 的聊天会话及远程环境的会话暂不支持 |
 
 ### 快捷键一览
 
@@ -241,7 +242,7 @@ orca plugin install .
 
 | 名称 / 路径 | 说明 |
 | --- | --- |
-| `CODEX_HOME`（可选） | 定位本机 Codex 配置文件 `$CODEX_HOME/config.toml`（默认 `~/.codex/config.toml`），用于检查默认模型是否在可用列表内 |
+| `CODEX_HOME`（可选） | 定位本机 Codex 配置文件 `$CODEX_HOME/config.toml`（默认 `~/.codex/config.toml`），用于检查默认模型是否在可用列表内；同步归档会话时也在该目录及 Orca 各账号的 Codex 主目录中查找会话 |
 | Orca 插件存储 (`storage:own`) | 仅存本机，按 `meta`、`task:<id>` 与 150KB 归档分块 `arc:<n>` 组织；检测到更高版本数据时自动进入只读保护模式 |
 | `~/.orca/任务中心/任务看板` | 承载看板自定义编辑器标签页的默认隐藏文件夹与占位文件 |
 | `~/.orca/task-images/<scope>/` | 任务描述与验收标准图片原图及 240px WebP 缩略图存储目录（按存储 scope 隔离，支持自动清理） |

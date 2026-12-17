@@ -8,6 +8,7 @@ import { addActivity, describe, editedFiles, kindOf, permissionText, pushFeed, q
 import { agentName, detectAgents, pickAgentForWorkspace, RESUMABLE } from './agents.ts'
 import { chatActivity, type ChatApi, NoChat, normalizeOrcaSessionId, type RemoteAgentState, type Started, toMessages, turnOf } from './chat.ts'
 import { samePath, sameRemotePath } from './center.ts'
+import { type CodexApi, NoCodex } from './codex.ts'
 import * as gitApi from './git.ts'
 import { Images } from './images.ts'
 import { withModelArg } from './models.ts'
@@ -30,6 +31,8 @@ export interface Deps {
   detect?: () => Promise<Agent[]>
   /** 聊天会话。没有时全部在终端里执行 */
   chat?: ChatApi
+  /** 本机 Codex 会话归档。没有时 Codex 会话不随任务归档 */
+  codex?: CodexApi
   /** 远程运行环境发现与缓存。没有时仅管理本机项目 */
   remote?: RemoteDiscovery
   /** 看板自己占用的工作区，不作为任务目标 */
@@ -71,6 +74,10 @@ const UNDO_FOR = 30e3
 const ORPHAN_FOR = 10e3
 /** 发出停止要求后，Agent 收尾的时间 */
 const HALT_WAIT = 90e3
+/** Orca 会在聊天空闲约半小时后释放会话，第一小时内每分钟重试归档，之后放慢，七天后放弃 */
+const ARCHIVE_RETRY = 60e3
+const ARCHIVE_RETRY_SLOW = 30 * 60e3
+const ARCHIVE_GIVE_UP = 7 * DAY
 const isLocal = (hostId: unknown) => !hostId || hostId === 'local'
 const textOf = (e: unknown) => String((e as Error)?.message ?? e)
 const cut = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
@@ -107,6 +114,10 @@ export class Service {
   private reading = new Map<string, NodeJS.Timeout>()
   private edits = new WeakMap<Run, Set<string>>()
   private undos = new Map<string, { at: number; before: Task }>()
+  /** Codex 会话归档依次执行，避免归档和撤销交错 */
+  private codexJobs: Promise<void> = Promise.resolve()
+  /** 下次重试 Codex 会话归档的时间，排队或执行中为无穷大 */
+  private codexRetryAt = new Map<string, number>()
   private bar = ''
   private ticking = false
   private metaJson = ''
@@ -886,6 +897,11 @@ export class Service {
       }
     return this.exclusive(id, async () => {
       if (!r.sessionId || !RESUMABLE.has(t.agent)) throw new UserError('终端已经关闭')
+      // 会话已随任务归档时要先取消归档才能打开
+      if (t.archivedAt && this.usesCodex(t)) {
+        r.archiving = undefined
+        await this.d.codex!.setArchived(r.sessionId, false).catch((e) => this.log(`打开任务 ${code(t)} 前取消归档 Codex 会话失败：${textOf(e)}`))
+      }
       const res = await this.call('agent.resume', { workspaceId: r.workspaceId, agent: t.agent, sessionId: r.sessionId }).catch((e) => {
         throw new UserError('恢复会话失败：' + textOf(e))
       })
@@ -995,6 +1011,7 @@ export class Service {
     if (!r) return
     if (r.chat) {
       const fn = archived ? this.d.chat?.archive : this.d.chat?.unarchive
+      if (!fn && this.usesCodex(t)) return this.syncCodexArchive(t, archived)
       if (!fn) {
         this.log(`${archived ? '归档' : '恢复'}任务 ${code(t)} 时跳过同步${archived ? '归档' : '取消归档'}聊天会话：Orca 宿主暂未开放对应接口`)
         return
@@ -1008,7 +1025,7 @@ export class Service {
       return
     }
     if (archived) {
-      if (!r.terminalId) return
+      if (!r.terminalId) return this.usesCodex(t) ? this.syncCodexArchive(t, true) : undefined
       const tid = r.terminalId
       this.open.delete(tid)
       r.terminalId = undefined
@@ -1019,7 +1036,14 @@ export class Service {
       } catch (e) {
         this.log(`随任务 ${code(t)} 归档关闭终端失败：${textOf(e)}`)
       }
+      // 终端关闭后 Codex 才会释放会话。等待期间任务可能已被恢复，此时不再归档
+      if (this.usesCodex(t) && t.archivedAt && this.store.tasks.get(t.id) === t) await this.syncCodexArchive(t, true)
       return
+    }
+    // 已归档的 Codex 会话不能恢复，需要先取消归档
+    if (this.usesCodex(t)) {
+      await this.syncCodexArchive(t, false)
+      if (t.archivedAt || t.run !== r || this.store.tasks.get(t.id) !== t) return
     }
     if (!r.sessionId || r.terminalId || r.envId || !RESUMABLE.has(t.agent)) return
     try {
@@ -1032,6 +1056,66 @@ export class Service {
     } catch (e) {
       this.log(`随任务 ${code(t)} 恢复重新打开会话失败：${textOf(e)}`)
     }
+  }
+  /** 判断任务的会话是否由本机 Codex 保存，远程环境的会话无法在本机归档 */
+  private usesCodex(t: Task) {
+    return !!this.d.codex && t.agent === 'codex' && !!t.run && !t.run.envId
+  }
+  /** 记下要归档或取消归档的 Codex 会话并立即尝试一次，待办随任务保存，重启后继续 */
+  private async syncCodexArchive(t: Task, archived: boolean) {
+    const r = t.run!
+    if (!r.sessionId) {
+      this.log(`${archived ? '归档' : '恢复'}任务 ${code(t)} 时跳过同步 Codex 会话：没有记录到 Codex 会话编号`)
+      return
+    }
+    r.archiving = { to: archived, since: this.now() }
+    this.store.put(t)
+    await this.queueCodexArchive(t.id, true)
+  }
+  /** 将任务的 Codex 会话归档待办排入队列，first 表示首次尝试，失败时记录原因 */
+  private queueCodexArchive(id: string, first = false) {
+    this.codexRetryAt.set(id, Infinity)
+    this.codexJobs = this.codexJobs.then(() => this.applyCodexArchive(id, first)).catch((e) => this.log('同步 Codex 会话归档异常：' + textOf(e)))
+    return this.codexJobs
+  }
+  /** 执行任务当前的 Codex 会话归档待办，失败时保留待办等待重试，完成或放弃后清除 */
+  private async applyCodexArchive(id: string, first: boolean) {
+    const t = this.store.tasks.get(id)
+    const r = t?.run
+    const want = r?.archiving
+    if (!t || !r?.sessionId || !want) return void this.codexRetryAt.delete(id)
+    const what = `任务 ${code(t)} 的 Codex 会话 ${r.sessionId}`
+    const verb = want.to ? '归档' : '取消归档'
+    let note: string
+    if (!this.store.settings.archiveChatWithTask) note = `「同步归档会话」已关闭，不再${verb}${what}`
+    else if (want.to && [...this.store.tasks.values()].some((o) => o.id !== id && !o.archivedAt && o.run?.sessionId === r.sessionId))
+      note = `${what}仍被其他未归档任务使用，暂不归档`
+    else
+      try {
+        const result = await this.d.codex!.setArchived(r.sessionId, want.to)
+        note = result === 'missing' ? `本机没有找到${what}，跳过${verb}` : result === 'already' ? `${what}已经是${want.to ? '归档' : '未归档'}状态` : `已同步${verb}${what}`
+      } catch (e) {
+        const waited = this.now() - want.since
+        if (!(e instanceof NoCodex) && waited < ARCHIVE_GIVE_UP) {
+          if (first) this.log(`${what}暂时无法${verb}，可能仍在 Orca 中打开，稍后自动重试：${textOf(e)}`)
+          this.codexRetryAt.set(id, this.now() + (waited < 36e5 ? ARCHIVE_RETRY : ARCHIVE_RETRY_SLOW))
+          return
+        }
+        note = `${verb}${what}失败：${textOf(e)}`
+      }
+    this.log(note)
+    // 执行期间可能已经撤销或再次归档，只清除本次处理的待办
+    const cur = this.store.tasks.get(id)
+    if (cur?.run?.archiving !== want) return
+    cur.run.archiving = undefined
+    this.codexRetryAt.delete(id)
+    this.store.put(cur)
+  }
+  /** 重试到期的 Codex 会话归档待办，包括重启前遗留的 */
+  private retryCodexArchive() {
+    if (!this.d.codex || this.store.readOnly) return
+    for (const t of this.store.tasks.values())
+      if (t.run?.archiving && (this.codexRetryAt.get(t.id) ?? 0) <= this.now()) void this.queueCodexArchive(t.id)
   }
   /** 提取单个任务关联的本地与远程会话引用列表 */
   private sessionRefsOf(t: Task): { kind: 'chat' | 'terminal'; id: string; envId?: string; key: string; taskCode: string }[] {
@@ -1054,6 +1138,7 @@ export class Service {
     this.reading.delete(id)
     this.missing.delete(id)
     this.grace.delete(id)
+    this.codexRetryAt.delete(id)
     this.worked.delete(id)
     this.readAt.delete(id)
     for (const [token, entry] of this.undos) {
@@ -1499,6 +1584,7 @@ export class Service {
       for (const t of this.tracked())
         if (t.run!.chat && t.status === 'running' && this.now() - (this.readAt.get(t.id) ?? 0) > 1e4) await this.readChat(t)
       this.store.retry()
+      this.retryCodexArchive()
     } catch (e) {
       this.log('对账失败：' + textOf(e))
     } finally {
