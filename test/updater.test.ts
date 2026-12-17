@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import http from 'node:http'
+import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
@@ -16,7 +18,7 @@ import {
   UPDATE_RETRY_MS
 } from '../src/shared/update.ts'
 import type { KV } from '../src/worker/store.ts'
-import { parseProxyUrl, readEnvProxy, shouldBypassProxy } from '../src/worker/http.ts'
+import { createProxyAwareFetch, parseProxyUrl, readEnvProxy, shouldBypassProxy } from '../src/worker/http.ts'
 import { Updater } from '../src/worker/updater.ts'
 import { createZip, extractZip } from '../src/worker/zip.ts'
 
@@ -74,6 +76,48 @@ test('代理地址解析支持 Windows 多协议格式、环境变量与 NO_PROX
   assert.equal(envCfg?.port, 8080)
   assert.equal(shouldBypassProxy('api.internal.local', envCfg?.bypass ?? []), true)
   assert.equal(shouldBypassProxy('github.com', envCfg?.bypass ?? []), false)
+})
+
+test('HTTPS 代理请求必须复用隧道套接字且不绕过代理直连目标域名', async () => {
+  let receivedHost = ''
+  let receivedPath = ''
+  const upstream = http.createServer((req, res) => {
+    receivedHost = req.headers.host ?? ''
+    receivedPath = req.url ?? ''
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ ok: true }))
+  })
+  await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve))
+  const port = (upstream.address() as net.AddressInfo).port
+  let tunnelCalled = 0
+  try {
+    const fetchProxy = createProxyAwareFetch({
+      detectProxy: async () => ({
+        url: 'http://127.0.0.1:7890',
+        host: '127.0.0.1',
+        port: 7890,
+        bypass: [],
+        source: 'test-proxy'
+      }),
+      openTunnel: async () => {
+        tunnelCalled++
+        return await new Promise<net.Socket>((resolve, reject) => {
+          const sock = net.connect(port, '127.0.0.1', () => resolve(sock))
+          sock.once('error', reject)
+        })
+      }
+    })
+    const res = await fetchProxy('https://proxy-only.invalid/releases/latest/download/update.json', {
+      headers: { Accept: 'application/json' }
+    })
+    assert.equal(res.status, 200)
+    assert.deepEqual(await res.json(), { ok: true })
+    assert.equal(tunnelCalled, 1)
+    assert.equal(receivedHost, 'proxy-only.invalid')
+    assert.equal(receivedPath, '/releases/latest/download/update.json')
+  } finally {
+    await new Promise<void>((resolve) => upstream.close(() => resolve()))
+  }
 })
 
 test('ZIP 解压支持校验完整性并拦截路径穿越攻击', async () => {
