@@ -40,7 +40,7 @@ const stop =
   }
 const since = (ms = 0) => ago(ms, env.now())
 
-/** 渲染任务卡片底部的核心操作按钮（每张卡片最多 2 个，进行中「打开会话/终端」使用白色次按钮） */
+/** 渲染任务卡片底部的核心操作按钮（每张卡片最多 2 个，「执行任务」和进行中「打开会话/终端」使用白色次按钮） */
 function CardActions({ t, x, compact = false }: { t: TaskView; x: Actions; compact?: boolean }) {
   const busy = x.busy
   const r = t.run
@@ -63,7 +63,7 @@ function CardActions({ t, x, compact = false }: { t: TaskView; x: Actions; compa
     </button>
   )
 
-  if (t.status === 'todo') return actBtn('primary solo', 'play', '执行任务', () => x.modal({ type: 'run', id: t.id }))
+  if (t.status === 'todo') return actBtn('solo', 'play', '执行任务', () => x.modal({ type: 'run', id: t.id }))
   if (t.status === 'running') {
     return (
       <>
