@@ -2716,7 +2716,7 @@ var Bridge = class {
 };
 
 // src/worker/updater.ts
-import { execFile as execFile3 } from "node:child_process";
+import { execFile as execFile4 } from "node:child_process";
 import { createHash } from "node:crypto";
 import { access as access2, mkdir as mkdir5, readFile as readFile6, rm as rm3 } from "node:fs/promises";
 import os6 from "node:os";
@@ -2787,6 +2787,284 @@ function summarizeReleaseNotes(notes, maxLines = 4, maxChars = 220) {
   const picked = lines.slice(0, maxLines).join("\n");
   if (!picked) return "包含最新功能改进与问题修复";
   return picked.length > maxChars ? `${picked.slice(0, maxChars - 1)}…` : picked;
+}
+
+// src/worker/http.ts
+import { execFile as execFile3 } from "node:child_process";
+import http2 from "node:http";
+import https from "node:https";
+import tls from "node:tls";
+var PROXY_CACHE_TTL_MS = 3e4;
+var MAX_REDIRECTS = 5;
+var cachedSystemProxy;
+function parseProxyUrl(raw, bypass = [], source = "env") {
+  const trimmed = String(raw ?? "").trim();
+  if (!trimmed) return null;
+  let candidate = trimmed;
+  if (trimmed.includes("=") && !trimmed.includes("://")) {
+    const map = /* @__PURE__ */ new Map();
+    for (const part of trimmed.split(";")) {
+      const idx = part.indexOf("=");
+      if (idx <= 0) continue;
+      map.set(part.slice(0, idx).trim().toLowerCase(), part.slice(idx + 1).trim());
+    }
+    candidate = map.get("https") || map.get("http") || "";
+    if (!candidate) return null;
+  }
+  const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(candidate) ? candidate : `http://${candidate}`;
+  try {
+    const parsed = new URL(withScheme);
+    if (!["http:", "https:"].includes(parsed.protocol)) return null;
+    const host = parsed.hostname;
+    const port = Number(parsed.port) || (parsed.protocol === "https:" ? 443 : 80);
+    if (!host || !port) return null;
+    const auth = parsed.username || parsed.password ? `Basic ${Buffer.from(`${decodeURIComponent(parsed.username)}:${decodeURIComponent(parsed.password)}`).toString("base64")}` : void 0;
+    return { url: `${parsed.protocol}//${host}:${port}`, host, port, auth, bypass, source };
+  } catch {
+    return null;
+  }
+}
+function shouldBypassProxy(hostname, bypass) {
+  const host = hostname.toLowerCase();
+  for (const item of bypass) {
+    const rule = item.trim().toLowerCase();
+    if (!rule) continue;
+    if (rule === "*") return true;
+    if (rule === "<local>" && !host.includes(".")) return true;
+    if (rule.startsWith("*.")) {
+      const suffix = rule.slice(1);
+      if (host.endsWith(suffix) || host === suffix.slice(1)) return true;
+      continue;
+    }
+    if (rule.startsWith(".")) {
+      if (host.endsWith(rule) || host === rule.slice(1)) return true;
+      continue;
+    }
+    if (host === rule || host.endsWith(`.${rule}`)) return true;
+  }
+  return false;
+}
+function readEnvProxy(env = process.env) {
+  const raw = env.HTTPS_PROXY || env.https_proxy || env.HTTP_PROXY || env.http_proxy || env.ALL_PROXY || env.all_proxy;
+  if (!raw?.trim()) return null;
+  const noProxy = (env.NO_PROXY || env.no_proxy || "").split(/[,;]/).map((s) => s.trim()).filter(Boolean);
+  return parseProxyUrl(raw, noProxy, "env");
+}
+async function readWindowsSystemProxy() {
+  return new Promise((resolve) => {
+    execFile3(
+      "reg",
+      ["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings"],
+      { windowsHide: true, timeout: 3e3, maxBuffer: 1 << 20 },
+      (err, stdout) => {
+        if (err || !stdout) return resolve(null);
+        const enabled = /ProxyEnable\s+REG_DWORD\s+0x([0-9a-f]+)/i.exec(stdout)?.[1];
+        if (!enabled || parseInt(enabled, 16) === 0) return resolve(null);
+        const server = /ProxyServer\s+REG_SZ\s+([^\r\n]+)/i.exec(stdout)?.[1]?.trim();
+        if (!server) return resolve(null);
+        const override = /ProxyOverride\s+REG_SZ\s+([^\r\n]+)/i.exec(stdout)?.[1]?.trim() ?? "";
+        const bypass = override.split(/[;,]/).map((s) => s.trim()).filter(Boolean);
+        resolve(parseProxyUrl(server, bypass, "windows-system"));
+      }
+    );
+  });
+}
+async function readMacSystemProxy() {
+  return new Promise((resolve) => {
+    execFile3("scutil", ["--proxy"], { timeout: 3e3, maxBuffer: 1 << 20 }, (err, stdout) => {
+      if (err || !stdout) return resolve(null);
+      const enabled = /HTTPSEnable\s*:\s*1/.test(stdout);
+      if (!enabled) return resolve(null);
+      const host = /HTTPSProxy\s*:\s*(\S+)/.exec(stdout)?.[1];
+      const port = /HTTPSPort\s*:\s*(\d+)/.exec(stdout)?.[1];
+      if (!host || !port) return resolve(null);
+      resolve(parseProxyUrl(`http://${host}:${port}`, [], "macos-system"));
+    });
+  });
+}
+async function detectProxy(targetHostname) {
+  const fromEnv = readEnvProxy();
+  if (fromEnv) return shouldBypassProxy(targetHostname, fromEnv.bypass) ? null : fromEnv;
+  const now = Date.now();
+  if (!cachedSystemProxy || now - cachedSystemProxy.at > PROXY_CACHE_TTL_MS) {
+    let found = null;
+    if (process.platform === "win32") found = await readWindowsSystemProxy();
+    else if (process.platform === "darwin") found = await readMacSystemProxy();
+    cachedSystemProxy = { at: now, value: found };
+  }
+  const sys = cachedSystemProxy.value;
+  if (!sys) return null;
+  return shouldBypassProxy(targetHostname, sys.bypass) ? null : sys;
+}
+function buildResponse(status, headers, body, finalUrl) {
+  const h = new Headers();
+  for (const [k, v] of Object.entries(headers)) {
+    if (v === void 0) continue;
+    if (Array.isArray(v)) {
+      for (const item of v) h.append(k, item);
+    } else {
+      h.set(k, v);
+    }
+  }
+  const hasBody = status !== 204 && status !== 304 && status !== 205;
+  const res = new Response(hasBody ? new Uint8Array(body) : null, { status, headers: h });
+  Object.defineProperty(res, "url", { value: finalUrl, configurable: true });
+  return res;
+}
+function openProxyTunnel(proxy, targetHost, targetPort, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(Object.assign(new Error("请求已取消"), { name: "AbortError" }));
+    const headers = { Host: `${targetHost}:${targetPort}` };
+    if (proxy.auth) headers["Proxy-Authorization"] = proxy.auth;
+    const req = http2.request({
+      host: proxy.host,
+      port: proxy.port,
+      method: "CONNECT",
+      path: `${targetHost}:${targetPort}`,
+      headers
+    });
+    const onAbort = () => {
+      req.destroy();
+      reject(Object.assign(new Error("连接代理超时"), { name: "AbortError" }));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    req.on("connect", (res, socket) => {
+      signal?.removeEventListener("abort", onAbort);
+      if (res.statusCode !== 200) {
+        socket.destroy();
+        return reject(new Error(`代理隧道建立失败（HTTP ${res.statusCode}）`));
+      }
+      const tlsSocket = tls.connect({ socket, servername: targetHost });
+      tlsSocket.once("error", (err) => reject(err));
+      tlsSocket.once("secureConnect", () => resolve(tlsSocket));
+    });
+    req.on("error", (err) => {
+      signal?.removeEventListener("abort", onAbort);
+      reject(err);
+    });
+    req.end();
+  });
+}
+async function sendOnce(target, headers, proxy, signal) {
+  const isHttps = target.protocol === "https:";
+  const port = Number(target.port) || (isHttps ? 443 : 80);
+  if (proxy && isHttps) {
+    const tlsSocket = await openProxyTunnel(proxy, target.hostname, port, signal);
+    return new Promise((resolve, reject) => {
+      const req = https.request(
+        {
+          hostname: target.hostname,
+          port,
+          path: target.pathname + target.search,
+          method: "GET",
+          headers: { ...headers, Connection: "close" },
+          createConnection: () => tlsSocket,
+          agent: false
+        },
+        (res) => {
+          const chunks = [];
+          res.on("data", (c) => chunks.push(c));
+          res.on("end", () => {
+            tlsSocket.destroy();
+            resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks) });
+          });
+          res.on("error", (err) => {
+            tlsSocket.destroy();
+            reject(err);
+          });
+        }
+      );
+      const onAbort = () => {
+        req.destroy();
+        tlsSocket.destroy();
+        reject(Object.assign(new Error("请求超时"), { name: "AbortError" }));
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      req.on("error", (err) => {
+        signal?.removeEventListener("abort", onAbort);
+        reject(err);
+      });
+      req.on("close", () => signal?.removeEventListener("abort", onAbort));
+      req.end();
+    });
+  }
+  return new Promise((resolve, reject) => {
+    const client = isHttps ? https : http2;
+    const reqOpts = proxy ? {
+      host: proxy.host,
+      port: proxy.port,
+      path: target.toString(),
+      method: "GET",
+      headers: { ...headers, Host: target.host, ...proxy.auth ? { "Proxy-Authorization": proxy.auth } : {} }
+    } : {
+      hostname: target.hostname,
+      port,
+      path: target.pathname + target.search,
+      method: "GET",
+      headers: { ...headers, Connection: "close" }
+    };
+    const req = client.request(reqOpts, (res) => {
+      const chunks = [];
+      res.on("data", (c) => chunks.push(c));
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks) }));
+      res.on("error", reject);
+    });
+    const onAbort = () => {
+      req.destroy();
+      reject(Object.assign(new Error("请求超时"), { name: "AbortError" }));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    req.on("error", (err) => {
+      signal?.removeEventListener("abort", onAbort);
+      reject(err);
+    });
+    req.on("close", () => signal?.removeEventListener("abort", onAbort));
+    req.end();
+  });
+}
+function createProxyAwareFetch(log) {
+  return (async (input, init) => {
+    const initialUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const signal = init?.signal ?? void 0;
+    const baseHeaders = {};
+    if (init?.headers) {
+      const h = new Headers(init.headers);
+      h.forEach((v, k) => {
+        baseHeaders[k] = v;
+      });
+    }
+    let currentUrl = new URL(initialUrl);
+    let currentHeaders = { ...baseHeaders };
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+      const proxy = await detectProxy(currentUrl.hostname);
+      let raw;
+      try {
+        raw = await sendOnce(currentUrl, currentHeaders, proxy, signal);
+      } catch (err) {
+        if (proxy && err?.name !== "AbortError") {
+          log?.(`通过代理（${proxy.source}: ${proxy.url}）请求 ${currentUrl.hostname} 失败（${err.message}），尝试直连回退`);
+          raw = await sendOnce(currentUrl, currentHeaders, null, signal);
+        } else {
+          throw err;
+        }
+      }
+      if ([301, 302, 303, 307, 308].includes(raw.status) && raw.headers.location) {
+        if (hop === MAX_REDIRECTS) throw new Error("重定向次数过多");
+        const nextUrl = new URL(raw.headers.location, currentUrl);
+        if (nextUrl.origin !== currentUrl.origin) {
+          const filtered = {};
+          for (const [k, v] of Object.entries(currentHeaders)) {
+            if (!["if-none-match", "if-modified-since", "authorization"].includes(k.toLowerCase())) filtered[k] = v;
+          }
+          currentHeaders = filtered;
+        }
+        currentUrl = nextUrl;
+        continue;
+      }
+      return buildResponse(raw.status, raw.headers, raw.body, currentUrl.toString());
+    }
+    throw new Error("请求未返回有效响应");
+  });
 }
 
 // src/worker/zip.ts
@@ -2890,7 +3168,7 @@ var REQUIRED_FILES = ["orca-plugin.json", "dist/worker.mjs", "dist/editor/index.
 async function defaultCheckDirtyRepo(dir) {
   if (!dir) return false;
   return new Promise((resolve) => {
-    execFile3(
+    execFile4(
       "git",
       ["--no-optional-locks", "status", "--porcelain"],
       { cwd: dir, windowsHide: true, timeout: 5e3, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } },
@@ -2909,16 +3187,21 @@ async function exists(file) {
     return false;
   }
 }
+function describeErrorDetail(err) {
+  const e = err;
+  const parts = [e?.code, e?.message, e?.cause?.code, e?.cause?.message].filter((v) => typeof v === "string" && v.trim().length > 0);
+  return [...new Set(parts)].join(" | ") || String(err);
+}
 function classifyError(err, fallbackTitle) {
   const e = err;
-  const msg = String(e?.message ?? err ?? "").trim();
+  const msg = describeErrorDetail(err);
   if (e?.name === "AbortError" || /timeout|timed out|ETIMEDOUT/i.test(msg)) {
     return { title: "连接 GitHub 超时", message: "请检查网络或代理设置后重试。" };
   }
-  if (/ENOTFOUND|ECONNREFUSED|ECONNRESET|fetch failed|network/i.test(msg)) {
+  if (/ENOTFOUND|ECONNREFUSED|ECONNRESET|EHOSTUNREACH|EAI_AGAIN|fetch failed|network|socket hang up/i.test(msg)) {
     return { title: "无法连接 GitHub", message: "当前网络无法访问 GitHub Releases，请检查网络或代理后重试。" };
   }
-  return { title: fallbackTitle, message: msg || "请稍后重试。" };
+  return { title: fallbackTitle, message: String(e?.message ?? err ?? "").trim() || "请稍后重试。" };
 }
 function extractApprovalCommand(err, releaseDir, pluginKey) {
   const e = err;
@@ -2949,7 +3232,7 @@ var Updater = class {
   constructor(deps) {
     this.deps = deps;
     this.now = deps.now ?? Date.now;
-    this.fetchImpl = deps.fetchImpl ?? globalThis.fetch.bind(globalThis);
+    this.fetchImpl = deps.fetchImpl ?? createProxyAwareFetch(deps.log);
     this.updatesDir = deps.updatesDir ?? path9.join(os6.homedir(), ".orca", "task-center-updates");
     this.checkDirtyRepo = deps.checkDirtyRepo ?? defaultCheckDirtyRepo;
     this.state = {
@@ -3079,7 +3362,7 @@ var Updater = class {
     } catch (err) {
       await this.persistCache();
       const classified = classifyError(err, "检查更新失败");
-      this.deps.log(`检查插件更新失败（${silent ? "静默跳过" : "展示错误"}）：${classified.title} - ${classified.message}`);
+      this.deps.log(`检查插件更新失败（${silent ? "静默跳过" : "展示错误"}）：${classified.title} - ${describeErrorDetail(err)}`);
       if (silent) {
         this.setState({
           phase: prevAvailable && prevLatest ? "available" : prevPhase === "checking" ? "idle" : prevPhase,
@@ -3448,7 +3731,7 @@ async function activate(orca) {
     hides: center.owns
   });
   const updater = new Updater({
-    currentVersion: true ? "1.1.0" : "1.1.0",
+    currentVersion: true ? "1.1.1" : "1.1.0",
     repo: UPDATE_REPO,
     kv,
     cli: orcaCli,
