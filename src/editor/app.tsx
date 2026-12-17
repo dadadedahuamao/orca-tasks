@@ -303,13 +303,13 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
       setModal((m) => m?.type === 'prompt' ? null : m)
       say(result.terminalId ? 'Orca 已在终端启动建单，请到项目中查看' : '已创建建单会话，请在会话中查看结果')
     })
-  const change = (name: string, t: TaskView, text: string) =>
+  const change = (name: string, t: TaskView, text: string | ((next: TaskView) => string)) =>
     act(async () => {
       const r: { task: TaskView; undo?: string } = await api.request(name, { id: t.id })
       put(r.task)
       setPop(null)
       openModal(null)
-      say(text, r.undo)
+      say(typeof text === 'function' ? text(r.task) : text, r.undo)
     })
   const x: Actions = {
     busy,
@@ -385,8 +385,14 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
         }
       }),
     sure: (type, t) => {
-      if (type === 'move') return void change('task.archive', t, '已移入归档')
-      if (type === 'restore') return void change('task.restore', t, '已恢复到看板')
+      if (type === 'move')
+        return void change('task.archive', t, (next) =>
+          next.run?.archiving?.to ? '已移入归档，Codex 会话正被占用，释放后自动归档' : '已移入归档'
+        )
+      if (type === 'restore')
+        return void change('task.restore', t, (next) =>
+          next.run?.archiving?.to === false ? '已恢复到看板，Codex 会话正被占用，释放后自动取消归档' : '已恢复到看板'
+        )
       void act(async () => {
         put(await api.request('task.stop', { id: t.id }))
         openModal(null)

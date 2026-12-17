@@ -77,7 +77,10 @@ export default async function activate(orca: OrcaWorkerApi) {
     .init()
     .catch((e) => log('添加任务中心失败：' + (e as Error).message))
     .then(() => s.init())
-    .then(() => updater.init())
+    .then(() => {
+      s.retryCodexArchive(true)
+      return updater.init()
+    })
   ready.catch((e) => log('启动失败：' + (e as Error).message))
   const on = (name: string, fn: (input: never) => unknown) =>
     orca.panels.handle(name, async (input) => {
@@ -106,11 +109,20 @@ export default async function activate(orca: OrcaWorkerApi) {
   on('task.focus', (v: Id) => s.focus(v.id))
   on('task.accept', (v: Id) => s.accept(v.id))
   on('task.reopen', (v: Id) => s.reopen(v.id))
-  on('task.archive', (v: Id) => s.archive(v.id))
-  on('task.restore', (v: Id) => s.restore(v.id))
+  on('task.archive', async (v: Id) => {
+    const res = s.archive(v.id)
+    return { ...res, task: await s.waitArchiveSync(v.id) }
+  })
+  on('task.restore', async (v: Id) => {
+    s.restore(v.id)
+    return { task: await s.waitArchiveSync(v.id) }
+  })
   on('task.delete', (v: Id) => s.delete(v.id))
   on('task.deleteMany', (v: { ids: string[] }) => s.deleteMany(v.ids))
-  on('task.undo', (v: { token: string }) => s.undo(v.token))
+  on('task.undo', async (v: { token: string }) => {
+    const res = s.undo(v.token)
+    return { task: await s.waitArchiveSync(res.task.id) }
+  })
   on('settings.save', (v: { autoArchiveDays?: number; archiveChatWithTask?: boolean; taskDefaults?: import('../shared/types.ts').TaskDefaults | null }) => s.saveSettings(v))
   on('image.put', (v: ImagePart) => s.images.put(v))
   on('image.thumb', (v: Id) => s.images.thumb(v.id))

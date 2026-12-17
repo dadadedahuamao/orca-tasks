@@ -111,6 +111,8 @@ export interface TaskView extends Omit<Task, 'run'> {
     follow?: 'archive' | 'close' | 'none'
     /** 关联会话唯一标识列表，用于删除确认弹窗区分独占与共享会话 */
     sessionKeys?: string[]
+    /** 尚未完成的本机 Codex 会话归档或取消归档状态，供界面如实提示 */
+    archiving?: Run['archiving']
   }
 }
 

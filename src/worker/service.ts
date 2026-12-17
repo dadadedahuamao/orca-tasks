@@ -74,10 +74,12 @@ const UNDO_FOR = 30e3
 const ORPHAN_FOR = 10e3
 /** 发出停止要求后，Agent 收尾的时间 */
 const HALT_WAIT = 90e3
-/** Orca 会在聊天空闲约半小时后释放会话，第一小时内每分钟重试归档，之后放慢，七天后放弃 */
-const ARCHIVE_RETRY = 60e3
+/** 会话占用期间第一小时内每 5 秒快速重试归档以抢占释放窗口，之后放慢，七天后放弃 */
+const ARCHIVE_RETRY = 5e3
 const ARCHIVE_RETRY_SLOW = 30 * 60e3
 const ARCHIVE_GIVE_UP = 7 * DAY
+/** 归档或恢复操作返回界面前等待首次会话同步结果的最长毫秒数 */
+const ARCHIVE_SYNC_WAIT = 1500
 const isLocal = (hostId: unknown) => !hostId || hostId === 'local'
 const textOf = (e: unknown) => String((e as Error)?.message ?? e)
 const cut = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
@@ -241,7 +243,8 @@ export class Service {
         hasSession: !!r.chat || !!r.sessionId && RESUMABLE.has(t.agent),
         hasTerminal: !!r.terminalId,
         ...(follow ? { follow } : {}),
-        ...(sessionKeys.length ? { sessionKeys } : {})
+        ...(sessionKeys.length ? { sessionKeys } : {}),
+        ...(r.archiving ? { archiving: r.archiving } : {})
       }
     }
   }
@@ -939,15 +942,19 @@ export class Service {
     this.undos.set(token, { at: this.now(), before })
     return { task: this.view(t), undo: token }
   }
-  /** 撤销最近一次可撤销的任务状态变更，若撤销的是归档则按配置同步恢复会话 */
+  /** 撤销最近一次可撤销的任务状态变更，若撤销的是归档则按配置抵消待办或同步恢复会话 */
   undo(token: string) {
     const u = this.undos.get(token)
     this.undos.delete(token)
     if (!u || this.now() - u.at > UNDO_FOR) throw new UserError('已经超过可撤销的时间')
     const cur = this.store.tasks.get(u.before.id)
+    const pendingArchive = cur?.run?.archiving
     const unarchiving = !!cur?.archivedAt && !u.before.archivedAt
     if (unarchiving && this.store.settings.archiveChatWithTask && u.before.run && !u.before.run.chat && cur?.run && !cur.run.terminalId) {
       u.before.run.terminalId = undefined
+    }
+    if (unarchiving && u.before.run && pendingArchive?.to === true && this.codexRetryAt.get(u.before.id) !== Infinity) {
+      u.before.run.archiving = pendingArchive
     }
     const restored = this.add(u.before)
     if (unarchiving) {
@@ -1072,16 +1079,36 @@ export class Service {
   private usesCodex(t: Task) {
     return !!this.d.codex && t.agent === 'codex' && !!t.run && !t.run.envId
   }
-  /** 记下要归档或取消归档的 Codex 会话并立即尝试一次，待办随任务保存，重启后继续 */
+  /** 记下要归档或取消归档的 Codex 会话并立即尝试一次，反向待办未执行时直接抵消 */
   private async syncCodexArchive(t: Task, archived: boolean) {
     const r = t.run!
     if (!r.sessionId) {
       this.log(`${archived ? '归档' : '恢复'}任务 ${code(t)} 时跳过同步 Codex 会话：没有记录到 Codex 会话编号`)
       return
     }
+    if (r.archiving && r.archiving.to !== archived && this.codexRetryAt.get(t.id) !== Infinity) {
+      r.archiving = undefined
+      this.codexRetryAt.delete(t.id)
+      this.store.put(t)
+      this.d.post('task', this.view(t))
+      this.log(`已抵消任务 ${code(t)} 尚未执行的 Codex 会话${archived ? '取消归档' : '归档'}待办`)
+      return
+    }
     r.archiving = { to: archived, since: this.now() }
     this.store.put(t)
+    this.d.post('task', this.view(t))
     await this.queueCodexArchive(t.id, true)
+  }
+  /** 等待当前首次 Codex 会话归档同步尝试完成或到达短超时，返回任务最新摘要视图 */
+  async waitArchiveSync(id: string, timeoutMs = ARCHIVE_SYNC_WAIT): Promise<TaskView> {
+    await Promise.race([
+      this.codexJobs.catch(() => {}),
+      new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, Math.max(10, timeoutMs * this.pace))
+        timer.unref?.()
+      })
+    ])
+    return this.view(this.need(id))
   }
   /** 将任务的 Codex 会话归档待办排入队列，first 表示首次尝试，失败时记录原因 */
   private queueCodexArchive(id: string, first = false) {
@@ -1089,7 +1116,7 @@ export class Service {
     this.codexJobs = this.codexJobs.then(() => this.applyCodexArchive(id, first)).catch((e) => this.log('同步 Codex 会话归档异常：' + textOf(e)))
     return this.codexJobs
   }
-  /** 执行任务当前的 Codex 会话归档待办，失败时保留待办等待重试，完成或放弃后清除 */
+  /** 执行任务当前的 Codex 会话归档待办，失败时保留待办等待重试，完成或放弃后清除并推送最新状态 */
   private async applyCodexArchive(id: string, first: boolean) {
     const t = this.store.tasks.get(id)
     const r = t?.run
@@ -1121,12 +1148,18 @@ export class Service {
     cur.run.archiving = undefined
     this.codexRetryAt.delete(id)
     this.store.put(cur)
+    this.d.post('task', this.view(cur))
   }
-  /** 重试到期的 Codex 会话归档待办，包括重启前遗留的 */
-  private retryCodexArchive() {
+  /** 重试到期的 Codex 会话归档待办，force 为真时忽略冷却时间立即抢占重试 */
+  retryCodexArchive(force = false) {
     if (!this.d.codex || this.store.readOnly) return
-    for (const t of this.store.tasks.values())
-      if (t.run?.archiving && (this.codexRetryAt.get(t.id) ?? 0) <= this.now()) void this.queueCodexArchive(t.id)
+    const now = this.now()
+    for (const t of this.store.tasks.values()) {
+      if (!t.run?.archiving) continue
+      const retryAt = this.codexRetryAt.get(t.id) ?? 0
+      if (retryAt === Infinity) continue
+      if (force || retryAt <= now) void this.queueCodexArchive(t.id)
+    }
   }
   /** 提取单个任务关联的本地与远程会话引用列表 */
   private sessionRefsOf(t: Task): { kind: 'chat' | 'terminal'; id: string; envId?: string; key: string; taskCode: string }[] {

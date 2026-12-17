@@ -258,3 +258,31 @@ test('归档提示按会话实际支持情况显示', async () => {
   const { task } = await x.s.save(x.input())
   assert.ok(!/会话|终端/.test(text(task.id)))
 })
+
+test('会话被占用时归档实时透出待归档视图，恢复直接抵消未执行待办，释放后支持强制抢占', async () => {
+  const { box, codex } = fake()
+  box.error = new Error('thread already has an active writer')
+  const x = await setup({ chat: chatOf(), codex })
+  const id = await finished(x)
+
+  x.s.archive(id)
+  const archivedView = await x.s.waitArchiveSync(id)
+  assert.equal(archivedView.run?.archiving?.to, true)
+  assert.equal(box.ops.length, 1)
+
+  // 会话尚未归档成功时点恢复，应直接抵消待办而不发起取消归档
+  x.s.restore(id)
+  const restoredView = await x.s.waitArchiveSync(id)
+  assert.equal(restoredView.run?.archiving, undefined)
+  assert.equal(box.ops.length, 1)
+
+  // 再次归档并在锁释放后强制立即抢占重试
+  x.s.archive(id)
+  await x.s.waitArchiveSync(id)
+  assert.equal(x.task(id).run?.archiving?.to, true)
+  box.error = undefined
+  x.s.retryCodexArchive(true)
+  await wait()
+  assert.equal(x.task(id).run?.archiving, undefined)
+  assert.deepEqual(box.ops, [[A, true], [A, true], [A, true]])
+})
