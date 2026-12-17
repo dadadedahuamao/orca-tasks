@@ -37,11 +37,13 @@ const TOOLS = [
         description: { type: 'string', description: '一句话写清范围、交付物和必要约束，不提前写分析或方案' },
         project: { type: 'string', description: '项目名称或完整目录路径；未指定时传当前工作目录路径' },
         acceptance: { type: 'array', items: { type: 'string' }, description: '用户明确给出的验收标准，未提及则不填' },
-        priority: { type: 'string', enum: ['urgent', 'high', 'normal', 'low'] },
+        priority: { type: 'string', enum: ['urgent', 'high', 'normal', 'low'], description: '任务优先级，不填则使用默认设置' },
         start: { type: 'string', description: '开始日期，格式 2026-01-31' },
         due: { type: 'string', description: '截止日期，格式 2026-01-31' },
         worktree: { type: 'boolean', description: '是否在独立 Git 工作树中执行' },
-        agent: { type: 'string', description: '指定执行 Agent 编号，不填则沿用默认配置' },
+        agent: { type: 'string', description: '指定执行 Agent 编号，不填则使用默认设置' },
+        model: { type: 'string', description: '指定模型标识，不填则使用默认设置' },
+        effort: { type: 'string', description: '指定推理强度，不填则使用默认设置' },
         run: { type: 'boolean', description: '创建后是否立即启动执行' }
       }
     },

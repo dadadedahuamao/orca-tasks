@@ -1,12 +1,12 @@
 // 任务表单与对话框
 import type { ComponentChildren } from 'preact'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
-import type { Check as Criterion, TaskInput, TaskView } from '../shared/types.ts'
+import type { Check as Criterion, Priority, TaskDefaults, TaskInput, TaskView } from '../shared/types.ts'
 import { addDays, code, dayKey, md, monday, pad, range } from '../shared/util.ts'
 import type { Actions } from './app.tsx'
-import { AgentMark, AgentModelPicker, type Anchor, Check, EnvTag, Icon, Modal, Picker, Pop, Portal, Prio, PRIORITIES, ProjectPicker, rectOf, STATUS } from './base.tsx'
+import { AgentMark, AgentModelPicker, type Anchor, Check, EnvTag, Icon, Modal, type Option, Picker, Pop, Portal, Prio, PRIORITIES, ProjectPicker, rectOf, STATUS } from './base.tsx'
 import { PIC_MAX, PicButton, Pics, pasted, upload } from './images.tsx'
-import { agentLabel, agentOf, agentsOf, alignAgent, db, defaultAgent, defaultEffort, defaultModel, defaultProject, env, envNameOf, envOfProject, placeOf, projectName, wsIn, wsLabel, wsOf } from './env.ts'
+import { agentLabel, agentOf, agentsOf, alignAgent, db, defaultAgent, defaultEffort, defaultModel, defaultPriority, defaultProject, effortLabel, env, envNameOf, envOfProject, initialTaskDefaults, modelOf, placeOf, projectName, wsIn, wsLabel, wsOf } from './env.ts'
 
 /** 表单内容，line 是还没有按回车确认的验收标准 */
 export type Draft = TaskInput & { line?: Criterion }
@@ -69,12 +69,13 @@ const grow = (el: HTMLElement) => {
   el.style.height = 'auto'
   el.style.height = el.scrollHeight + 'px'
 }
+/** 按当前默认设置生成新建任务空白表单数据 */
 export const blank = (): Draft => {
   const projectId = defaultProject()
   const envId = envOfProject(projectId)
   const agent = defaultAgent(envId)
   const model = defaultModel(agent, envId)
-  return { title: '', desc: '', accept: [], projectId, workspaceId: wsIn(projectId), agent, model, effort: defaultEffort(agent, model, envId), priority: 'normal', worktree: false }
+  return { title: '', desc: '', accept: [], projectId, workspaceId: wsIn(projectId), agent, model, effort: defaultEffort(agent, model, envId), priority: defaultPriority(), worktree: false }
 }
 export const inputOf = (t: TaskView): Draft => ({
   id: t.id, title: t.title, desc: t.desc, images: t.images, accept: t.accept, projectId: t.projectId, workspaceId: t.workspaceId, agent: t.agent, model: t.model, effort: t.effort, priority: t.priority, worktree: t.worktree, start: t.start, due: t.due
@@ -701,6 +702,150 @@ export function Policy({ x }: { x: Actions }) {
         </button>
       </div>
       <p style={{ marginTop: '12px' }}>归档后从看板隐藏，任务详情和会话关联都会保留，随时可以恢复。</p>
+    </Modal>
+  )
+}
+
+/** 新建任务默认设置弹窗，配置 Orca 看板默认 Agent、模型、推理强度与优先级 */
+export function DefaultsModal({ x }: { x: Actions }) {
+  const [v, setV] = useState<{ agent: string; model?: string; effort?: string; priority: Priority }>(() => {
+    const agent = defaultAgent()
+    const model = defaultModel(agent)
+    return {
+      agent,
+      model,
+      effort: defaultEffort(agent, model),
+      priority: defaultPriority()
+    }
+  })
+
+  const curAgent = agentOf(v.agent)
+  const agentList: Option<string>[] = db.agents.map((a) => ({
+    id: a.id,
+    name: a.name,
+    mark: <AgentMark id={a.id} name={a.name} />,
+    sub: a.installed ? '' : '未安装'
+  }))
+  if (v.agent && !agentList.some((a) => a.id === v.agent)) {
+    agentList.push({ id: v.agent, name: curAgent.name, mark: <AgentMark id={curAgent.id} name={curAgent.name} />, sub: '未安装' })
+  }
+
+  const modelOptions: Option<string>[] = [
+    { id: '', name: '默认模型', sub: curAgent.badDefault ? '不可用' : undefined, disabled: !!curAgent.badDefault },
+    ...(curAgent.models ?? []).map((m) => ({ id: m.id, name: m.name }))
+  ]
+  if (v.model && !modelOptions.some((m) => m.id === v.model)) {
+    modelOptions.push({ id: v.model, name: v.model, sub: '不可用' })
+  }
+
+  const curModel = modelOf(v.agent, v.model)
+  const efforts = curModel?.efforts ?? []
+  const effortOptions: Option<string>[] = [
+    { id: '', name: '跟随模型默认', sub: curModel?.defaultEffort ? effortLabel(curModel.defaultEffort) : undefined },
+    ...efforts.map((e) => ({ id: e.value, name: effortLabel(e.value, e.label) }))
+  ]
+  const effortDisabled = !v.model || !efforts.length
+
+  /** 切换默认 Agent 时同步重置模型与推理强度 */
+  const pickAgent = (agent: string) => {
+    const next = agentOf(agent)
+    const model = next.badDefault ? next.models?.[0]?.id : undefined
+    setV((o) => ({ ...o, agent, model, effort: undefined }))
+  }
+
+  /** 切换默认模型时校验原推理强度是否仍受支持 */
+  const pickModel = (id: string) => {
+    const model = id || undefined
+    const nextModel = modelOf(v.agent, model)
+    const keepEffort = model && v.effort && nextModel?.efforts?.some((e) => e.value === v.effort) ? v.effort : undefined
+    setV((o) => ({ ...o, model, effort: keepEffort }))
+  }
+
+  /** 恢复弹窗内表单为插件初始配置，保存前不改写已存设置 */
+  const resetInitial = () => {
+    const init = initialTaskDefaults()
+    const a = agentOf(init.agent)
+    const model = a.badDefault ? a.models?.[0]?.id : undefined
+    setV({ agent: init.agent, model, effort: undefined, priority: init.priority })
+  }
+
+  /** 提交当前默认设置并持久化到后台 */
+  const save = () => {
+    const payload: TaskDefaults = {
+      agent: v.agent,
+      ...(v.model ? { model: v.model } : {}),
+      ...(v.model && v.effort ? { effort: v.effort } : {}),
+      priority: v.priority
+    }
+    x.saveDefaults(payload)
+  }
+
+  const foot = (
+    <>
+      <button type="button" class="btn ghost sm defaults-reset" disabled={x.busy} onClick={resetInitial}>
+        <Icon n="rotate-ccw" s />
+        <span>恢复初始值</span>
+      </button>
+      <span class="grow" />
+      <button type="button" class="btn" onClick={x.closeModal}>
+        取消
+      </button>
+      <button type="button" class="btn primary" disabled={x.busy} onClick={save}>
+        保存设置
+      </button>
+    </>
+  )
+
+  return (
+    <Modal title="新建任务默认设置" width={484} onClose={x.closeModal} foot={foot}>
+      <p class="defaults-lead">适用于 Orca 看板以后新建的任务，已有任务保持不变。</p>
+      <div class="defaults-list">
+        <div class="defaults-row">
+          <span class="defaults-lb">
+            <Icon n="bot" s />
+            <span>Agent</span>
+          </span>
+          <div class="defaults-ctrl">
+            <Picker label="默认 Agent" value={v.agent} onChange={pickAgent} options={agentList} />
+          </div>
+        </div>
+        <div class="defaults-row">
+          <span class="defaults-lb">
+            <Icon n="blocks" s />
+            <span>模型</span>
+          </span>
+          <div class="defaults-ctrl">
+            <Picker label="默认模型" value={v.model ?? ''} onChange={pickModel} options={modelOptions} />
+          </div>
+        </div>
+        <div class="defaults-row">
+          <span class="defaults-lb">
+            <Icon n="activity" s />
+            <span>推理强度</span>
+          </span>
+          <div class="defaults-ctrl" title={effortDisabled ? '选择支持推理等级的具体模型后可配置' : undefined}>
+            <Picker label="默认推理强度" disabled={effortDisabled} value={effortDisabled ? '' : (v.effort ?? '')} onChange={(id) => setV((o) => ({ ...o, effort: id || undefined }))} options={effortOptions} />
+          </div>
+        </div>
+        <div class="defaults-row">
+          <span class="defaults-lb">
+            <Icon n="flag" s />
+            <span>优先级</span>
+          </span>
+          <div class="defaults-ctrl">
+            <Picker
+              label="默认优先级"
+              value={v.priority}
+              onChange={(priority) => setV((o) => ({ ...o, priority }))}
+              options={PRIORITIES.map(([id, name]) => ({ id, name, mark: <Prio p={id} /> }))}
+            />
+          </div>
+        </div>
+      </div>
+      <div class="defaults-note" role="note">
+        <Icon n="info" s />
+        <span>权限由所选 Agent 管理。切换工作区后，可用模型可能不同。</span>
+      </div>
     </Modal>
   )
 }

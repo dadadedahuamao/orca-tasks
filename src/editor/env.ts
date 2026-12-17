@@ -1,5 +1,5 @@
 // 界面运行环境：时间、数据通道，以及按任务和环境查询项目、工作区和 Agent
-import type { Agent, Meta, RemoteEnv, Snapshot, TaskView, Workspace } from '../shared/types.ts'
+import type { Agent, Meta, Priority, RemoteEnv, Snapshot, TaskDefaults, TaskView, Workspace } from '../shared/types.ts'
 
 export interface Api {
   request(name: string, input?: unknown, timeoutMs?: number): Promise<any>
@@ -59,9 +59,25 @@ export const wsIn = (projectId: string) => {
   return (list.find((w) => w.id === db.prefer.workspaceId) ?? list[0])?.id ?? ''
 }
 export const defaultProject = () => db.workspaces.find((w) => w.id === db.prefer.workspaceId)?.projectId ?? db.projects[0]?.id ?? ''
+/** 优先级中文标签映射，供默认设置摘要使用 */
+const PRIORITY_LABEL: Record<Priority, string> = { urgent: '紧急', high: '高', normal: '普通', low: '低' }
+/** 获取插件初始默认 Agent：优先已安装的 codex，否则选首个已安装 Agent */
+export const initialAgent = (envId?: string) => {
+  const list = agentsOf(envId)
+  return (list.find((a) => a.id === 'codex' && a.installed) ?? list.find((a) => a.installed) ?? list[0])?.id ?? 'codex'
+}
+/** 生成插件初始的新建任务默认配置 */
+export const initialTaskDefaults = (envId?: string): Required<Pick<TaskDefaults, 'agent' | 'priority'>> & Pick<TaskDefaults, 'model' | 'effort'> => ({
+  agent: initialAgent(envId),
+  model: undefined,
+  effort: undefined,
+  priority: 'normal'
+})
+/** 解析当前生效的默认 Agent：优先用户已保存的默认设置 */
 export const defaultAgent = (envId?: string) => {
   const list = agentsOf(envId)
-  return (list.find((a) => a.id === db.prefer.agent && a.installed) ?? list.find((a) => a.installed) ?? list[0])?.id ?? 'codex'
+  const saved = db.settings.taskDefaults?.agent
+  return (list.find((a) => a.id === saved && a.installed) ?? list.find((a) => a.id === 'codex' && a.installed) ?? list.find((a) => a.installed) ?? list[0])?.id ?? 'codex'
 }
 /** 推理等级中文简称映射 */
 const EFFORT_CN: Record<string, string> = {
@@ -79,18 +95,40 @@ const EFFORT_CN: Record<string, string> = {
 export const effortLabel = (value?: string, fallback?: string) => (value ? EFFORT_CN[value.toLowerCase()] ?? fallback ?? value : '')
 /** 查询指定 Agent 下的具体模型定义 */
 export const modelOf = (agent: string, model?: string, envId?: string) => (model ? agentOf(agent, envId).models?.find((m) => m.id === model) : undefined)
-/** 沿用上次的模型；默认模型不可用时选第一个能用的 */
+/** 解析指定 Agent 的默认模型：优先用户已保存的默认设置，默认模型不可用时选首个可用模型 */
 export const defaultModel = (agent: string, envId?: string) => {
   const a = agentOf(agent, envId)
-  const last = db.prefer.agent === agent ? db.prefer.model : undefined
-  return a.models?.some((m) => m.id === last) ? last : a.badDefault ? a.models?.[0]?.id : undefined
+  const cfg = db.settings.taskDefaults
+  const savedAgent = cfg?.agent ?? initialAgent(envId)
+  const saved = savedAgent === agent ? cfg?.model : undefined
+  return a.models?.some((m) => m.id === saved) ? saved : a.badDefault ? a.models?.[0]?.id : undefined
 }
-/** 沿用上次同模型的推理等级，否则返回模型自带的默认等级 */
+/** 解析指定 Agent 与模型的默认推理强度：优先用户已保存的默认设置，否则跟随模型默认 */
 export const defaultEffort = (agent: string, model?: string, envId?: string) => {
   const m = modelOf(agent, model, envId)
   if (!m?.efforts?.length) return undefined
-  const last = db.prefer.agent === agent && db.prefer.model === model ? db.prefer.effort : undefined
-  return last && m.efforts.some((e) => e.value === last) ? last : m.defaultEffort
+  const cfg = db.settings.taskDefaults
+  const savedAgent = cfg?.agent ?? initialAgent(envId)
+  const saved = savedAgent === agent && cfg?.model === model ? cfg?.effort : undefined
+  return saved && m.efforts.some((e) => e.value === saved) ? saved : undefined
+}
+/** 解析当前生效的默认优先级 */
+export const defaultPriority = (): Priority => db.settings.taskDefaults?.priority ?? 'normal'
+/** 生成顶栏默认设置按钮悬停展示的当前配置摘要 */
+export const defaultsSummary = (): string => {
+  const agent = defaultAgent()
+  const a = agentOf(agent)
+  const model = defaultModel(agent)
+  const m = modelOf(agent, model)
+  const effort = defaultEffort(agent, model)
+  const effObj = effort ? m?.efforts?.find((e) => e.value === effort) : undefined
+  const parts = [
+    a.name,
+    m?.name ?? (model || '默认模型'),
+    effort ? effortLabel(effort, effObj?.label) : '跟随模型默认',
+    PRIORITY_LABEL[defaultPriority()]
+  ]
+  return parts.join(' · ')
 }
 /** 跨环境切换项目时，自动对齐目标环境可用的 Agent、模型与推理等级 */
 export const alignAgent = (curAgent: string, curModel: string | undefined, envId?: string, curEffort?: string) => {

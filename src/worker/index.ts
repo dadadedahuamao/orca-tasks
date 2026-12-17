@@ -90,7 +90,7 @@ export default async function activate(orca: OrcaWorkerApi) {
   on('task.delete', (v: Id) => s.delete(v.id))
   on('task.deleteMany', (v: { ids: string[] }) => s.deleteMany(v.ids))
   on('task.undo', (v: { token: string }) => s.undo(v.token))
-  on('settings.save', (v: { autoArchiveDays?: number; archiveChatWithTask?: boolean }) => s.saveSettings(v))
+  on('settings.save', (v: { autoArchiveDays?: number; archiveChatWithTask?: boolean; taskDefaults?: import('../shared/types.ts').TaskDefaults | null }) => s.saveSettings(v))
   on('image.put', (v: ImagePart) => s.images.put(v))
   on('image.thumb', (v: Id) => s.images.thumb(v.id))
   on('image.read', (v: Id & { i: number }) => s.images.read(v.id, v.i))

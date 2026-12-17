@@ -1,14 +1,14 @@
 // 应用根组件：载入数据、接收推送、执行操作、保存界面状态
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
-import type { DeleteResult, Meta, Settings, Snapshot, Status, Task, TaskInput, TaskView } from '../shared/types.ts'
+import type { DeleteResult, Meta, Settings, Snapshot, Status, Task, TaskDefaults, TaskInput, TaskView } from '../shared/types.ts'
 import { addDays, code, dayKey, monday, range, recentProjects } from '../shared/util.ts'
 import { type Anchor, Icon, rectOf, surfaceOpen, TriCheck } from './base.tsx'
 import { Archive } from './drawer.tsx'
-import { agentOf, type Api, db, env, hasRemoteEnvs, onlineEnvs } from './env.ts'
+import { agentOf, type Api, db, defaultsSummary, env, hasRemoteEnvs, onlineEnvs } from './env.ts'
 import { bindImages } from './images.tsx'
 import { Help } from './help.tsx'
 import { PromptModal } from './prompt.tsx'
-import { Confirm, CONFIRM, type ConfirmType, DeleteConfirm, type Draft, Policy, Reject, RunModal, TaskForm } from './forms.tsx'
+import { Confirm, CONFIRM, type ConfirmType, DefaultsModal, DeleteConfirm, type Draft, Policy, Reject, RunModal, TaskForm } from './forms.tsx'
 import { AgentPop, FilterPop, PrioPop, ProjectPop, TaskMenu } from './menus.tsx'
 import { type BatchState, Board, EMPTY, type Filter, groupCheckState, List, matches, Timeline } from './views.tsx'
 
@@ -18,7 +18,7 @@ export type ModalState =
   | { type: 'reject'; id: string; text?: string }
   | { type: 'run' | ConfirmType; id: string }
   | { type: 'delete'; ids: string[] }
-  | { type: 'policy' | 'about' | 'feedback' | 'prompt' }
+  | { type: 'policy' | 'about' | 'feedback' | 'prompt' | 'defaults' }
 export interface PopState {
   type: 'project' | 'agent' | 'filter' | 'menu' | 'priority' | 'help'
   anchor: Anchor
@@ -64,6 +64,8 @@ export interface Actions {
   deleteTasks(ids: string[]): void
   /** 保存归档设置，支持部分字段增量更新 */
   policy(settings: Partial<Settings>, opts?: { close?: boolean; toast?: string }): void
+  /** 保存新建任务默认设置并持久化到后台 */
+  saveDefaults(taskDefaults: TaskDefaults | null): void
   /** 刷新 Agent 与模型元数据 */
   refreshModels(): Promise<void>
 }
@@ -138,12 +140,13 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
   const say = (text: string, undo?: string) => setToast({ text, undo, k: Math.random() })
   const fail = (e: unknown) => setToast({ text: messageOf(e), bad: true, k: Math.random() })
   const put = (t: TaskView) => setTasks((l) => (l.some((o) => o.id === t.id) ? l.map((o) => (o.id === t.id ? t : o)) : [...l, t]))
-  /** 合并并刷新后台元数据，兼容旧版本缺失 archiveChatWithTask 字段 */
+  /** 合并并刷新后台元数据，兼容旧版本缺失 archiveChatWithTask 与 taskDefaults 字段 */
   const applyMeta = (m: Partial<Meta>) => {
     const nextSettings: Settings = m.settings
       ? {
           autoArchiveDays: typeof m.settings.autoArchiveDays === 'number' ? m.settings.autoArchiveDays : db.settings.autoArchiveDays,
-          archiveChatWithTask: typeof m.settings.archiveChatWithTask === 'boolean' ? m.settings.archiveChatWithTask : true
+          archiveChatWithTask: typeof m.settings.archiveChatWithTask === 'boolean' ? m.settings.archiveChatWithTask : true,
+          ...(m.settings.taskDefaults ? { taskDefaults: m.settings.taskDefaults } : {})
         }
       : db.settings
     Object.assign(db, m, { settings: nextSettings })
@@ -313,8 +316,6 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
         const r: { task: TaskView; error?: string } = await api.request('task.save', v, SLOW)
         put(r.task)
         db.prefer.workspaceId = v.workspaceId
-        db.prefer.agent = v.agent
-        db.prefer.model = v.model
         setPop(null)
         openModal(null)
         if (r.error) return fail({ message: `${code(r.task)} 已创建，但没有启动：${r.error}` })
@@ -385,6 +386,12 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
         applyMeta({ settings: await api.request('settings.save', settings) })
         if (opts?.close !== false) openModal(null)
         say(opts?.toast ?? '归档设置已保存')
+      }),
+    saveDefaults: (taskDefaults) =>
+      void act(async () => {
+        applyMeta({ settings: await api.request('settings.save', { taskDefaults }) })
+        openModal(null)
+        say('默认设置已保存')
       }),
     refreshModels: async () => {
       const m: Meta = await api.request('meta.refresh', {}, SLOW)
@@ -717,10 +724,29 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
             <Icon n="archive" s />
             <span>归档</span>
           </button>
-          <button class="btn primary" disabled={locked && phase !== 'loading'} onClick={() => !locked && openModal({ type: 'new' })}>
-            <Icon n="plus" s />
-            新建任务
-          </button>
+          <div class="btn-split">
+            <button class="btn primary split-main" disabled={locked && phase !== 'loading'} onClick={() => !locked && openModal({ type: 'new' })}>
+              <Icon n="plus" s />
+              <span>新建任务</span>
+            </button>
+            <button
+              type="button"
+              class="btn primary split-cfg"
+              data-k="defaults"
+              aria-label="新建任务默认设置"
+              disabled={phase !== 'ready' || readOnly}
+              onClick={() => {
+                setPop(null)
+                openModal({ type: 'defaults' })
+              }}
+            >
+              <Icon n="sliders-horizontal" s />
+            </button>
+            <div class="split-tip" role="tooltip">
+              <b>新建任务默认设置</b>
+              <span>{defaultsSummary()}</span>
+            </div>
+          </div>
         </header>
         {body()}
       </div>
@@ -733,6 +759,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
       {t && modal?.type === 'reject' && <Reject t={t} text={modal.text} x={x} />}
       <Help x={x} modal={modal} pop={pop} say={say} />
       {modal?.type === 'prompt' && <PromptModal onClose={x.closeModal} />}
+      {modal?.type === 'defaults' && <DefaultsModal x={x} />}
       {modal?.type === 'policy' && <Policy x={x} />}
       {pop?.type === 'project' && <ProjectPop f={f} setF={setF} p={pop} all={live} x={x} />}
       {pop?.type === 'agent' && <AgentPop f={f} setF={setF} p={pop} x={x} />}

@@ -4,7 +4,7 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import http, { type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
-import type { Agent, Priority, Status, Task, Workspace } from '../shared/types.ts'
+import type { Agent, Priority, Status, Task, TaskDefaults, Workspace } from '../shared/types.ts'
 import { code, findProjects } from '../shared/util.ts'
 import { type Service, UserError } from './service.ts'
 
@@ -51,28 +51,48 @@ function formatTaskSummary(task: Task) {
   }
 }
 
-/** 解析目标环境可用 Agent 及默认模型配置 */
+/** 解析目标环境可用 Agent、模型与推理强度配置，未显式指定时应用新建任务默认设置 */
 function pickAgentForWorkspace(
   service: Service,
   workspace: Workspace,
-  prefer: { agent?: string; model?: string; effort?: string },
-  requestedAgent?: string
+  defaults: TaskDefaults | undefined,
+  requested: { agent?: string; model?: string; effort?: string }
 ): { agent: string; model?: string; effort?: string } {
   const envAgents: Agent[] = workspace.envId
     ? service.envs.find((e) => e.id === workspace.envId)?.agents ?? service.agents
     : service.agents
   const list = envAgents.length ? envAgents : service.agents
-  const want = requestedAgent?.trim().toLowerCase()
+  const want = requested.agent?.trim().toLowerCase()
   const matched = want ? list.find((a) => a.id.toLowerCase() === want || a.name.toLowerCase() === want) : undefined
-  const chosen = matched ?? list.find((a) => a.id === prefer.agent && a.installed) ?? list.find((a) => a.installed) ?? list[0]
+  const defaultAgentId = defaults?.agent
+  const chosen =
+    matched ??
+    (defaultAgentId ? list.find((a) => a.id === defaultAgentId && a.installed) : undefined) ??
+    list.find((a) => a.id === 'codex' && a.installed) ??
+    list.find((a) => a.installed) ??
+    list[0]
   const agent = chosen?.id ?? want ?? 'codex'
   const models = chosen?.models ?? []
-  const model = prefer.agent === agent && prefer.model && models.some((m) => m.id === prefer.model)
-    ? prefer.model
-    : chosen?.badDefault
-      ? models[0]?.id
-      : undefined
-  const effort = model && prefer.agent === agent && prefer.model === model ? prefer.effort : undefined
+  const sameAsDefaultAgent = !defaultAgentId || defaultAgentId === agent
+  const reqModel = requested.model?.trim()
+  const matchedReqModel = reqModel ? models.find((m) => m.id === reqModel || m.name.toLowerCase() === reqModel.toLowerCase())?.id : undefined
+  const model =
+    matchedReqModel ??
+    (sameAsDefaultAgent && defaults?.model && models.some((m) => m.id === defaults.model)
+      ? defaults.model
+      : chosen?.badDefault
+        ? models[0]?.id
+        : undefined)
+  const modelObj = model ? models.find((m) => m.id === model) : undefined
+  const reqEffort = requested.effort?.trim()
+  const validEffort = (val?: string) => !!val && (!modelObj?.efforts?.length || modelObj.efforts.some((e) => e.value === val))
+  const effort = model
+    ? validEffort(reqEffort)
+      ? reqEffort
+      : sameAsDefaultAgent && defaults?.model === model && validEffort(defaults?.effort)
+        ? defaults.effort
+        : undefined
+    : undefined
   return { agent, model, effort }
 }
 
@@ -244,14 +264,14 @@ export class Bridge {
     if (!title) throw new UserError('请填写任务标题', 'invalid_params')
     const snap = await service.snapshot()
     const workspace = resolveWorkspace(service, String(params.project ?? ''), snap.prefer.workspaceId)
-    const chosen = pickAgentForWorkspace(
-      service,
-      workspace,
-      snap.prefer,
-      typeof params.agent === 'string' ? params.agent : undefined
-    )
-    const rawPriority = typeof params.priority === 'string' ? (params.priority as Priority) : 'normal'
-    const priority: Priority = PRIORITIES.has(rawPriority) ? rawPriority : 'normal'
+    const defaults = snap.settings.taskDefaults
+    const chosen = pickAgentForWorkspace(service, workspace, defaults, {
+      agent: typeof params.agent === 'string' ? params.agent : undefined,
+      model: typeof params.model === 'string' ? params.model : undefined,
+      effort: typeof params.effort === 'string' ? params.effort : undefined
+    })
+    const rawPriority = typeof params.priority === 'string' ? (params.priority as Priority) : undefined
+    const priority: Priority = rawPriority && PRIORITIES.has(rawPriority) ? rawPriority : defaults?.priority ?? 'normal'
     const accept = (Array.isArray(params.acceptance) ? params.acceptance : [])
       .map((item) => ({ text: String(item ?? '').trim(), done: false }))
       .filter((item) => item.text)
@@ -271,7 +291,9 @@ export class Bridge {
       run: !!params.run
     })
     const created = saved.task
-    this.deps.log?.(`本机建单桥接已创建任务：${code(created)} ${created.title}（${created.projectName}，run=${!!params.run}）`)
+    this.deps.log?.(
+      `本机建单桥接已创建任务：${code(created)} ${created.title}（${created.projectName}，agent=${created.agent}，model=${created.model ?? 'default'}，effort=${created.effort ?? 'default'}，priority=${created.priority}，run=${!!params.run}）`
+    )
     return {
       code: code(created),
       title: created.title,

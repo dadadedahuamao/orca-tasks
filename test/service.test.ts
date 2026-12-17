@@ -397,3 +397,32 @@ test('批量删除跳过进行中任务，同步清理独占终端并保留共�
   assert.equal(r2.retainedSessions, 0)
   assert.ok(!x.world.terminals.includes(sharedTerm), '独占终端应随最后一个关联任务同步关闭')
 })
+
+test('新建任务默认设置持久化、增量更新、恢复初始值与旧数据兼容', async () => {
+  const x = await setup()
+  assert.equal(x.store.settings.taskDefaults, undefined)
+
+  // 保存默认设置并保留已有归档配置
+  const saved = x.s.saveSettings({
+    taskDefaults: { agent: 'claude', model: 'claude-sonnet', effort: 'high', priority: 'high' }
+  })
+  assert.equal(saved.autoArchiveDays, 7)
+  assert.equal(saved.archiveChatWithTask, true)
+  assert.deepEqual(saved.taskDefaults, { agent: 'claude', model: 'claude-sonnet', effort: 'high', priority: 'high' })
+
+  // 仅修改归档设置时保留已保存的默认配置
+  const afterArchive = x.s.saveSettings({ autoArchiveDays: 30 })
+  assert.equal(afterArchive.autoArchiveDays, 30)
+  assert.deepEqual(afterArchive.taskDefaults, { agent: 'claude', model: 'claude-sonnet', effort: 'high', priority: 'high' })
+
+  // 模拟重启重新加载 Store，默认设置仍然保留
+  await x.store.flush()
+  const { Store } = await import('../src/worker/store.ts')
+  const reopened = new Store(x.kv)
+  await reopened.load()
+  assert.deepEqual(reopened.settings.taskDefaults, { agent: 'claude', model: 'claude-sonnet', effort: 'high', priority: 'high' })
+
+  // 恢复初始值后，未指定模型时自动清除推理强度
+  const reset = x.s.saveSettings({ taskDefaults: { agent: 'codex', priority: 'normal', effort: 'high' } })
+  assert.deepEqual(reset.taskDefaults, { agent: 'codex', priority: 'normal' })
+})

@@ -165,11 +165,20 @@ export interface Agent {
   /** 配置里的默认模型当前账号用不了 */
   badDefault?: string
 }
-/** 归档相关配置，archiveChatWithTask 默认为 true */
+/** 新建任务的默认配置：Agent、模型、推理强度与优先级 */
+export interface TaskDefaults {
+  agent?: string
+  model?: string
+  effort?: string
+  priority?: Priority
+}
+/** 看板全局设置，含归档策略与新建任务默认配置 */
 export interface Settings {
   autoArchiveDays: number
   /** 归档任务时自动归档对应会话，恢复任务时同步取消归档 */
   archiveChatWithTask: boolean
+  /** 新建任务、提示词建单与会话建单的默认配置 */
+  taskDefaults?: TaskDefaults
 }
 
 export interface Snapshot {

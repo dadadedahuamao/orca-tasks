@@ -181,3 +181,59 @@ test('Orca MCP Server 通过本机桥接完成初始化、列工具与真实建�
     await rm(tmp, { recursive: true, force: true })
   }
 })
+
+test('本机建单桥接对未指定选项应用默认设置，且显式传参优先覆盖', async () => {
+  const env = await setup()
+  env.s.agents = [
+    { id: 'codex', name: 'Codex', installed: true, models: [{ id: 'gpt-6', name: 'GPT-6', efforts: [{ value: 'low', label: '低' }, { value: 'high', label: '高' }], defaultEffort: 'low' }] },
+    { id: 'claude', name: 'Claude Code', installed: true, models: [{ id: 'claude-opus', name: 'Claude Opus', efforts: [{ value: 'medium', label: '中' }, { value: 'high', label: '高' }], defaultEffort: 'medium' }] }
+  ]
+  env.s.saveSettings({
+    taskDefaults: { agent: 'claude', model: 'claude-opus', effort: 'high', priority: 'urgent' }
+  })
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'orca-bridge-defaults-'))
+  const bridge = new Bridge({ service: env.s, openBoard: async () => undefined, dir: tmp, version: '1.0.0' })
+
+  try {
+    const info = await bridge.start()
+
+    // 未指定 agent/model/effort/priority 时自动应用默认设置
+    const r1 = await postRpc(info.port, info.token, {
+      method: 'tool.create',
+      params: { title: '使用默认配置建单', project: '平台', run: false }
+    })
+    assert.equal(r1.status, 200)
+    const t1 = [...env.store.tasks.values()].find((t) => t.title === '使用默认配置建单')!
+    assert.equal(t1.agent, 'claude')
+    assert.equal(t1.model, 'claude-opus')
+    assert.equal(t1.effort, 'high')
+    assert.equal(t1.priority, 'urgent')
+
+    // 显式指定选项仅影响当前任务，不改写默认设置
+    const r2 = await postRpc(info.port, info.token, {
+      method: 'tool.create',
+      params: { title: '显式覆盖参数建单', project: '平台', agent: 'codex', model: 'gpt-6', effort: 'low', priority: 'low', run: false }
+    })
+    assert.equal(r2.status, 200)
+    const t2 = [...env.store.tasks.values()].find((t) => t.title === '显式覆盖参数建单')!
+    assert.equal(t2.agent, 'codex')
+    assert.equal(t2.model, 'gpt-6')
+    assert.equal(t2.effort, 'low')
+    assert.equal(t2.priority, 'low')
+
+    // 再次不传参建单，仍沿用默认设置而非上一次手动覆盖的值
+    const r3 = await postRpc(info.port, info.token, {
+      method: 'tool.create',
+      params: { title: '再次使用默认配置', project: '平台', run: false }
+    })
+    assert.equal(r3.status, 200)
+    const t3 = [...env.store.tasks.values()].find((t) => t.title === '再次使用默认配置')!
+    assert.equal(t3.agent, 'claude')
+    assert.equal(t3.model, 'claude-opus')
+    assert.equal(t3.effort, 'high')
+    assert.equal(t3.priority, 'urgent')
+  } finally {
+    await bridge.close()
+    await rm(tmp, { recursive: true, force: true })
+  }
+})
