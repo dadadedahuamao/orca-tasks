@@ -22,8 +22,10 @@ export async function placeBoard(dir: string) {
   await writeFile(file, TEXT)
 }
 
+/** 判断两个本机路径是否等价，兼容 Windows 盘符大小写与斜杠差异 */
 export function samePath(a: string, b: string) {
   const n = (p: string) => {
+    if (/^[a-z]:[\\/]/i.test(p)) return p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
     const s = path.resolve(p)
     return process.platform === 'win32' ? s.toLowerCase() : s
   }

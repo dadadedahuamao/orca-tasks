@@ -354,6 +354,7 @@ async function placeBoard(dir) {
 }
 function samePath(a, b) {
   const n = (p) => {
+    if (/^[a-z]:[\\/]/i.test(p)) return p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
     const s = path3.resolve(p);
     return process.platform === "win32" ? s.toLowerCase() : s;
   };
