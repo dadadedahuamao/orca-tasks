@@ -30,6 +30,7 @@ const copyAssets = async (dir) => {
   await mkdir(dir, { recursive: true })
   await cp(at('assets/icon.png'), path.join(dir, 'icon.png'))
   await cp(at('src/editor/help.css'), path.join(dir, 'help.css'))
+  await cp(at('src/editor/prompt.css'), path.join(dir, 'prompt.css'))
   await cp(path.join(assets, 'tasks.css'), path.join(dir, 'tasks.css'))
   await cp(path.join(assets, 'fonts'), path.join(dir, 'fonts'), { recursive: true })
 }
@@ -53,6 +54,10 @@ if (process.argv.includes('--demo')) {
   await build({
     entryPoints: [at('src/worker/index.ts')], outfile: at('dist/worker.mjs'), bundle: true, platform: 'node', format: 'esm', target: 'node20', charset: 'utf8',
     legalComments: 'none', logLevel: 'warning'
+  })
+  await build({
+    entryPoints: [at('src/mcp/server.ts')], outfile: at('dist/mcp.mjs'), bundle: true, platform: 'node', format: 'esm', target: 'node20', charset: 'utf8',
+    define: { APP_VERSION: JSON.stringify(version) }, legalComments: 'none', logLevel: 'warning'
   })
 }
 

@@ -7,6 +7,7 @@ import { Archive } from './drawer.tsx'
 import { agentOf, type Api, db, env, hasRemoteEnvs, onlineEnvs } from './env.ts'
 import { bindImages } from './images.tsx'
 import { Help } from './help.tsx'
+import { PromptModal } from './prompt.tsx'
 import { Confirm, CONFIRM, type ConfirmType, DeleteConfirm, type Draft, Policy, Reject, RunModal, TaskForm } from './forms.tsx'
 import { AgentPop, FilterPop, PrioPop, ProjectPop, TaskMenu } from './menus.tsx'
 import { type BatchState, Board, EMPTY, type Filter, groupCheckState, List, matches, Timeline } from './views.tsx'
@@ -17,7 +18,7 @@ export type ModalState =
   | { type: 'reject'; id: string; text?: string }
   | { type: 'run' | ConfirmType; id: string }
   | { type: 'delete'; ids: string[] }
-  | { type: 'policy' | 'about' | 'feedback' }
+  | { type: 'policy' | 'about' | 'feedback' | 'prompt' }
 export interface PopState {
   type: 'project' | 'agent' | 'filter' | 'menu' | 'priority' | 'help'
   anchor: Anchor
@@ -700,6 +701,18 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
               <span>批量选择</span>
             </button>
           )}
+          <button
+            class="btn prompt-entry"
+            data-k="prompt"
+            title="粘贴截图或写下需求，生成精简建单提示词"
+            onClick={() => {
+              setPop(null)
+              openModal({ type: 'prompt' })
+            }}
+          >
+            <Icon n="sparkles" s />
+            <span>提示词建单</span>
+          </button>
           <button class="btn ghost" onClick={() => setDrawer('archive')}>
             <Icon n="archive" s />
             <span>归档</span>
@@ -719,6 +732,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
       {modal?.type === 'delete' && deleteTargets.length > 0 && <DeleteConfirm targets={deleteTargets} allTasks={tasks} x={x} />}
       {t && modal?.type === 'reject' && <Reject t={t} text={modal.text} x={x} />}
       <Help x={x} modal={modal} pop={pop} say={say} />
+      {modal?.type === 'prompt' && <PromptModal onClose={x.closeModal} />}
       {modal?.type === 'policy' && <Policy x={x} />}
       {pop?.type === 'project' && <ProjectPop f={f} setF={setF} p={pop} all={live} x={x} />}
       {pop?.type === 'agent' && <AgentPop f={f} setF={setF} p={pop} x={x} />}

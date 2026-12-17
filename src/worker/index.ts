@@ -4,6 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { TaskInput } from '../shared/types.ts'
 import { detectAgents } from './agents.ts'
+import { Bridge } from './bridge.ts'
 import { BOARD, Center, placeBoard } from './center.ts'
 import { chatApi } from './chat.ts'
 import { orcaCli } from './cli.ts'
@@ -14,6 +15,7 @@ import { Service, UserError, type StatusEvent, type ToolEvent } from './service.
 import { Store, type KV } from './store.ts'
 
 let service: Service | undefined
+let bridge: Bridge | undefined
 let timers: NodeJS.Timeout[] = []
 let store: Store | undefined
 
@@ -159,6 +161,8 @@ export default async function activate(orca: OrcaWorkerApi) {
   }
 
   await ready
+  bridge = new Bridge({ service: s, openBoard, log })
+  void bridge.start().catch((e) => log('启动本机建单桥接失败：' + (e as Error).message))
   timers = [setInterval(() => void s.tick(), 5e3), setInterval(() => {
     s.sweep()
     void s.cleanImages()
@@ -170,6 +174,8 @@ async function keep(file: string, text: string) {
 }
 export async function deactivate() {
   timers.forEach(clearInterval)
+  await bridge?.close().catch(() => {})
+  bridge = undefined
   service?.dispose()
   await store?.flush()
 }

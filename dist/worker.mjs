@@ -5,8 +5,8 @@ var __export = (target, all) => {
 };
 
 // src/worker/index.ts
-import { mkdir as mkdir3, readFile as readFile5, writeFile as writeFile3 } from "node:fs/promises";
-import path7 from "node:path";
+import { mkdir as mkdir4, readFile as readFile6, writeFile as writeFile4 } from "node:fs/promises";
+import path8 from "node:path";
 
 // src/worker/agents.ts
 import { access, constants } from "node:fs/promises";
@@ -57,163 +57,25 @@ async function detectAgents(ask, env = process.env) {
 }
 var order = (all) => all.filter((a) => a.installed || ALWAYS.has(a.id)).sort((a, b) => Number(b.installed) - Number(a.installed));
 
-// src/worker/center.ts
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import os2 from "node:os";
-import path2 from "node:path";
-var NAME = "任务中心";
-var BOARD = "任务看板";
-var CENTER_DIR = path2.join(os2.homedir(), ".orca", NAME);
-var OURS = /^(任务中心|任务看板|(任务看板 · )?(\d+ 进行中|\d+ 待处理|\d+ 进行中 · \d+ 待处理))$/;
-var wait = (ms) => new Promise((r) => setTimeout(r, ms));
-var TEXT = "\0这个文件用于在 Orca 中打开任务看板，任务数据不保存在这里。\n";
-async function placeBoard(dir) {
-  const file = path2.join(dir, BOARD);
-  if (await readFile(file, "utf8").catch(() => null) === TEXT) return;
-  await mkdir(dir, { recursive: true });
-  await writeFile(file, TEXT);
-}
-function samePath(a, b) {
-  const n = (p) => {
-    const s = path2.resolve(p);
-    return process.platform === "win32" ? s.toLowerCase() : s;
-  };
-  return n(a) === n(b);
-}
-function sameRemotePath(a, b) {
-  const norm = (p) => {
-    const s = p.replace(/\\/g, "/").replace(/\/+$/, "");
-    return /^[a-z]:/i.test(s) ? s.toLowerCase() : s;
-  };
-  return norm(a) === norm(b);
-}
-var Center = class {
-  id;
-  d;
-  dir;
-  focused;
-  pluginKey;
-  /** 最近一次看到的终端，用来识别 Orca 自动新开的终端 */
-  terms = /* @__PURE__ */ new Set();
-  adding;
-  constructor(d) {
-    this.d = d;
-    this.dir = d.dir ?? CENTER_DIR;
-  }
-  owns = (p) => samePath(p, this.dir);
-  /** force 为用户主动打开时的行为：入口被移除后重新加回 */
-  ensure(force = false) {
-    return this.adding ??= this.find(force).finally(() => this.adding = void 0);
-  }
-  async row() {
-    const { workspaces } = await this.d.host.call("workspace.list");
-    return workspaces.find((w) => (!w.hostId || w.hostId === "local") && this.owns(w.path));
-  }
-  async find(force) {
-    let row = await this.row();
-    if (!row) {
-      this.id = void 0;
-      if (!force && await this.d.kv.get("center")) return void 0;
-      await placeBoard(this.dir);
-      await this.d.cli(["repo", "add", "--path", this.dir, "--kind", "folder"]);
-      await this.d.kv.set("center", { added: true });
-      for (let i = 0; i < 10 && !(row = await this.row()); i++) await wait(300 * (this.d.pace ?? 1));
-      if (!row) throw new Error("任务中心没有出现在项目列表中");
-      this.id = row.id;
-      await this.show().catch((e) => this.d.log("预先打开看板失败：" + e.message));
-    }
-    this.id = row.id;
-    await this.tidy(row);
-    return row.id;
-  }
-  /** 每次新加入时从侧栏隐藏一次。用户之后自己让它显示出来，不再改回 */
-  async tidy(row) {
-    const saved = await this.d.kv.get("center");
-    if (saved?.hidden || !row.projectId) return;
-    try {
-      await this.d.host.call("project.setHidden", { projectId: row.projectId, hidden: true });
-      if (row.name !== BOARD && OURS.test(row.name)) await this.d.host.call("workspace.rename", { workspaceId: row.id, name: BOARD });
-      await this.d.kv.set("center", { added: true, hidden: true });
-    } catch (e) {
-      this.d.log("隐藏任务中心失败：" + e.message);
-    }
-  }
-  async show() {
-    await placeBoard(this.dir);
-    return this.d.host.call("editor.open", { workspaceId: this.id, path: BOARD });
-  }
-  async open() {
-    const id = await this.ensure(true);
-    if (!id) throw new Error("任务中心不可用");
-    await this.d.host.call("workspace.open", { workspaceId: id });
-    await this.show();
-    if (!await this.waitFocused(id)) await this.openByCli();
-  }
-  async waitFocused(id) {
-    if (this.focused === id) return true;
-    for (let i = 0; i < 6; i++) {
-      if (i > 0) await wait(60 * (this.d.pace ?? 1));
-      if (this.focused === id) return true;
-      const ctx = await this.d.host.call("workspace.readContext").catch(() => null);
-      if (ctx?.workspaceId === id) {
-        this.focused = id;
-        return true;
-      }
-    }
-    return false;
-  }
-  async resolvePluginKey() {
-    if (this.pluginKey) return this.pluginKey;
-    try {
-      const { plugins } = await this.d.cli(["plugin", "list"]);
-      const list = plugins ?? [];
-      const hit = list.find((p) => p.pluginKey?.endsWith(".task-center") && p.status === "running") ?? list.find((p) => p.pluginKey?.endsWith(".task-center")) ?? list.find((p) => p.customEditors?.some((e) => e.id === "board") && p.status === "running");
-      if (hit?.pluginKey) return this.pluginKey = hit.pluginKey;
-    } catch {
-    }
-    return this.pluginKey = "local.task-center";
-  }
-  async openByCli() {
-    try {
-      const key = await this.resolvePluginKey();
-      await this.d.cli(["plugin", "open", key, "--editor", path2.join(this.dir, BOARD)]);
-    } catch (e) {
-      this.pluginKey = void 0;
-      this.d.log("通过命令行打开看板失败：" + e.message);
-    }
-  }
-  /** 通过历史记录或快速切换回到任务中心时也显示看板 */
-  async onFocus(ctx) {
-    const entered = !!this.id && ctx?.workspaceId === this.id && this.focused !== this.id;
-    this.focused = ctx?.workspaceId;
-    if (ctx?.workspaceId !== this.id || !this.id) return;
-    if (!entered) {
-      this.terms = new Set(ctx?.terminals?.map((t) => t.id));
-      return;
-    }
-    const before = this.terms;
-    await this.show();
-    await wait(1200 * (this.d.pace ?? 1));
-    const { terminals } = await this.d.host.call("terminal.list", { workspaceId: this.id });
-    this.terms = /* @__PURE__ */ new Set();
-    for (const t of terminals) {
-      if (before.has(t.id) || this.focused !== this.id) this.terms.add(t.id);
-      else await this.d.host.call("terminal.close", { terminalId: t.id }).catch(() => this.terms.add(t.id));
-    }
-  }
-  async init() {
-    await this.ensure();
-    if (!this.id) return;
-    await placeBoard(this.dir);
-    const { terminals } = await this.d.host.call("terminal.list", { workspaceId: this.id });
-    this.terms = new Set(terminals.map((t) => t.id));
-  }
-};
+// src/worker/bridge.ts
+import { randomBytes } from "node:crypto";
+import { mkdir as mkdir3, readFile as readFile5, rename, rm as rm2, writeFile as writeFile3 } from "node:fs/promises";
+import http from "node:http";
+import os5 from "node:os";
+import path7 from "node:path";
 
 // src/shared/util.ts
 var DAY = 864e5;
 var code = (t) => "ORC-" + String(t.no).padStart(3, "0");
 var plain = (s) => s.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/^#+\s+/gm, "").replace(/\*\*|`/g, "");
+var findProjects = (list, q) => {
+  const k = q.trim().toLowerCase();
+  const rank = (p) => {
+    const i = p.name.toLowerCase().indexOf(k);
+    return i === 0 ? 0 : i > 0 ? 1 : p.dir?.toLowerCase().includes(k) ? 2 : p.envName?.toLowerCase().includes(k) ? 3 : 4;
+  };
+  return [0, 1, 2, 3].flatMap((n) => list.filter((p) => rank(p) === n));
+};
 
 // src/worker/activity.ts
 var KINDS = [
@@ -308,10 +170,10 @@ function permissionText(tool, input, root) {
 
 // src/worker/cli.ts
 import { execFile } from "node:child_process";
-import path3 from "node:path";
+import path2 from "node:path";
 function find() {
   const res = process.resourcesPath;
-  return res ? path3.join(res, "bin", process.platform === "win32" ? "orca.exe" : "orca") : void 0;
+  return res ? path2.join(res, "bin", process.platform === "win32" ? "orca.exe" : "orca") : void 0;
 }
 var failure = (message, code2) => Object.assign(new Error(message), { code: code2 });
 var envArgs = (envId) => envId ? ["--environment", envId] : [];
@@ -474,18 +336,302 @@ var nowOf = (tool) => {
   return { read: "正在读取文件", search: "正在搜索内容", edit: "正在修改文件", run: "正在运行命令", web: "正在查阅网页" }[kind] ?? "正在处理";
 };
 
-// src/worker/models.ts
-import { readFile as readFile2 } from "node:fs/promises";
-import os3 from "node:os";
+// src/worker/center.ts
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import os2 from "node:os";
+import path3 from "node:path";
+var NAME = "任务中心";
+var BOARD = "任务看板";
+var CENTER_DIR = path3.join(os2.homedir(), ".orca", NAME);
+var OURS = /^(任务中心|任务看板|(任务看板 · )?(\d+ 进行中|\d+ 待处理|\d+ 进行中 · \d+ 待处理))$/;
+var wait = (ms) => new Promise((r) => setTimeout(r, ms));
+var TEXT = "\0这个文件用于在 Orca 中打开任务看板，任务数据不保存在这里。\n";
+async function placeBoard(dir) {
+  const file = path3.join(dir, BOARD);
+  if (await readFile(file, "utf8").catch(() => null) === TEXT) return;
+  await mkdir(dir, { recursive: true });
+  await writeFile(file, TEXT);
+}
+function samePath(a, b) {
+  const n = (p) => {
+    const s = path3.resolve(p);
+    return process.platform === "win32" ? s.toLowerCase() : s;
+  };
+  return n(a) === n(b);
+}
+function sameRemotePath(a, b) {
+  const norm = (p) => {
+    const s = p.replace(/\\/g, "/").replace(/\/+$/, "");
+    return /^[a-z]:/i.test(s) ? s.toLowerCase() : s;
+  };
+  return norm(a) === norm(b);
+}
+var Center = class {
+  id;
+  d;
+  dir;
+  focused;
+  pluginKey;
+  /** 最近一次看到的终端，用来识别 Orca 自动新开的终端 */
+  terms = /* @__PURE__ */ new Set();
+  adding;
+  constructor(d) {
+    this.d = d;
+    this.dir = d.dir ?? CENTER_DIR;
+  }
+  owns = (p) => samePath(p, this.dir);
+  /** force 为用户主动打开时的行为：入口被移除后重新加回 */
+  ensure(force = false) {
+    return this.adding ??= this.find(force).finally(() => this.adding = void 0);
+  }
+  async row() {
+    const { workspaces } = await this.d.host.call("workspace.list");
+    return workspaces.find((w) => (!w.hostId || w.hostId === "local") && this.owns(w.path));
+  }
+  async find(force) {
+    let row = await this.row();
+    if (!row) {
+      this.id = void 0;
+      if (!force && await this.d.kv.get("center")) return void 0;
+      await placeBoard(this.dir);
+      await this.d.cli(["repo", "add", "--path", this.dir, "--kind", "folder"]);
+      await this.d.kv.set("center", { added: true });
+      for (let i = 0; i < 10 && !(row = await this.row()); i++) await wait(300 * (this.d.pace ?? 1));
+      if (!row) throw new Error("任务中心没有出现在项目列表中");
+      this.id = row.id;
+      await this.show().catch((e) => this.d.log("预先打开看板失败：" + e.message));
+    }
+    this.id = row.id;
+    await this.tidy(row);
+    return row.id;
+  }
+  /** 每次新加入时从侧栏隐藏一次。用户之后自己让它显示出来，不再改回 */
+  async tidy(row) {
+    const saved = await this.d.kv.get("center");
+    if (saved?.hidden || !row.projectId) return;
+    try {
+      await this.d.host.call("project.setHidden", { projectId: row.projectId, hidden: true });
+      if (row.name !== BOARD && OURS.test(row.name)) await this.d.host.call("workspace.rename", { workspaceId: row.id, name: BOARD });
+      await this.d.kv.set("center", { added: true, hidden: true });
+    } catch (e) {
+      this.d.log("隐藏任务中心失败：" + e.message);
+    }
+  }
+  async show() {
+    await placeBoard(this.dir);
+    return this.d.host.call("editor.open", { workspaceId: this.id, path: BOARD });
+  }
+  async open() {
+    const id = await this.ensure(true);
+    if (!id) throw new Error("任务中心不可用");
+    await this.d.host.call("workspace.open", { workspaceId: id });
+    await this.show();
+    if (!await this.waitFocused(id)) await this.openByCli();
+  }
+  async waitFocused(id) {
+    if (this.focused === id) return true;
+    for (let i = 0; i < 6; i++) {
+      if (i > 0) await wait(60 * (this.d.pace ?? 1));
+      if (this.focused === id) return true;
+      const ctx = await this.d.host.call("workspace.readContext").catch(() => null);
+      if (ctx?.workspaceId === id) {
+        this.focused = id;
+        return true;
+      }
+    }
+    return false;
+  }
+  async resolvePluginKey() {
+    if (this.pluginKey) return this.pluginKey;
+    try {
+      const { plugins } = await this.d.cli(["plugin", "list"]);
+      const list = plugins ?? [];
+      const hit = list.find((p) => p.pluginKey?.endsWith(".task-center") && p.status === "running") ?? list.find((p) => p.pluginKey?.endsWith(".task-center")) ?? list.find((p) => p.customEditors?.some((e) => e.id === "board") && p.status === "running");
+      if (hit?.pluginKey) return this.pluginKey = hit.pluginKey;
+    } catch {
+    }
+    return this.pluginKey = "local.task-center";
+  }
+  async openByCli() {
+    try {
+      const key = await this.resolvePluginKey();
+      await this.d.cli(["plugin", "open", key, "--editor", path3.join(this.dir, BOARD)]);
+    } catch (e) {
+      this.pluginKey = void 0;
+      this.d.log("通过命令行打开看板失败：" + e.message);
+    }
+  }
+  /** 通过历史记录或快速切换回到任务中心时也显示看板 */
+  async onFocus(ctx) {
+    const entered = !!this.id && ctx?.workspaceId === this.id && this.focused !== this.id;
+    this.focused = ctx?.workspaceId;
+    if (ctx?.workspaceId !== this.id || !this.id) return;
+    if (!entered) {
+      this.terms = new Set(ctx?.terminals?.map((t) => t.id));
+      return;
+    }
+    const before = this.terms;
+    await this.show();
+    await wait(1200 * (this.d.pace ?? 1));
+    const { terminals } = await this.d.host.call("terminal.list", { workspaceId: this.id });
+    this.terms = /* @__PURE__ */ new Set();
+    for (const t of terminals) {
+      if (before.has(t.id) || this.focused !== this.id) this.terms.add(t.id);
+      else await this.d.host.call("terminal.close", { terminalId: t.id }).catch(() => this.terms.add(t.id));
+    }
+  }
+  async init() {
+    await this.ensure();
+    if (!this.id) return;
+    await placeBoard(this.dir);
+    const { terminals } = await this.d.host.call("terminal.list", { workspaceId: this.id });
+    this.terms = new Set(terminals.map((t) => t.id));
+  }
+};
+
+// src/worker/git.ts
+var git_exports = {};
+__export(git_exports, {
+  baselineOf: () => baselineOf,
+  changes: () => changes,
+  head: () => head,
+  sinceBaseline: () => sinceBaseline
+});
+import { execFile as execFile2 } from "node:child_process";
+import { readFile as readFile2, stat } from "node:fs/promises";
 import path4 from "node:path";
+var git = (cwd, ...args) => new Promise(
+  (ok, no) => execFile2("git", ["-c", "core.quotepath=off", "--no-optional-locks", ...args], { cwd, windowsHide: true, timeout: 1e4, maxBuffer: 8 << 20, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }, (e, out) => e ? no(e) : ok(out))
+);
+var MAX = 200;
+var isOurs = (p) => p.startsWith(".orca/tasks/");
+async function lineCount(file) {
+  try {
+    const s = await stat(file);
+    if (!s.isFile() || s.size > 1 << 20) return 0;
+    const t = await readFile2(file);
+    if (t.includes(0)) return 0;
+    let n = 0;
+    for (const b of t) if (b === 10) n++;
+    return t.length && t.at(-1) !== 10 ? n + 1 : n;
+  } catch {
+    return 0;
+  }
+}
+async function changes(root, base) {
+  try {
+    const top = (await git(root, "rev-parse", "--show-toplevel")).trim();
+    const [num, extra] = await Promise.all([
+      base ? git(top, "diff", "--numstat", "-z", "--no-renames", base, "--") : Promise.resolve(""),
+      git(top, "ls-files", "--others", "--exclude-standard", "-z")
+    ]);
+    const out = [];
+    for (const rec of num.split("\0").filter(Boolean)) {
+      const [add, del, ...rest] = rec.split("	");
+      const p = rest.join("	");
+      if (p && !isOurs(p)) out.push({ path: p, add: Number(add) || 0, del: Number(del) || 0 });
+    }
+    for (const p of extra.split("\0").filter((x) => x && !isOurs(x)).slice(0, MAX)) out.push({ path: p, add: await lineCount(path4.join(top, p)), del: 0 });
+    return out;
+  } catch {
+    return null;
+  }
+}
+async function head(root) {
+  try {
+    return (await git(root, "rev-parse", "--verify", "HEAD")).trim();
+  } catch {
+    return void 0;
+  }
+}
+var sig = (f) => `${f.add}/${f.del}`;
+var baselineOf = (list) => Object.fromEntries(list.slice(0, MAX).map((f) => [f.path, sig(f)]));
+var sinceBaseline = (list, baseline = {}) => list.filter((f) => baseline[f.path] !== sig(f)).slice(0, MAX);
+
+// src/worker/images.ts
+import { mkdir as mkdir2, readdir, readFile as readFile3, rm, stat as stat2, writeFile as writeFile2 } from "node:fs/promises";
+import os3 from "node:os";
+import path5 from "node:path";
+var ROOT = path5.join(os3.homedir(), ".orca", "task-images");
+var NAME2 = /^[a-z0-9]+-[a-z0-9]+\.(png|jpg|gif|webp)$/;
+var TYPE = { png: "image/png", jpg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
+var THUMB = /^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/=]+$/;
+var MAX_PARTS = 80;
+var PART = 36 * 1024;
+var KEEP = 864e5;
+var invalid = (m) => Object.assign(new Error(m), { code: "invalid_params" });
+var Images = class _Images {
+  uploads = /* @__PURE__ */ new Map();
+  dir;
+  /** scope 区分不同的 Orca 数据目录，清理时不会删掉别处的图片 */
+  constructor(scope, root = ROOT) {
+    this.dir = path5.join(root, scope);
+  }
+  static valid = (id) => typeof id === "string" && NAME2.test(id);
+  file(id) {
+    if (!_Images.valid(id)) throw invalid("图片编号不正确");
+    return path5.join(this.dir, id);
+  }
+  /** 单条请求有大小上限，图片分段上传。收到最后一段时返回编号 */
+  async put(p) {
+    const now = Date.now();
+    for (const [k, u2] of this.uploads) if (now - u2.at > 12e4) this.uploads.delete(k);
+    const ext = Object.keys(TYPE).find((k) => TYPE[k] === p.type);
+    if (!ext || !(p.n > 0 && p.n <= MAX_PARTS) || !(p.i >= 0 && p.i < p.n) || typeof p.data !== "string") throw invalid("不支持这种图片");
+    const u = this.uploads.get(p.key) ?? { at: now, parts: [] };
+    if (p.i !== u.parts.length) throw invalid("图片上传中断，请重新添加");
+    u.at = now;
+    u.parts.push(p.data);
+    this.uploads.set(p.key, u);
+    if (u.parts.length < p.n) return null;
+    this.uploads.delete(p.key);
+    const all = u.parts.join("");
+    const at = all.indexOf("\n");
+    const thumb = all.slice(0, Math.max(0, at));
+    if (!THUMB.test(thumb)) throw invalid("不支持这种图片");
+    const id = `${now.toString(36)}-${Math.random().toString(36).slice(2, 10) || "0"}.${ext}`;
+    await mkdir2(this.dir, { recursive: true });
+    await writeFile2(this.file(id), Buffer.from(all.slice(at + 1), "base64"));
+    await writeFile2(this.file(id) + ".thumb", thumb);
+    return id;
+  }
+  /** 文件已经丢失时返回空 */
+  thumb(id) {
+    return readFile3(this.file(id) + ".thumb", "utf8").catch(() => null);
+  }
+  async read(id, i) {
+    const b = await readFile3(this.file(id)).catch(() => null);
+    if (!b) return null;
+    return { n: Math.max(1, Math.ceil(b.length / PART)), type: TYPE[id.split(".")[1]], data: b.subarray(i * PART, (i + 1) * PART).toString("base64") };
+  }
+  /** 删除没有被引用的图片。only 只检查指定的几张，不看存放时间 */
+  async clean(used, only) {
+    const ids = only ?? (await readdir(this.dir).catch(() => [])).filter(_Images.valid);
+    for (const id of ids) {
+      if (used.has(id)) continue;
+      const f = this.file(id);
+      if (!only) {
+        const at = (await stat2(f).catch(() => null))?.mtimeMs;
+        if (!at || Date.now() - at < KEEP) continue;
+      }
+      await rm(f, { force: true });
+      await rm(f + ".thumb", { force: true });
+    }
+  }
+};
+
+// src/worker/models.ts
+import { readFile as readFile4 } from "node:fs/promises";
+import os4 from "node:os";
+import path6 from "node:path";
 var SUPPORTED = /* @__PURE__ */ new Set(["codex", "claude", "antigravity"]);
 var ID = /^[\w.:/\-[\]]+$/;
-var MAX = 16;
+var MAX2 = 16;
 function codexDefault(toml) {
   const top = toml.split(/^\s*\[/m)[0];
   return /^\s*model\s*=\s*["']([^"']+)["']/m.exec(top)?.[1];
 }
-async function withModels(agents, ask, home = process.env.CODEX_HOME || path4.join(os3.homedir(), ".codex"), checkLocalConfig = true) {
+async function withModels(agents, ask, home = process.env.CODEX_HOME || path6.join(os4.homedir(), ".codex"), checkLocalConfig = true) {
   return Promise.all(
     agents.map(async (a) => {
       if (!a.installed || !SUPPORTED.has(a.id)) return a;
@@ -501,8 +647,8 @@ async function withModels(agents, ask, home = process.env.CODEX_HOME || path4.jo
         };
       });
       if (!models.length) return a;
-      const own = checkLocalConfig && a.id === "codex" ? codexDefault(await readFile2(path4.join(home, "config.toml"), "utf8").catch(() => "")) : void 0;
-      return { ...a, models: models.slice(0, MAX), ...own && !models.some((m) => m.id === own) ? { badDefault: own } : {} };
+      const own = checkLocalConfig && a.id === "codex" ? codexDefault(await readFile4(path6.join(home, "config.toml"), "utf8").catch(() => "")) : void 0;
+      return { ...a, models: models.slice(0, MAX2), ...own && !models.some((m) => m.id === own) ? { badDefault: own } : {} };
     })
   );
 }
@@ -661,137 +807,6 @@ var RemoteDiscovery = class {
     const args = envArgs(envId);
     const detected = await detectAgents(() => this.cli(["agent", "installed", ...args], { timeout: FETCH_TIMEOUT }));
     return withModels(detected, (id) => this.cli(["agent", "models", "--agent", id, ...args], { timeout: FETCH_TIMEOUT }), void 0, false);
-  }
-};
-
-// src/worker/git.ts
-var git_exports = {};
-__export(git_exports, {
-  baselineOf: () => baselineOf,
-  changes: () => changes,
-  head: () => head,
-  sinceBaseline: () => sinceBaseline
-});
-import { execFile as execFile2 } from "node:child_process";
-import { readFile as readFile3, stat } from "node:fs/promises";
-import path5 from "node:path";
-var git = (cwd, ...args) => new Promise(
-  (ok, no) => execFile2("git", ["-c", "core.quotepath=off", "--no-optional-locks", ...args], { cwd, windowsHide: true, timeout: 1e4, maxBuffer: 8 << 20, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }, (e, out) => e ? no(e) : ok(out))
-);
-var MAX2 = 200;
-var isOurs = (p) => p.startsWith(".orca/tasks/");
-async function lineCount(file) {
-  try {
-    const s = await stat(file);
-    if (!s.isFile() || s.size > 1 << 20) return 0;
-    const t = await readFile3(file);
-    if (t.includes(0)) return 0;
-    let n = 0;
-    for (const b of t) if (b === 10) n++;
-    return t.length && t.at(-1) !== 10 ? n + 1 : n;
-  } catch {
-    return 0;
-  }
-}
-async function changes(root, base) {
-  try {
-    const top = (await git(root, "rev-parse", "--show-toplevel")).trim();
-    const [num, extra] = await Promise.all([
-      base ? git(top, "diff", "--numstat", "-z", "--no-renames", base, "--") : Promise.resolve(""),
-      git(top, "ls-files", "--others", "--exclude-standard", "-z")
-    ]);
-    const out = [];
-    for (const rec of num.split("\0").filter(Boolean)) {
-      const [add, del, ...rest] = rec.split("	");
-      const p = rest.join("	");
-      if (p && !isOurs(p)) out.push({ path: p, add: Number(add) || 0, del: Number(del) || 0 });
-    }
-    for (const p of extra.split("\0").filter((x) => x && !isOurs(x)).slice(0, MAX2)) out.push({ path: p, add: await lineCount(path5.join(top, p)), del: 0 });
-    return out;
-  } catch {
-    return null;
-  }
-}
-async function head(root) {
-  try {
-    return (await git(root, "rev-parse", "--verify", "HEAD")).trim();
-  } catch {
-    return void 0;
-  }
-}
-var sig = (f) => `${f.add}/${f.del}`;
-var baselineOf = (list) => Object.fromEntries(list.slice(0, MAX2).map((f) => [f.path, sig(f)]));
-var sinceBaseline = (list, baseline = {}) => list.filter((f) => baseline[f.path] !== sig(f)).slice(0, MAX2);
-
-// src/worker/images.ts
-import { mkdir as mkdir2, readdir, readFile as readFile4, rm, stat as stat2, writeFile as writeFile2 } from "node:fs/promises";
-import os4 from "node:os";
-import path6 from "node:path";
-var ROOT = path6.join(os4.homedir(), ".orca", "task-images");
-var NAME2 = /^[a-z0-9]+-[a-z0-9]+\.(png|jpg|gif|webp)$/;
-var TYPE = { png: "image/png", jpg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
-var THUMB = /^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/=]+$/;
-var MAX_PARTS = 80;
-var PART = 36 * 1024;
-var KEEP = 864e5;
-var invalid = (m) => Object.assign(new Error(m), { code: "invalid_params" });
-var Images = class _Images {
-  uploads = /* @__PURE__ */ new Map();
-  dir;
-  /** scope 区分不同的 Orca 数据目录，清理时不会删掉别处的图片 */
-  constructor(scope, root = ROOT) {
-    this.dir = path6.join(root, scope);
-  }
-  static valid = (id) => typeof id === "string" && NAME2.test(id);
-  file(id) {
-    if (!_Images.valid(id)) throw invalid("图片编号不正确");
-    return path6.join(this.dir, id);
-  }
-  /** 单条请求有大小上限，图片分段上传。收到最后一段时返回编号 */
-  async put(p) {
-    const now = Date.now();
-    for (const [k, u2] of this.uploads) if (now - u2.at > 12e4) this.uploads.delete(k);
-    const ext = Object.keys(TYPE).find((k) => TYPE[k] === p.type);
-    if (!ext || !(p.n > 0 && p.n <= MAX_PARTS) || !(p.i >= 0 && p.i < p.n) || typeof p.data !== "string") throw invalid("不支持这种图片");
-    const u = this.uploads.get(p.key) ?? { at: now, parts: [] };
-    if (p.i !== u.parts.length) throw invalid("图片上传中断，请重新添加");
-    u.at = now;
-    u.parts.push(p.data);
-    this.uploads.set(p.key, u);
-    if (u.parts.length < p.n) return null;
-    this.uploads.delete(p.key);
-    const all = u.parts.join("");
-    const at = all.indexOf("\n");
-    const thumb = all.slice(0, Math.max(0, at));
-    if (!THUMB.test(thumb)) throw invalid("不支持这种图片");
-    const id = `${now.toString(36)}-${Math.random().toString(36).slice(2, 10) || "0"}.${ext}`;
-    await mkdir2(this.dir, { recursive: true });
-    await writeFile2(this.file(id), Buffer.from(all.slice(at + 1), "base64"));
-    await writeFile2(this.file(id) + ".thumb", thumb);
-    return id;
-  }
-  /** 文件已经丢失时返回空 */
-  thumb(id) {
-    return readFile4(this.file(id) + ".thumb", "utf8").catch(() => null);
-  }
-  async read(id, i) {
-    const b = await readFile4(this.file(id)).catch(() => null);
-    if (!b) return null;
-    return { n: Math.max(1, Math.ceil(b.length / PART)), type: TYPE[id.split(".")[1]], data: b.subarray(i * PART, (i + 1) * PART).toString("base64") };
-  }
-  /** 删除没有被引用的图片。only 只检查指定的几张，不看存放时间 */
-  async clean(used, only) {
-    const ids = only ?? (await readdir(this.dir).catch(() => [])).filter(_Images.valid);
-    for (const id of ids) {
-      if (used.has(id)) continue;
-      const f = this.file(id);
-      if (!only) {
-        const at = (await stat2(f).catch(() => null))?.mtimeMs;
-        if (!at || Date.now() - at < KEEP) continue;
-      }
-      await rm(f, { force: true });
-      await rm(f + ".thumb", { force: true });
-    }
   }
 };
 
@@ -999,9 +1014,11 @@ var Service = class {
       readOnly: this.store.readOnly
     };
   }
+  /** 生成前端列表与看板使用的任务摘要 */
   view(t) {
     const { run: r, ...rest } = t;
     if (!r) return rest;
+    const sessionKeys = this.sessionRefsOf(t).map((s) => s.key);
     return {
       ...rest,
       branch: r.branch,
@@ -1015,7 +1032,8 @@ var Service = class {
         interactive: r.interactive,
         chat: !!r.chat,
         hasSession: !!r.chat || !!r.sessionId && RESUMABLE.has(t.agent),
-        hasTerminal: !!r.terminalId
+        hasTerminal: !!r.terminalId,
+        ...sessionKeys.length ? { sessionKeys } : {}
       }
     };
   }
@@ -1649,15 +1667,148 @@ var Service = class {
       this.log(`随任务 ${code(t)} 恢复重新打开会话失败：${textOf(e)}`);
     }
   }
-  delete(id) {
+  /** 提取单个任务关联的本地与远程会话引用列表 */
+  sessionRefsOf(t) {
+    const r = t.run;
+    if (!r) return [];
+    const scope = r.envId || "local";
+    const taskCode = code(t);
+    const refs = [];
+    if (r.chat) refs.push({ kind: "chat", id: r.chat, envId: r.envId, key: `chat:${scope}:${r.chat}`, taskCode });
+    if (r.terminalId) refs.push({ kind: "terminal", id: r.terminalId, envId: r.envId, key: `term:${scope}:${r.terminalId}`, taskCode });
+    return refs;
+  }
+  /** 清理单个被删任务关联的挂起定时器与临时运行态缓存 */
+  clearTaskState(id) {
+    clearTimeout(this.posting.get(id));
+    this.posting.delete(id);
+    clearTimeout(this.filing.get(id));
+    this.filing.delete(id);
+    clearTimeout(this.reading.get(id));
+    this.reading.delete(id);
+    this.missing.delete(id);
+    this.grace.delete(id);
+    this.worked.delete(id);
+    this.readAt.delete(id);
+    for (const [token, entry] of this.undos) {
+      if (entry.before.id === id) this.undos.delete(token);
+    }
+  }
+  /** 同步清理单条独占关联会话（支持本地与远程聊天会话及终端会话） */
+  async cleanupSessionRef(ref2) {
+    const remote = !!ref2.envId;
+    if (ref2.kind === "chat") {
+      const del = this.d.chat?.delete;
+      if (!del) {
+        const message = "Orca 宿主暂未开放聊天会话删除接口，请在 Orca 侧栏手动删除";
+        this.log(`删除任务 ${ref2.taskCode} 关联${remote ? "远程" : "本地"}聊天会话 ${ref2.id} 跳过：${message}`);
+        return { deleted: false, failure: { sessionId: ref2.id, taskCode: ref2.taskCode, remote, message } };
+      }
+      try {
+        await (ref2.envId ? del(ref2.id, ref2.envId) : del(ref2.id));
+        this.log(`已随任务 ${ref2.taskCode} 同步删除${remote ? "远程" : "本地"}聊天会话：${ref2.id}`);
+        return { deleted: true };
+      } catch (e) {
+        const msg = textOf(e);
+        if (/not[_\s-]*found|no such|does not exist/i.test(msg)) {
+          this.log(`任务 ${ref2.taskCode} 关联聊天会话 ${ref2.id} 已不存在，按已清理处理`);
+          return { deleted: true };
+        }
+        this.log(`随任务 ${ref2.taskCode} 删除${remote ? "远程" : "本地"}聊天会话 ${ref2.id} 失败：${msg}`);
+        return { deleted: false, failure: { sessionId: ref2.id, taskCode: ref2.taskCode, remote, message: msg } };
+      }
+    }
+    this.open.delete(ref2.id);
+    try {
+      await this.closeTerminal(ref2.id, ref2.envId);
+      this.log(`已随任务 ${ref2.taskCode} 同步关闭${remote ? "远程" : "本地"}终端会话：${ref2.id}`);
+      return { deleted: true };
+    } catch (e) {
+      const msg = textOf(e);
+      if (/no live terminal|no terminal|not[_\s-]*found/i.test(msg)) {
+        this.log(`任务 ${ref2.taskCode} 关联终端 ${ref2.id} 已关闭，按已清理处理`);
+        return { deleted: true };
+      }
+      this.log(`随任务 ${ref2.taskCode} 关闭${remote ? "远程" : "本地"}终端会话 ${ref2.id} 失败：${msg}`);
+      return { deleted: false, failure: { sessionId: ref2.id, taskCode: ref2.taskCode, remote, message: msg } };
+    }
+  }
+  /** 永久删除单个任务并按独占/共享规则同步清理关联会话 */
+  async delete(id) {
     this.writable();
     const t = this.need(id);
-    this.store.remove(id);
-    void this.cleanImages(this.imagesOf(t));
-    this.missing.delete(id);
-    this.d.post("removed", { id });
+    if (t.status === "running") throw new UserError("进行中的任务无法删除，请先停止", "conflict");
+    return this.deleteMany([id]);
+  }
+  /** 批量永久删除多个任务，自动保护进行中任务并按独占/共享规则清理关联会话 */
+  async deleteMany(ids) {
+    this.writable();
+    const uniqueIds = [...new Set((ids ?? []).map((x) => String(x ?? "").trim()).filter(Boolean))];
+    if (!uniqueIds.length) throw new UserError("请选择要删除的任务", "invalid_params");
+    const targets = [];
+    const skipped = [];
+    for (const id of uniqueIds) {
+      const t = this.store.tasks.get(id);
+      if (!t) continue;
+      if (t.status === "running") {
+        const reason = "进行中的任务无法删除，请先停止";
+        skipped.push({ id: t.id, code: code(t), title: t.title, reason });
+        this.log(`跳过删除进行中任务：${code(t)} ${t.title}`);
+        continue;
+      }
+      targets.push(t);
+    }
+    if (!targets.length) {
+      if (skipped.length) throw new UserError("进行中的任务无法删除，请先停止", "conflict");
+      throw new UserError("任务已经不存在", "invalid_params");
+    }
+    const deletingSet = new Set(targets.map((t) => t.id));
+    const remainingKeys = /* @__PURE__ */ new Set();
+    for (const task of this.store.tasks.values()) {
+      if (deletingSet.has(task.id)) continue;
+      for (const ref2 of this.sessionRefsOf(task)) remainingKeys.add(ref2.key);
+    }
+    const exclusiveRefs = /* @__PURE__ */ new Map();
+    const retainedKeys = /* @__PURE__ */ new Set();
+    for (const t of targets) {
+      for (const ref2 of this.sessionRefsOf(t)) {
+        if (remainingKeys.has(ref2.key)) {
+          if (!retainedKeys.has(ref2.key)) {
+            retainedKeys.add(ref2.key);
+            this.log(`保留共享会话 ${ref2.id}（仍被其他任务关联），仅解除任务 ${ref2.taskCode} 的关联`);
+          }
+        } else if (!exclusiveRefs.has(ref2.key)) {
+          exclusiveRefs.set(ref2.key, { kind: ref2.kind, id: ref2.id, envId: ref2.envId, taskCode: ref2.taskCode });
+        }
+      }
+    }
+    this.log(`开始删除 ${targets.length} 个任务：${targets.map((t) => code(t)).join("、")}（独占会话 ${exclusiveRefs.size} 个，共享保留 ${retainedKeys.size} 个）`);
+    const allImages = [];
+    const deletedIds = [];
+    for (const t of targets) {
+      this.clearTaskState(t.id);
+      this.store.remove(t.id);
+      allImages.push(...this.imagesOf(t));
+      deletedIds.push(t.id);
+      this.d.post("removed", { id: t.id });
+    }
+    if (allImages.length) void this.cleanImages(allImages);
     void this.updateBar();
-    return null;
+    let deletedSessions = 0;
+    const sessionFailures = [];
+    for (const ref2 of exclusiveRefs.values()) {
+      const outcome = await this.cleanupSessionRef(ref2);
+      if (outcome.deleted) deletedSessions++;
+      else if (outcome.failure) sessionFailures.push(outcome.failure);
+    }
+    this.log(`删除任务完成：已删任务 ${deletedIds.length} 个，跳过 ${skipped.length} 个，已清理会话 ${deletedSessions} 个，保留共享会话 ${retainedKeys.size} 个，会话清理异常 ${sessionFailures.length} 个`);
+    return {
+      deletedIds,
+      skipped,
+      deletedSessions,
+      retainedSessions: retainedKeys.size,
+      sessionFailures
+    };
   }
   imagesOf(t) {
     return [...t.images ?? [], ...(t.accept ?? []).flatMap((a) => a?.images ?? [])];
@@ -1934,7 +2085,7 @@ var Service = class {
     const r = t.run;
     if (!r?.local) return;
     const all = await this.git.changes(r.path, r.base);
-    const files = all ? this.git.sinceBaseline(all, r.baseline) : [...this.edits.get(r) ?? []].map((path8) => ({ path: path8, add: -1, del: -1 }));
+    const files = all ? this.git.sinceBaseline(all, r.baseline) : [...this.edits.get(r) ?? []].map((path9) => ({ path: path9, add: -1, del: -1 }));
     if (t.run !== r || t.archivedAt || JSON.stringify(files) === JSON.stringify(r.files)) return;
     r.files = files;
     this.touch(t, true);
@@ -2113,6 +2264,247 @@ var Service = class {
   }
 };
 
+// src/worker/bridge.ts
+var MAX_BODY = 1024 * 1024;
+var STATUS_LABEL = { todo: "未开始", running: "进行中", pending: "待处理", done: "已完成" };
+var PRIORITIES = /* @__PURE__ */ new Set(["urgent", "high", "normal", "low"]);
+function defaultBridgeDir() {
+  return process.env.ORCA_TASKS_BRIDGE_DIR || path7.join(os5.homedir(), ".orca-tasks");
+}
+function normalizeMatchPath(raw) {
+  const cleaned = raw.replace(/[\\/]+/g, "/").replace(/\/+$/, "");
+  return process.platform === "win32" || /^[a-z]:/i.test(cleaned) ? cleaned.toLowerCase() : cleaned;
+}
+function formatTaskSummary(task) {
+  return {
+    code: code(task),
+    title: task.title,
+    project: task.projectName,
+    status: STATUS_LABEL[task.status],
+    priority: task.priority,
+    due: task.due,
+    waiting_for: task.status === "pending" ? task.run?.ask?.slice(0, 300) : void 0
+  };
+}
+function pickAgentForWorkspace(service2, workspace, prefer, requestedAgent) {
+  const envAgents = workspace.envId ? service2.envs.find((e) => e.id === workspace.envId)?.agents ?? service2.agents : service2.agents;
+  const list = envAgents.length ? envAgents : service2.agents;
+  const want = requestedAgent?.trim().toLowerCase();
+  const matched = want ? list.find((a) => a.id.toLowerCase() === want || a.name.toLowerCase() === want) : void 0;
+  const chosen = matched ?? list.find((a) => a.id === prefer.agent && a.installed) ?? list.find((a) => a.installed) ?? list[0];
+  const agent = chosen?.id ?? want ?? "codex";
+  const models = chosen?.models ?? [];
+  const model = prefer.agent === agent && prefer.model && models.some((m) => m.id === prefer.model) ? prefer.model : chosen?.badDefault ? models[0]?.id : void 0;
+  const effort = model && prefer.agent === agent && prefer.model === model ? prefer.effort : void 0;
+  return { agent, model, effort };
+}
+function resolveWorkspace(service2, projectParam, preferWorkspaceId) {
+  const want = projectParam.trim();
+  const isCurrentPlaceholder = !want || want === "当前会话项目" || want.toLowerCase() === "current";
+  if (isCurrentPlaceholder) {
+    const preferred = preferWorkspaceId ? service2.workspaces.find((w) => w.id === preferWorkspaceId) : void 0;
+    const fallback = preferred ?? service2.workspaces[0];
+    if (fallback) return fallback;
+    throw new UserError("还没有可用项目，请先在 Orca 中添加项目后再建单", "invalid_params");
+  }
+  const normalizedWant = normalizeMatchPath(want);
+  const byPath = service2.workspaces.filter((w) => w.path && (normalizedWant + "/").startsWith(normalizeMatchPath(w.path) + "/")).sort((a, b) => b.path.length - a.path.length)[0];
+  if (byPath) return byPath;
+  const named = findProjects(service2.projects, want);
+  const exact = named.filter((p) => p.name.toLowerCase() === want.toLowerCase());
+  const pickedProject = exact.length === 1 ? exact[0] : named.length === 1 ? named[0] : void 0;
+  if (pickedProject) {
+    const ws = service2.workspaces.find((w) => w.projectId === pickedProject.id);
+    if (ws) return ws;
+  }
+  const choices = (named.length ? named : service2.projects).slice(0, 30).map((p) => p.name).join("、");
+  throw new UserError(`请指定项目。可选：${choices || "还没有项目，请先在 Orca 里添加"}`, "invalid_params");
+}
+async function readJsonBody(req) {
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.length;
+    if (total > MAX_BODY) throw new UserError("请求体过大", "too_large");
+    chunks.push(buf);
+  }
+  const raw = Buffer.concat(chunks).toString("utf8").trim();
+  if (!raw) return {};
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new UserError("请求体不是有效的 JSON", "invalid_params");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new UserError("请求体必须是 JSON 对象", "invalid_params");
+  }
+  return parsed;
+}
+function sendJson(res, status, payload) {
+  const body = JSON.stringify(payload);
+  res.writeHead(status, { "content-type": "application/json; charset=utf-8", "content-length": Buffer.byteLength(body) });
+  res.end(body);
+}
+var Bridge = class {
+  deps;
+  dir;
+  file;
+  token;
+  server;
+  port = 0;
+  constructor(deps) {
+    this.deps = deps;
+    this.dir = deps.dir ?? defaultBridgeDir();
+    this.file = path7.join(this.dir, "bridge.json");
+    this.token = randomBytes(24).toString("hex");
+  }
+  /** 启动本机环回监听并原子写入桥接信息文件 */
+  async start() {
+    if (this.server) return { port: this.port, token: this.token, pid: process.pid, version: this.deps.version ?? "1.0.0" };
+    const server = http.createServer((req, res) => {
+      void this.handleRequest(req, res);
+    });
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", () => {
+        server.off("error", reject);
+        resolve();
+      });
+    });
+    const addr = server.address();
+    if (!addr || typeof addr === "string") {
+      server.close();
+      throw new Error("无法获取本机桥接监听端口");
+    }
+    this.server = server;
+    this.port = addr.port;
+    const info = {
+      port: this.port,
+      token: this.token,
+      pid: process.pid,
+      version: this.deps.version ?? "1.0.0"
+    };
+    await mkdir3(this.dir, { recursive: true });
+    const tmp = `${this.file}.${process.pid}.${Date.now()}.tmp`;
+    await writeFile3(tmp, JSON.stringify(info, null, 2) + "\n", { encoding: "utf8", mode: 384 });
+    await rename(tmp, this.file);
+    this.deps.log?.(`本机建单桥接已启动：127.0.0.1:${this.port}`);
+    return info;
+  }
+  /** 停止桥接服务并清理属于当前进程的桥接描述文件 */
+  async close() {
+    const server = this.server;
+    this.server = void 0;
+    if (server) {
+      await new Promise((resolve) => server.close(() => resolve()));
+    }
+    try {
+      const text = await readFile5(this.file, "utf8");
+      const data = JSON.parse(text);
+      if (data.token === this.token && data.pid === process.pid) {
+        await rm2(this.file, { force: true });
+      }
+    } catch {
+    }
+    this.deps.log?.("本机建单桥接已停止");
+  }
+  /** 校验请求来源与鉴权令牌并分发至具体工具方法 */
+  async handleRequest(req, res) {
+    if (req.method !== "POST" || req.url !== "/rpc") {
+      sendJson(res, 404, { error: { code: "not_found", message: "未找到接口" } });
+      return;
+    }
+    const auth = req.headers.authorization;
+    if (auth !== `Bearer ${this.token}`) {
+      this.deps.log?.("本机建单桥接拒绝了未授权请求");
+      sendJson(res, 401, { error: { code: "unauthorized", message: "未授权的桥接请求" } });
+      return;
+    }
+    try {
+      const body = await readJsonBody(req);
+      const method = typeof body.method === "string" ? body.method : "";
+      const params = body.params && typeof body.params === "object" ? body.params : {};
+      const result = await this.dispatch(method, params);
+      sendJson(res, 200, { result });
+    } catch (error) {
+      const codeName = error instanceof UserError ? error.code : "action_failed";
+      const message = error?.message ?? String(error);
+      if (!(error instanceof UserError)) this.deps.log?.(`本机建单桥接执行失败：${message}`);
+      sendJson(res, error instanceof UserError ? 400 : 500, { error: { code: codeName, message } });
+    }
+  }
+  /** 按方法名执行建单、查单或打开看板逻辑 */
+  async dispatch(method, params) {
+    if (method === "tool.create") return this.createTask(params);
+    if (method === "tool.list") return this.listTasks(params);
+    if (method === "board.open") return this.openBoard();
+    throw new UserError(`不支持的桥接方法 ${method}`, "invalid_params");
+  }
+  /** 供外部会话调用：在 Orca 看板中创建任务并按需立即启动 */
+  async createTask(params) {
+    const service2 = this.deps.service;
+    const title = String(params.title ?? "").trim();
+    if (!title) throw new UserError("请填写任务标题", "invalid_params");
+    const snap = await service2.snapshot();
+    const workspace = resolveWorkspace(service2, String(params.project ?? ""), snap.prefer.workspaceId);
+    const chosen = pickAgentForWorkspace(
+      service2,
+      workspace,
+      snap.prefer,
+      typeof params.agent === "string" ? params.agent : void 0
+    );
+    const rawPriority = typeof params.priority === "string" ? params.priority : "normal";
+    const priority = PRIORITIES.has(rawPriority) ? rawPriority : "normal";
+    const accept = (Array.isArray(params.acceptance) ? params.acceptance : []).map((item) => ({ text: String(item ?? "").trim(), done: false })).filter((item) => item.text);
+    const saved = await service2.save({
+      title,
+      desc: typeof params.description === "string" ? params.description : "",
+      accept,
+      projectId: workspace.projectId,
+      workspaceId: workspace.id,
+      agent: chosen.agent,
+      model: chosen.model,
+      effort: chosen.effort,
+      priority,
+      worktree: !!params.worktree,
+      start: typeof params.start === "string" ? params.start : void 0,
+      due: typeof params.due === "string" ? params.due : void 0,
+      run: !!params.run
+    });
+    const created = saved.task;
+    this.deps.log?.(`本机建单桥接已创建任务：${code(created)} ${created.title}（${created.projectName}，run=${!!params.run}）`);
+    return {
+      code: code(created),
+      title: created.title,
+      project: created.projectName,
+      status: STATUS_LABEL[created.status],
+      priority: created.priority,
+      due: created.due,
+      error: saved.error
+    };
+  }
+  /** 供外部会话调用：按状态查询未归档任务列表 */
+  async listTasks(params) {
+    const service2 = this.deps.service;
+    const snap = await service2.snapshot();
+    const status = typeof params.status === "string" ? params.status : "";
+    const all = snap.tasks.filter((t) => !t.archivedAt && (!status || t.status === status)).sort((a, b) => b.updatedAt - a.updatedAt);
+    return {
+      total: all.length,
+      tasks: all.slice(0, 50).map((t) => formatTaskSummary(t))
+    };
+  }
+  /** 供外部会话调用：打开 Orca 任务看板并返回当前概况 */
+  async openBoard() {
+    const err = await this.deps.openBoard();
+    if (err) throw new UserError(err, "action_failed");
+    const data = await this.listTasks({});
+    return { opened: true, ...data };
+  }
+};
+
 // src/worker/store.ts
 var VERSION = 1;
 var CHUNK = 150 * 1024;
@@ -2288,6 +2680,7 @@ var Store = class {
 
 // src/worker/index.ts
 var service;
+var bridge;
 var timers = [];
 var store;
 async function activate(orca) {
@@ -2352,6 +2745,7 @@ async function activate(orca) {
   on("task.archive", (v) => s.archive(v.id));
   on("task.restore", (v) => s.restore(v.id));
   on("task.delete", (v) => s.delete(v.id));
+  on("task.deleteMany", (v) => s.deleteMany(v.ids));
   on("task.undo", (v) => s.undo(v.token));
   on("settings.save", (v) => s.saveSettings(v));
   on("image.put", (v) => s.images.put(v));
@@ -2407,9 +2801,9 @@ async function activate(orca) {
     let error = "";
     for (const w of order2.slice(0, 5)) {
       try {
-        const dir = path7.join(w.path, ".orca", "tasks");
-        await mkdir3(dir, { recursive: true });
-        await keep(path7.join(dir, ".gitignore"), "*\n");
+        const dir = path8.join(w.path, ".orca", "tasks");
+        await mkdir4(dir, { recursive: true });
+        await keep(path8.join(dir, ".gitignore"), "*\n");
         await placeBoard(dir);
         if (w !== cur) await orca.host.call("workspace.open", { workspaceId: w.id });
         await orca.host.call("editor.open", { workspaceId: w.id, path: `.orca/tasks/${BOARD}` });
@@ -2421,17 +2815,22 @@ async function activate(orca) {
     return "任务看板打开失败：" + error;
   }
   await ready;
+  bridge = new Bridge({ service: s, openBoard, log });
+  void bridge.start().catch((e) => log("启动本机建单桥接失败：" + e.message));
   timers = [setInterval(() => void s.tick(), 5e3), setInterval(() => {
     s.sweep();
     void s.cleanImages();
   }, 36e5)];
 }
 async function keep(file, text) {
-  const old = await readFile5(file, "utf8").catch(() => null);
-  if (old !== text) await writeFile3(file, text);
+  const old = await readFile6(file, "utf8").catch(() => null);
+  if (old !== text) await writeFile4(file, text);
 }
 async function deactivate() {
   timers.forEach(clearInterval);
+  await bridge?.close().catch(() => {
+  });
+  bridge = void 0;
   service?.dispose();
   await store?.flush();
 }

@@ -3155,3 +3155,225 @@
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
   pointer-events: none;
 }
+
+/* ---------- 批量选择与删除确认 ---------- */
+.ot .batch-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 28px 12px;
+  padding: 8px 12px 8px 14px;
+  border-radius: var(--r-l);
+  background: var(--run-soft);
+  box-shadow: inset 0 0 0 1px var(--run-line);
+}
+.ot.w-m .batch-bar {
+  margin: 0 20px 10px;
+}
+.ot .batch-sep {
+  width: 1px;
+  height: 14px;
+  background: var(--run-line);
+  flex: none;
+}
+.ot .batch-cnt {
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 500;
+}
+.ot .batch-note {
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 400;
+}
+.ot .bck {
+  gap: 7px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+}
+.ot .bck.off {
+  cursor: default;
+  color: var(--ink-4);
+}
+.ot .bcb {
+  width: 17px;
+  height: 17px;
+  border-radius: 5px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1.5px var(--line-3);
+  color: #ffffff;
+  transition: background 0.12s, box-shadow 0.12s;
+}
+.ot .bcb.on {
+  background: #2563eb;
+  box-shadow: none;
+}
+.dark .ot .bcb.on {
+  background: #4f7cff;
+}
+.ot .bcb.off {
+  background: var(--idle-soft);
+  box-shadow: inset 0 0 0 1.5px var(--line-2);
+  opacity: 0.6;
+}
+.ot .col-all {
+  font-size: 12px;
+  color: var(--ink-2);
+  padding: 2px 6px;
+  border-radius: 6px;
+  transition: background 0.12s, color 0.12s;
+}
+.ot .col-all:hover:not(.off) {
+  background: var(--hover);
+  color: var(--ink);
+}
+.ot .card.batching {
+  cursor: pointer;
+}
+.ot .card.batching.locked {
+  cursor: default;
+}
+.ot .card.batching.picked {
+  background: color-mix(in srgb, var(--run-soft) 72%, var(--surface));
+  box-shadow: inset 0 0 0 1.5px #2563eb, 0 2px 10px -4px rgba(37, 99, 235, 0.25);
+}
+.dark .ot .card.batching.picked {
+  box-shadow: inset 0 0 0 1.5px #4f7cff, 0 2px 12px -4px rgba(79, 124, 255, 0.28);
+}
+.ot .card-acts.muted,
+.ot .tr .end.muted {
+  opacity: 0.42;
+  pointer-events: none;
+}
+.ot .tr.batching.locked {
+  cursor: default;
+}
+.ot .tr.batching.picked {
+  background: color-mix(in srgb, var(--run-soft) 78%, var(--canvas));
+}
+.ot .tr.batching.picked:hover {
+  background: var(--run-soft);
+}
+.ot .modal.del-modal .m-h {
+  padding: 14px 16px 0 24px;
+}
+.ot .modal.del-modal .m-h h2 {
+  visibility: hidden;
+  font-size: 0;
+}
+.ot .modal.del-modal .m-b {
+  padding-top: 2px;
+}
+.ot .del-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.ot .del-badge {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.ot .del-badge svg.i {
+  width: 19px;
+  height: 19px;
+}
+.ot .del-head h3 {
+  font-size: 17px;
+  line-height: 24px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.ot .del-head p {
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.ot .del-scope {
+  margin-top: 12px;
+  padding: 10px 13px;
+  border-radius: var(--r-m);
+  background: var(--sunken);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ink);
+}
+.ot .del-scope li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ot .del-scope li .dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--danger);
+  flex: none;
+}
+.ot .del-scope li.safe {
+  color: var(--ink-2);
+}
+.ot .del-scope li.safe .dot {
+  background: var(--run);
+}
+.ot .del-list {
+  margin-top: 12px;
+  border-radius: var(--r-l);
+  background: var(--sunken);
+  box-shadow: inset 0 0 0 1px var(--line);
+  max-height: 210px;
+  overflow-y: auto;
+  padding: 4px 12px;
+}
+.ot .del-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 38px;
+  padding: 6px 0;
+  font-size: 13px;
+}
+.ot .del-row + .del-row {
+  border-top: 1px solid var(--line);
+}
+.ot .del-code {
+  color: var(--ink-3);
+  font-size: 12px;
+  min-width: 60px;
+  flex: none;
+}
+.ot .del-ttl {
+  flex: 1;
+  min-width: 0;
+  font-weight: 500;
+  color: var(--ink);
+}
+.ot .del-st {
+  color: var(--ink-3);
+  font-size: 12px;
+  flex: none;
+}
+.ot .del-warn {
+  margin-top: 12px;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: var(--r-m);
+  background: var(--wait-soft);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.ot .del-warn svg.i {
+  color: var(--wait);
+  margin-top: 2px;
+}
