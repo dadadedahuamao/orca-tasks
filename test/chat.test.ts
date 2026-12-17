@@ -249,7 +249,7 @@ test('整理会话内容', () => {
   assert.deepEqual(turnOf(m), { said: '恢复', error: '' })
   assert.equal(turnOf(toMessages([user('说明'), agent('好'), error('断开')])).error, '断开')
 })
-test('打开本机聊天会话优先直接打开独立新窗口，不切走主窗口', async () => {
+test('打开本机聊天会话直接在当前窗口切换工作区，不再打开独立新窗口', async () => {
   const opened: string[] = []
   const activated: string[] = []
   const chat: ChatApi = {
@@ -265,6 +265,7 @@ test('打开本机聊天会话优先直接打开独立新窗口，不切走主�
     },
     activate: async (selector) => {
       activated.push(selector)
+      x.s.onFocus('w1')
       return {}
     }
   }
@@ -273,11 +274,11 @@ test('打开本机聊天会话优先直接打开独立新窗口，不切走主�
   x.calls.length = 0
   const res = await x.s.focus(task.id)
   assert.equal(res, null)
-  assert.deepEqual(opened, ['id:w1'])
-  assert.deepEqual(activated, [])
-  assert.ok(!x.calls.some(([m]) => m === 'workspace.open'), '成功打开独立新窗口后不再切走主窗口')
+  assert.deepEqual(opened, [], '不再新开独立窗口')
+  assert.ok(x.calls.some(([m]) => m === 'workspace.open'), '应在当前窗口调用 workspace.open')
+  assert.deepEqual(activated, ['id:w1'])
 })
-test('独立新窗口打开失败时降级切换原窗口，全部失败返回定位提示', async () => {
+test('当前窗口切换工作区失败时返回定位提示且不新开独立窗口', async () => {
   const opened: string[] = []
   const activated: string[] = []
   const chat: ChatApi = {
@@ -289,7 +290,7 @@ test('独立新窗口打开失败时降级切换原窗口，全部失败返回�
     closeTerminal: async () => ({}),
     openWindow: async (selector) => {
       opened.push(selector)
-      throw new Error('open failed')
+      return { windowKey: 'win-2' }
     },
     activate: async (selector) => {
       activated.push(selector)
@@ -299,7 +300,7 @@ test('独立新窗口打开失败时降级切换原窗口，全部失败返回�
   const x = await setup({ chat })
   const { task } = await x.s.save(x.input({ run: true }))
   const res = await x.s.focus(task.id)
-  assert.deepEqual(opened, ['id:w1', 'path:D:/work/app'])
+  assert.deepEqual(opened, [], '失败时也不得新开独立窗口')
   assert.deepEqual(activated, ['id:w1', 'path:D:/work/app'])
   assert.deepEqual(res, { fallback: true, projectName: '平台', branch: 'main', title: 'ORC-001 修复分页' })
 })

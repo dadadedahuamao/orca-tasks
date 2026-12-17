@@ -60,7 +60,7 @@ export interface Actions {
   confirm(t: TaskView): void
   resume(t: TaskView): void
   reply(t: TaskView, text: string, msg?: string): void
-  /** 在独立新窗口打开会话或切换到终端 */
+  /** 在当前窗口切换到会话所在工作区或终端 */
   terminal(t: TaskView): void
   sure(type: ConfirmType, t: TaskView): void
   /** 执行单个或批量任务删除并提示关联会话清理结果 */

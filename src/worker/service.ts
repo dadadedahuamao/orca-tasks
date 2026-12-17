@@ -777,24 +777,16 @@ export class Service {
           ].filter(Boolean)
         )
       ]
-      // 优先以独立新窗口打开目标工作区会话，保持主窗口任务看板不动
-      if (this.d.chat?.openWindow) {
-        for (const sel of selectors) {
-          try {
-            await this.d.chat.openWindow(sel)
-            this.log(`已通过独立新窗口打开任务 ${code(t)} 会话（选择器：${sel}）`)
-            return null
-          } catch (e) {
-            this.log(`通过独立新窗口打开任务 ${code(t)} 失败（${sel}）：${textOf(e)}`)
-          }
-        }
-      }
-      // 独立新窗口不可用时降级为在原窗口切换到目标工作区
+      // 直接在当前主窗口切换到目标工作区，不再新开独立窗口
       await this.call('workspace.open', { workspaceId: r.workspaceId }).catch((e) => {
         this.log(`通过 workspace.open 切换工作区失败（${r.workspaceId}）：${textOf(e)}`)
       })
       let focused = await this.waitWorkspaceFocused(r.workspaceId)
-      if (!focused && this.d.chat?.activate) {
+      if (focused) {
+        this.log(`已在当前窗口切换到任务 ${code(t)} 会话所在工作区（${r.workspaceId}）`)
+        return null
+      }
+      if (this.d.chat?.activate) {
         for (const sel of selectors) {
           try {
             await this.d.chat.activate(sel)
