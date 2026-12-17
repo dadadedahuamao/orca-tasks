@@ -86,6 +86,7 @@ export default async function activate(orca: OrcaWorkerApi) {
   on('task.archive', (v: Id) => s.archive(v.id))
   on('task.restore', (v: Id) => s.restore(v.id))
   on('task.delete', (v: Id) => s.delete(v.id))
+  on('task.deleteMany', (v: { ids: string[] }) => s.deleteMany(v.ids))
   on('task.undo', (v: { token: string }) => s.undo(v.token))
   on('settings.save', (v: { autoArchiveDays?: number; archiveChatWithTask?: boolean }) => s.saveSettings(v))
   on('image.put', (v: ImagePart) => s.images.put(v))

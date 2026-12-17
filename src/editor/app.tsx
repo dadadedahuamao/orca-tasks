@@ -1,21 +1,22 @@
 // 应用根组件：载入数据、接收推送、执行操作、保存界面状态
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
-import type { Meta, Settings, Snapshot, Status, Task, TaskInput, TaskView } from '../shared/types.ts'
+import type { DeleteResult, Meta, Settings, Snapshot, Status, Task, TaskInput, TaskView } from '../shared/types.ts'
 import { addDays, code, dayKey, monday, range, recentProjects } from '../shared/util.ts'
-import { type Anchor, Icon, rectOf, surfaceOpen } from './base.tsx'
+import { type Anchor, Icon, rectOf, surfaceOpen, TriCheck } from './base.tsx'
 import { Archive } from './drawer.tsx'
 import { agentOf, type Api, db, env, hasRemoteEnvs, onlineEnvs } from './env.ts'
 import { bindImages } from './images.tsx'
 import { Help } from './help.tsx'
-import { Confirm, CONFIRM, type ConfirmType, type Draft, Policy, Reject, RunModal, TaskForm } from './forms.tsx'
+import { Confirm, CONFIRM, type ConfirmType, DeleteConfirm, type Draft, Policy, Reject, RunModal, TaskForm } from './forms.tsx'
 import { AgentPop, FilterPop, PrioPop, ProjectPop, TaskMenu } from './menus.tsx'
-import { Board, EMPTY, type Filter, List, matches, Timeline } from './views.tsx'
+import { type BatchState, Board, EMPTY, type Filter, groupCheckState, List, matches, Timeline } from './views.tsx'
 
 export type ModalState =
   | { type: 'new'; init?: Partial<Draft>; schedule?: boolean }
   | { type: 'edit'; id: string; init?: Partial<Draft> }
   | { type: 'reject'; id: string; text?: string }
   | { type: 'run' | ConfirmType; id: string }
+  | { type: 'delete'; ids: string[] }
   | { type: 'policy' | 'about' | 'feedback' }
 export interface PopState {
   type: 'project' | 'agent' | 'filter' | 'menu' | 'priority' | 'help'
@@ -58,6 +59,8 @@ export interface Actions {
   /** 在独立新窗口打开会话或切换到终端 */
   terminal(t: TaskView): void
   sure(type: ConfirmType, t: TaskView): void
+  /** 执行单个或批量任务删除并提示关联会话清理结果 */
+  deleteTasks(ids: string[]): void
   /** 保存归档设置，支持部分字段增量更新 */
   policy(settings: Partial<Settings>, opts?: { close?: boolean; toast?: string }): void
   /** 刷新 Agent 与模型元数据 */
@@ -123,6 +126,8 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
   const [toast, setToast] = useState<Toast | null>(null)
   const [dragging, setDrag] = useState<TaskView | null>(null)
   const [busy, setBusy] = useState(false)
+  const [selectMode, setSelectMode] = useState(false)
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
   const root = useRef<HTMLDivElement>(null)
   const search = useRef<HTMLInputElement>(null)
   const draft = useRef<unknown>(null)
@@ -344,15 +349,36 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
       if (type === 'move') return void change('task.archive', t, '已移入归档')
       if (type === 'restore') return void change('task.restore', t, '已恢复到看板')
       void act(async () => {
-        if (type === 'stop') put(await api.request('task.stop', { id: t.id }))
-        else {
-          await api.request('task.delete', { id: t.id })
-          setTasks((l) => l.filter((o) => o.id !== t.id))
-        }
+        put(await api.request('task.stop', { id: t.id }))
         openModal(null)
-        say(type === 'stop' ? '任务已停止' : '任务已删除')
+        say('任务已停止')
       })
     },
+    deleteTasks: (ids) =>
+      void act(async () => {
+        const res: DeleteResult = ids.length === 1 ? await api.request('task.delete', { id: ids[0] }, SLOW) : await api.request('task.deleteMany', { ids }, SLOW)
+        const removedSet = new Set(res.deletedIds)
+        setTasks((l) => l.filter((o) => !removedSet.has(o.id)))
+        setSelectedIds((prev) => prev.filter((id) => !removedSet.has(id)))
+        setSelectMode(false)
+        setSelectedIds([])
+        openModal(null)
+        const parts: string[] = [`已删除 ${res.deletedIds.length} 个任务`]
+        if (res.deletedSessions > 0) parts.push(`同步清理 ${res.deletedSessions} 个关联会话`)
+        if (res.retainedSessions > 0) parts.push(`保留 ${res.retainedSessions} 个共享会话`)
+        const warnings: string[] = []
+        if (res.skipped.length > 0) warnings.push(`已跳过 ${res.skipped.length} 个进行中任务`)
+        if (res.sessionFailures.length > 0) {
+          const first = res.sessionFailures[0]!
+          warnings.push(
+            res.sessionFailures.length === 1
+              ? `关联会话清理提示：${first.message}`
+              : `${res.sessionFailures.length} 个关联会话未自动清理（${first.message}）`
+          )
+        }
+        if (warnings.length) fail({ message: `${parts.join('，')}；${warnings.join('；')}` })
+        else say(parts.join('，'))
+      }),
     policy: (settings, opts) =>
       void act(async () => {
         applyMeta({ settings: await api.request('settings.save', settings) })
@@ -384,9 +410,29 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
   }, [])
   const broken = phase === 'broken'
   const locked = noProject || phase !== 'ready' || readOnly || !db.projects.length
+  const canBatch = phase === 'ready' && !readOnly && (view === 'board' || view === 'list')
+  useEffect(() => {
+    if (!canBatch && selectMode) {
+      setSelectMode(false)
+      setSelectedIds([])
+    }
+  }, [canBatch, selectMode])
+  useEffect(() => {
+    if (!selectedIds.length) return
+    const valid = new Set(tasks.filter((o) => !o.archivedAt && o.status !== 'running').map((o) => o.id))
+    const next = selectedIds.filter((id) => valid.has(id))
+    if (next.length !== selectedIds.length) setSelectedIds(next)
+  }, [tasks, selectedIds])
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (surfaceOpen() || /INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '') || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return
+      if (surfaceOpen() || e.isComposing) return
+      if (e.key === 'Escape' && selectMode) {
+        e.preventDefault()
+        setSelectMode(false)
+        setSelectedIds([])
+        return
+      }
+      if (/INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '') || e.ctrlKey || e.metaKey || e.altKey) return
       if (e.key === '/' && search.current) {
         e.preventDefault()
         search.current.focus()
@@ -398,7 +444,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
     }
     addEventListener('keydown', key)
     return () => removeEventListener('keydown', key)
-  }, [locked])
+  }, [locked, selectMode])
   useEffect(() => {
     if (phase === 'ready' && stage) stage({ x, root: root.current!, setView, setF, setDrawer, setModal, setPop })
   }, [phase])
@@ -408,6 +454,70 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
   db.recent = useMemo(() => recentProjects(tasks), [tasks])
   const live = useMemo(() => tasks.filter((t) => !t.archivedAt), [tasks])
   const list = live.filter((t) => matches(t, f))
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds])
+  const exitBatch = () => {
+    setSelectMode(false)
+    setSelectedIds([])
+  }
+  const toggleBatchMode = () => {
+    if (selectMode) return exitBatch()
+    setPop(null)
+    setSelectMode(true)
+    setSelectedIds([])
+  }
+  const toggleTaskSelect = (item: TaskView) => {
+    if (item.status === 'running') return fail({ message: '进行中的任务无法删除，请先停止' })
+    setSelectedIds((prev) => (prev.includes(item.id) ? prev.filter((id) => id !== item.id) : [...prev, item.id]))
+  }
+  const toggleGroupSelect = (items: TaskView[]) => {
+    const elig = items.filter((item) => item.status !== 'running')
+    if (!elig.length) return fail({ message: '当前没有可删除的任务（进行中的任务需先停止）' })
+    const allPicked = elig.every((item) => selectedSet.has(item.id))
+    const eligIds = new Set(elig.map((item) => item.id))
+    setSelectedIds((prev) => (allPicked ? prev.filter((id) => !eligIds.has(id)) : [...new Set([...prev, ...elig.map((item) => item.id)])]))
+  }
+  const batch: BatchState = {
+    on: selectMode && canBatch,
+    selected: selectedSet,
+    toggle: toggleTaskSelect,
+    toggleGroup: toggleGroupSelect
+  }
+  const deleteTargets = modal?.type === 'delete' ? modal.ids.map((id) => byId(id)).filter((item): item is TaskView => !!item && item.status !== 'running') : []
+  const batchBar = () => {
+    if (!batch.on) return null
+    const eligibleInResult = list.filter((item) => item.status !== 'running')
+    const resultState = groupCheckState(list, selectedSet)
+    const count = selectedIds.length
+    return (
+      <div class="batch-bar" role="region" aria-label="批量操作栏">
+        <TriCheck
+          state={resultState}
+          disabled={!eligibleInResult.length}
+          cls="batch-all"
+          label="全选当前结果"
+          title={eligibleInResult.length ? '全选或取消全选当前筛选结果中可删除的任务' : '当前结果没有可删除的任务'}
+          onClick={() => toggleGroupSelect(list)}
+        >
+          <span>全选当前结果</span>
+        </TriCheck>
+        <span class="batch-sep" aria-hidden="true" />
+        <span class="batch-cnt num">已选 {count} 项</span>
+        <span class="grow" />
+        <button type="button" class="btn ghost sm" onClick={exitBatch}>
+          退出批量选择
+        </button>
+        <button
+          type="button"
+          class="btn danger-fill sm"
+          disabled={!count || busy}
+          onClick={() => openModal({ type: 'delete', ids: [...selectedIds] })}
+        >
+          <Icon n="trash-2" s />
+          <span>删除所选{count > 0 ? ` (${count})` : ''}</span>
+        </button>
+      </div>
+    )
+  }
   const nRun = live.filter((t) => t.status === 'running').length
   const waits = live.filter((t) => t.status === 'pending')
   const t = modal && 'id' in modal ? byId(modal.id) : undefined
@@ -512,8 +622,9 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
       return (
         <>
           {bar()}
-          {view === 'board' && <Board list={list} f={f} x={x} dragging={dragging} />}
-          {view === 'list' && <List list={list} f={f} x={x} />}
+          {batchBar()}
+          {view === 'board' && <Board list={list} f={f} x={x} dragging={dragging} batch={batch} />}
+          {view === 'list' && <List list={list} f={f} x={x} batch={batch} />}
           {view === 'timeline' && <Timeline list={list} week={week} x={x} />}
         </>
       )
@@ -583,6 +694,12 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
               <span>刷新环境</span>
             </button>
           )}
+          {canBatch && live.length > 0 && (
+            <button class={'btn ghost' + (selectMode ? ' on' : '')} data-k="batch" disabled={busy} title={selectMode ? '退出批量选择模式' : '批量勾选并删除任务'} onClick={toggleBatchMode}>
+              <Icon n="list-checks" s />
+              <span>批量选择</span>
+            </button>
+          )}
           <button class="btn ghost" onClick={() => setDrawer('archive')}>
             <Icon n="archive" s />
             <span>归档</span>
@@ -599,6 +716,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
       {t && modal?.type === 'edit' && <TaskForm key={t.id} t={t} init={modal.init} x={x} />}
       {t && modal?.type === 'run' && <RunModal t={t} all={live} x={x} />}
       {t && confirmType && <Confirm type={confirmType} t={t} x={x} />}
+      {modal?.type === 'delete' && deleteTargets.length > 0 && <DeleteConfirm targets={deleteTargets} allTasks={tasks} x={x} />}
       {t && modal?.type === 'reject' && <Reject t={t} text={modal.text} x={x} />}
       <Help x={x} modal={modal} pop={pop} say={say} />
       {modal?.type === 'policy' && <Policy x={x} />}

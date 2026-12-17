@@ -105,7 +105,34 @@ export interface TaskView extends Omit<Task, 'run'> {
     chat: boolean
     hasSession: boolean
     hasTerminal: boolean
+    /** 关联会话唯一标识列表，用于删除确认弹窗区分独占与共享会话 */
+    sessionKeys?: string[]
   }
+}
+
+/** 批量删除时被跳过的任务明细 */
+export interface DeleteSkipped {
+  id: string
+  code: string
+  title: string
+  reason: string
+}
+
+/** 同步清理关联会话失败或宿主暂不支持时的明细 */
+export interface DeleteSessionFailure {
+  sessionId: string
+  taskCode: string
+  remote?: boolean
+  message: string
+}
+
+/** 单个或批量删除任务的执行结果 */
+export interface DeleteResult {
+  deletedIds: string[]
+  skipped: DeleteSkipped[]
+  deletedSessions: number
+  retainedSessions: number
+  sessionFailures: DeleteSessionFailure[]
 }
 export interface TaskDetail {
   id: string

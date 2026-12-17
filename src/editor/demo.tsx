@@ -31,7 +31,18 @@ const tasks: Task[] = ['29', '31', '34'].includes(scene)
 const need = (id: string) => tasks.find((t) => t.id === id)!
 const view = ({ run: r, ...t }: Task): TaskView => ({
   ...t,
-  run: r && { startedAt: r.startedAt, endedAt: r.endedAt, now: r.now, calls: r.calls, ask: r.ask, interactive: r.interactive, chat: !!r.chat, hasSession: !!r.chat, hasTerminal: !!r.terminalId }
+  run: r && {
+    startedAt: r.startedAt,
+    endedAt: r.endedAt,
+    now: r.now,
+    calls: r.calls,
+    ask: r.ask,
+    interactive: r.interactive,
+    chat: !!r.chat,
+    hasSession: !!r.chat,
+    hasTerminal: !!r.terminalId,
+    ...(r.chat ? { sessionKeys: [`chat:local:${r.chat}`] } : {})
+  }
 })
 const feed = (t: Task, e: Omit<FeedItem, 'at'>) => t.run!.feed.unshift({ at: env.now(), ...e })
 const handlers = new Map<string, (v: any) => void>()
@@ -103,7 +114,24 @@ const calls: Record<string, (v: any) => unknown> = {
   'task.reopen': (v) => undoable(need(v.id), { status: 'todo', reason: undefined, doneAt: undefined, run: undefined }),
   'task.archive': (v) => undoable(need(v.id), { archivedAt: env.now() }),
   'task.restore': (v) => ({ task: push(Object.assign(need(v.id), { archivedAt: undefined })) }),
-  'task.delete': (v) => void tasks.splice(tasks.indexOf(need(v.id)), 1),
+  'task.delete': (v) => calls['task.deleteMany']!({ ids: [v.id] }),
+  'task.deleteMany': (v: { ids: string[] }) => {
+    const targets = v.ids.map((id) => tasks.find((o) => o.id === id)).filter((t): t is Task => !!t && t.status !== 'running')
+    const delSet = new Set(targets.map((t) => t.id))
+    const remainingChats = new Set(tasks.filter((t) => !delSet.has(t.id) && t.run?.chat).map((t) => t.run!.chat!))
+    const exclusive = new Set<string>()
+    const retained = new Set<string>()
+    for (const t of targets) {
+      if (!t.run?.chat) continue
+      if (remainingChats.has(t.run.chat)) retained.add(t.run.chat)
+      else exclusive.add(t.run.chat)
+    }
+    for (const t of targets) {
+      const idx = tasks.indexOf(t)
+      if (idx >= 0) tasks.splice(idx, 1)
+    }
+    return { deletedIds: targets.map((t) => t.id), skipped: [], deletedSessions: exclusive.size, retainedSessions: retained.size, sessionFailures: [] }
+  },
   'task.undo': (v) => {
     const t = undos[v.token]!
     tasks[tasks.findIndex((o) => o.id === t.id)] = t
@@ -179,7 +207,7 @@ function play(c: Stage) {
     '22': () => c.setModal({ type: 'reject', id: 't30', text: '请补充回滚方案，并标注影响范围。' }),
     '23': () => c.setModal({ type: 'move', id: 't27' }),
     '24': () => both('archive', { type: 'restore', id: 't23' }),
-    '25': () => c.setModal({ type: 'delete', id: 't34' }),
+    '25': () => c.setModal({ type: 'delete', ids: ['t34'] }),
     '26': () => {},
     '27': () => c.setModal({ type: 'new', schedule: true, init: { ...draft, start: '2026-01-15', due: '2026-01-18' } }),
     '28': () =>

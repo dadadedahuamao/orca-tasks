@@ -28,6 +28,8 @@ export interface ChatApi {
   archive?(id: string, envId?: string): Promise<unknown>
   /** 取消归档指定聊天会话（待 Orca 宿主开放对应 CLI 后接入） */
   unarchive?(id: string, envId?: string): Promise<unknown>
+  /** 删除指定聊天会话（待 Orca 宿主开放对应 CLI 后接入） */
+  delete?(id: string, envId?: string): Promise<unknown>
   closeTerminal(id: string, envId?: string): Promise<unknown>
   activate?(selector: string, envId?: string): Promise<unknown>
   openWindow?(selector: string, envId?: string): Promise<unknown>

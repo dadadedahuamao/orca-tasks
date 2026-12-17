@@ -343,3 +343,18 @@ test('工具函数：sameRemotePath 与 findProjects 支持远程环境名匹配
   )
   assert.deepEqual(hit.map((x) => x.name), ['aps-agent'])
 })
+
+test('删除远程任务同步清理远程关联会话，失败时标明远程会话错误', async () => {
+  const x = await setupRemote()
+  const pid = remoteId('cc3', 'r1')
+  const wid = remoteId('cc3', 'r1::/srv/work/xcmg')
+  const { task } = await x.s.save({
+    title: '远程删除测试', desc: '', accept: [], projectId: pid, workspaceId: wid, agent: 'codex', priority: 'normal', worktree: false, run: true
+  })
+  await x.s.stop(task.id)
+  const res = await x.s.delete(task.id)
+  assert.deepEqual(res.deletedIds, [task.id])
+  assert.equal(res.sessionFailures.length, 1)
+  assert.equal(res.sessionFailures[0]!.remote, true)
+  assert.equal(res.sessionFailures[0]!.sessionId, 'rc-1')
+})

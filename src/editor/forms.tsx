@@ -2,9 +2,9 @@
 import type { ComponentChildren } from 'preact'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { Check as Criterion, TaskInput, TaskView } from '../shared/types.ts'
-import { addDays, dayKey, md, monday, pad, range } from '../shared/util.ts'
+import { addDays, code, dayKey, md, monday, pad, range } from '../shared/util.ts'
 import type { Actions } from './app.tsx'
-import { AgentMark, AgentModelPicker, type Anchor, Check, EnvTag, Icon, Modal, Picker, Pop, Portal, Prio, PRIORITIES, ProjectPicker, rectOf } from './base.tsx'
+import { AgentMark, AgentModelPicker, type Anchor, Check, EnvTag, Icon, Modal, Picker, Pop, Portal, Prio, PRIORITIES, ProjectPicker, rectOf, STATUS } from './base.tsx'
 import { PIC_MAX, PicButton, Pics, pasted, upload } from './images.tsx'
 import { agentLabel, agentOf, agentsOf, alignAgent, db, defaultAgent, defaultEffort, defaultModel, defaultProject, env, envNameOf, envOfProject, placeOf, projectName, wsIn, wsLabel, wsOf } from './env.ts'
 
@@ -485,12 +485,11 @@ export function RunModal({ t, all, x }: { t: TaskView; all: TaskView[]; x: Actio
 }
 
 /* ---------- 其他对话框 ---------- */
-export type ConfirmType = 'stop' | 'move' | 'restore' | 'delete'
+export type ConfirmType = 'stop' | 'move' | 'restore'
 export const CONFIRM: Record<ConfirmType, { title: string; text: string; ok: string; cls: string }> = {
   stop: { title: '停止执行', text: '会关闭这个任务的终端并中断 Agent。已经写入的文件改动会保留，任务移到「待处理」等你检查。', ok: '停止执行', cls: 'danger-fill' },
   move: { title: '移入归档', text: '任务会从看板隐藏，执行记录和会话关联都会保留，随时可以恢复。', ok: '移入归档', cls: 'primary' },
-  restore: { title: '恢复任务', text: '任务会重新显示在「已完成」列，保留原来的执行记录。', ok: '恢复到看板', cls: 'primary' },
-  delete: { title: '删除任务', text: '任务和它的执行记录会被永久删除，无法恢复。项目文件、工作树和原有会话不受影响。', ok: '删除任务', cls: 'danger-fill' }
+  restore: { title: '恢复任务', text: '任务会重新显示在「已完成」列，保留原来的执行记录。', ok: '恢复到看板', cls: 'primary' }
 }
 const STOP_CHAT = '会让 Agent 停下当前工作，会话仍然保留。已经写入的文件改动不会撤回，任务移到「待处理」等你检查。'
 /** 通用操作确认弹窗，移入归档与恢复任务时按同步归档会话配置动态提示 */
@@ -523,10 +522,92 @@ export function Confirm({ type, t, x }: { type: ConfirmType; t: TaskView; x: Act
   return (
     <Modal title={c.title} width={420} onClose={x.closeModal} foot={foot}>
       <p style={{ color: 'var(--ink)', fontWeight: 600, marginBottom: '4px' }}>{t.title}</p>
-      <p>
-        {type === 'delete' && t.status === 'running' ? '正在执行的 Agent 不会停止，需要时请先停止执行。' : ''}
-        {bodyText}
-      </p>
+      <p>{bodyText}</p>
+    </Modal>
+  )
+}
+
+/** 统计待删除任务关联的独占会话数与共享保留会话数 */
+function countDeleteSessions(targets: TaskView[], allTasks: TaskView[]) {
+  const deleting = new Set(targets.map((t) => t.id))
+  const remaining = new Set<string>()
+  for (const task of allTasks) {
+    if (deleting.has(task.id)) continue
+    for (const key of task.run?.sessionKeys ?? []) remaining.add(key)
+  }
+  const exclusive = new Set<string>()
+  const shared = new Set<string>()
+  for (const task of targets) {
+    for (const key of task.run?.sessionKeys ?? []) {
+      if (remaining.has(key)) shared.add(key)
+      else exclusive.add(key)
+    }
+  }
+  return { exclusive: exclusive.size, shared: shared.size }
+}
+
+/** 单个与批量任务删除确认弹窗，展示待删任务明细与同步清理关联会话说明 */
+export function DeleteConfirm({ targets, allTasks, x }: { targets: TaskView[]; allTasks: TaskView[]; x: Actions }) {
+  const count = targets.length
+  const single = count === 1
+  const { exclusive, shared } = countDeleteSessions(targets, allTasks)
+  const title = single ? '确认删除这个任务？' : `删除这 ${count} 个任务？`
+  const okText = x.busy ? '正在删除' : single ? '确认删除' : `确认删除 ${count} 个任务`
+  const foot = (
+    <>
+      <span class="grow" />
+      <button class="btn" disabled={x.busy} onClick={x.closeModal}>
+        取消
+      </button>
+      <button class="btn danger-fill" disabled={x.busy || !count} onClick={() => x.deleteTasks(targets.map((t) => t.id))}>
+        {okText}
+      </button>
+    </>
+  )
+  return (
+    <Modal title={title} cls="del-modal" width={468} onClose={x.closeModal} foot={foot}>
+      <div class="del-head">
+        <span class="del-badge" aria-hidden="true">
+          <Icon n="trash-2" />
+        </span>
+        <div class="grow">
+          <h3>{title}</h3>
+          <p>将同时删除以下内容，请核对后操作：</p>
+        </div>
+      </div>
+      <ul class="del-scope">
+        <li>
+          <span class="dot" />
+          <span>{count} 个任务及其执行记录</span>
+        </li>
+        {exclusive > 0 && (
+          <li>
+            <span class="dot" />
+            <span>{exclusive} 个关联会话及其聊天记录</span>
+          </li>
+        )}
+        {shared > 0 && (
+          <li class="safe">
+            <span class="dot" />
+            <span>{shared} 个共享会话仍被其他任务关联，将保留并仅解除关联</span>
+          </li>
+        )}
+      </ul>
+      <div class="del-list" role="list" aria-label="待删除任务列表">
+        {targets.map((t) => (
+          <div class="del-row" role="listitem" key={t.id}>
+            <span class="del-code num">{code(t)}</span>
+            <span class="del-ttl trunc" title={t.title}>
+              {t.title}
+            </span>
+            <span class="del-st">{STATUS[t.status]}</span>
+          </div>
+        ))}
+      </div>
+      <div class="del-warn" role="note">
+        <Icon n="triangle-alert" s />
+        <span>删除后无法恢复，请谨慎操作。项目源代码及工作目录不受影响。</span>
+      </div>
     </Modal>
   )
 }

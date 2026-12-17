@@ -350,3 +350,59 @@ test('同步归档会话开关开启时聊天会话跟随归档与取消归档�
   await wait()
   assert.deepEqual(ops, [])
 })
+
+test('删除任务同步删除独占聊天会话，共享会话保留，删除失败或未开放接口时明确提示', async () => {
+  const deleted: [string, string | undefined][] = []
+  let failId = ''
+  let n = 0
+  const chat: ChatApi = {
+    start: async () => ({ chat: 'c-' + ++n }),
+    create: async () => ({ chat: 'c-' + ++n }),
+    read: async () => [user('任务说明')],
+    send: async () => ({}),
+    rename: async () => ({}),
+    closeTerminal: async () => ({}),
+    delete: async (id, envId) => {
+      if (id === failId) throw new Error('session locked')
+      deleted.push([id, envId])
+    }
+  }
+  const x = await setup({ chat })
+  const t1 = (await x.s.save(x.input({ title: '任务 1', run: true }))).task.id
+  const t2 = (await x.s.save(x.input({ title: '任务 2', run: true }))).task.id
+  const t3 = (await x.s.save(x.input({ title: '任务 3', run: true }))).task.id
+  const t4 = (await x.s.save(x.input({ title: '任务 4', run: true }))).task.id
+  for (const id of [t1, t2, t3, t4]) await x.s.stop(id)
+
+  // 让 t2 和 t3 共享 c-2，且 t3 归档；删除 t2 时应保留共享会话 c-2
+  x.task(t3).run!.chat = x.task(t2).run!.chat
+  x.s.accept(t3)
+  x.s.archive(t3)
+  assert.equal(deleted.length, 0, '归档任务不得删除关联会话')
+
+  const r1 = await x.s.deleteMany([t1, t2])
+  assert.deepEqual(r1.deletedIds, [t1, t2])
+  assert.equal(r1.deletedSessions, 1)
+  assert.equal(r1.retainedSessions, 1)
+  assert.deepEqual(r1.sessionFailures, [])
+  assert.deepEqual(deleted, [['c-1', undefined]])
+
+  // 删除失败时任务仍删除且在 sessionFailures 中明确报错
+  failId = x.task(t4).run!.chat!
+  const r2 = await x.s.deleteMany([t3, t4])
+  assert.deepEqual(r2.deletedIds, [t3, t4])
+  assert.equal(r2.deletedSessions, 1, 't3 删除后 c-2 变为独占并成功删除')
+  assert.equal(r2.sessionFailures.length, 1)
+  assert.equal(r2.sessionFailures[0]!.sessionId, failId)
+  assert.match(r2.sessionFailures[0]!.message, /session locked/)
+
+  // 宿主未开放 chat.delete 接口时明确提示而非静默成功
+  const noDel = await make()
+  const tid = await noDel.run()
+  await noDel.s.stop(tid)
+  const r3 = await noDel.s.delete(tid)
+  assert.deepEqual(r3.deletedIds, [tid])
+  assert.equal(r3.deletedSessions, 0)
+  assert.equal(r3.sessionFailures.length, 1)
+  assert.match(r3.sessionFailures[0]!.message, /暂未开放/)
+})

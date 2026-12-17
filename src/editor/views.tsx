@@ -3,7 +3,7 @@ import { useState } from 'preact/hooks'
 import type { Priority, Status as S, TaskView } from '../shared/types.ts'
 import { addDays, ago, code, DAY, dayKey, keyDay, plain, range, spark } from '../shared/util.ts'
 import type { Actions } from './app.tsx'
-import { AgentMark, Elapsed, EnvTag, Hit, Icon, Prio, PRIORITY, REASON, rectOf, Spark, Status, STATUS, STATUS_IDS } from './base.tsx'
+import { AgentMark, Elapsed, EnvTag, Hit, Icon, Prio, PRIORITY, REASON, rectOf, Spark, Status, STATUS, STATUS_IDS, TriCheck } from './base.tsx'
 import { agentOf, env, envNameOf, projectName } from './env.ts'
 
 export interface Filter {
@@ -145,17 +145,38 @@ function CardActions({ t, x, compact = false }: { t: TaskView; x: Actions; compa
   )
 }
 
+export interface BatchState {
+  on: boolean
+  selected: Set<string>
+  toggle(t: TaskView): void
+  toggleGroup(items: TaskView[]): void
+}
+
+/** 计算一组任务中可删除项的勾选三态 */
+export function groupCheckState(items: TaskView[], selected: Set<string>): 'none' | 'some' | 'all' {
+  const elig = items.filter((t) => t.status !== 'running')
+  if (!elig.length) return 'none'
+  const hit = elig.filter((t) => selected.has(t.id)).length
+  if (!hit) return 'none'
+  return hit === elig.length ? 'all' : 'some'
+}
+
 /* ---------- 看板 ---------- */
-/** 渲染单个任务卡片，核心按钮前置到卡片底部，空白处不触发弹窗以防误触 */
-function Card({ t, q, x }: { t: TaskView; q: string; x: Actions }) {
+/** 渲染单个任务卡片，核心按钮前置到卡片底部，批量模式下右上角切换为复选框 */
+function Card({ t, q, x, batch }: { t: TaskView; q: string; x: Actions; batch?: BatchState }) {
   const r = t.run
   const a = agentOf(t.agent, t.envId)
   const envName = envNameOf(t)
+  const selecting = !!batch?.on
+  const running = t.status === 'running'
+  const picked = selecting && !running && batch!.selected.has(t.id)
   const ctx = (e: MouseEvent) => {
+    if (selecting) return
     e.preventDefault()
     x.menu(t.id, { left: e.clientX, right: e.clientX, top: e.clientY, bottom: e.clientY })
   }
   const dragStart = (e: DragEvent) => {
+    if (selecting) return e.preventDefault()
     const el = e.currentTarget as HTMLElement
     e.dataTransfer!.setData('text/plain', code(t))
     e.dataTransfer!.effectAllowed = 'move'
@@ -168,12 +189,14 @@ function Card({ t, q, x }: { t: TaskView; q: string; x: Actions }) {
     ;(e.currentTarget as HTMLElement).classList.remove('drag')
     x.drag(null)
   }
+  const cls = 'card' + (selecting ? ' batching' : '') + (picked ? ' picked' : '') + (selecting && running ? ' locked' : '')
   return (
     <article
-      class="card"
+      class={cls}
       aria-label={`${code(t)} ${t.title}，${STATUS[t.status]}`}
-      draggable
+      draggable={!selecting}
       data-id={t.id}
+      onClick={selecting ? () => batch!.toggle(t) : undefined}
       onContextMenu={ctx}
       onDragStart={dragStart}
       onDragEnd={dragEnd}
@@ -184,9 +207,19 @@ function Card({ t, q, x }: { t: TaskView; q: string; x: Actions }) {
           <Hit text={code(t)} q={q} />
         </span>
         <span class="grow" />
-        <button class="ib sm" aria-label="更多操作" aria-haspopup="menu" onClick={stop((e) => x.menu(t.id, rectOf(e)))}>
-          <Icon n="ellipsis" />
-        </button>
+        {selecting ? (
+          <TriCheck
+            state={picked ? 'all' : 'none'}
+            disabled={running}
+            label={running ? `${code(t)} 正在进行中，无法删除` : `选择 ${code(t)}`}
+            title={running ? '进行中的任务无法删除，请先停止' : undefined}
+            onClick={stop(() => batch!.toggle(t))}
+          />
+        ) : (
+          <button class="ib sm" aria-label="更多操作" aria-haspopup="menu" onClick={stop((e) => x.menu(t.id, rectOf(e)))}>
+            <Icon n="ellipsis" />
+          </button>
+        )}
       </div>
       <h3>
         <Hit text={t.title} q={q} />
@@ -230,7 +263,7 @@ function Card({ t, q, x }: { t: TaskView; q: string; x: Actions }) {
           </span>
         )}
       </div>
-      <div class="card-acts">
+      <div class={'card-acts' + (selecting ? ' muted' : '')} aria-hidden={selecting ? 'true' : undefined}>
         <CardActions t={t} x={x} />
       </div>
     </article>
@@ -238,14 +271,17 @@ function Card({ t, q, x }: { t: TaskView; q: string; x: Actions }) {
 }
 const EMPTY_TEXT: Record<S, string> = { todo: '还没有待启动的任务', running: '没有正在执行的任务', pending: '没有需要你处理的事', done: '完成的任务会出现在这里' }
 
-export function Board({ list, f, x, dragging }: { list: TaskView[]; f: Filter; x: Actions; dragging: TaskView | null }) {
+/** 渲染四列看板视图，支持拖拽流转与批量选择全选本列 */
+export function Board({ list, f, x, dragging, batch }: { list: TaskView[]; f: Filter; x: Actions; dragging: TaskView | null; batch?: BatchState }) {
   const [over, setOver] = useState<S | null>(null)
+  const selecting = !!batch?.on
   return (
     <div class="board">
       {STATUS_IDS.map((s) => {
         const items = list.filter((t) => t.status === s).sort(ORDER[s])
-        const can = !!dragging && x.canDrop(dragging, s)
-        const cls = 'col' + (can && over === s ? ' over' : '') + (dragging && !can && dragging.status !== s ? ' no' : '')
+        const can = !selecting && !!dragging && x.canDrop(dragging, s)
+        const cls = 'col' + (can && over === s ? ' over' : '') + (!selecting && dragging && !can && dragging.status !== s ? ' no' : '')
+        const canSelectCol = selecting && s !== 'running' && items.length > 0
         return (
           <section
             class={cls}
@@ -268,6 +304,16 @@ export function Board({ list, f, x, dragging }: { list: TaskView[]; f: Filter; x
               <h2>{STATUS[s]}</h2>
               <span class="cnt num">{items.length}</span>
               <span class="grow" />
+              {canSelectCol && (
+                <TriCheck
+                  state={groupCheckState(items, batch!.selected)}
+                  cls="col-all"
+                  label={`全选${STATUS[s]}列`}
+                  onClick={() => batch!.toggleGroup(items)}
+                >
+                  <span>全选本列</span>
+                </TriCheck>
+              )}
               {s === 'todo' && (
                 <button class="ib sm" aria-label="新建任务" title="新建任务" onClick={() => x.modal({ type: 'new' })}>
                   <Icon n="plus" />
@@ -276,7 +322,7 @@ export function Board({ list, f, x, dragging }: { list: TaskView[]; f: Filter; x
             </header>
             <div class="col-b">
               {items.map((t) => (
-                <Card key={t.id} t={t} q={f.q.trim()} x={x} />
+                <Card key={t.id} t={t} q={f.q.trim()} x={x} batch={batch} />
               ))}
               {!items.length && <div class="empty">{x.filtered ? '没有符合条件的任务' : EMPTY_TEXT[s]}</div>}
             </div>
@@ -288,14 +334,38 @@ export function Board({ list, f, x, dragging }: { list: TaskView[]; f: Filter; x
 }
 
 /* ---------- 列表 ---------- */
-export function List({ list, f, x }: { list: TaskView[]; f: Filter; x: Actions }) {
+/** 渲染分组列表视图，支持正常操作与批量选择模式 */
+export function List({ list, f, x, batch }: { list: TaskView[]; f: Filter; x: Actions; batch?: BatchState }) {
   const q = f.q.trim()
+  const selecting = !!batch?.on
   const row = (t: TaskView) => {
     const a = agentOf(t.agent, t.envId)
     const envName = envNameOf(t)
+    const running = t.status === 'running'
+    const picked = selecting && !running && batch!.selected.has(t.id)
+    const cls = 'tr' + (selecting ? ' batching' : '') + (picked ? ' picked' : '') + (selecting && running ? ' locked' : '')
     return (
-      <div class="tr" role="row" key={t.id} onContextMenu={(e) => { e.preventDefault(); x.menu(t.id, { left: e.clientX, right: e.clientX, top: e.clientY, bottom: e.clientY }) }}>
+      <div
+        class={cls}
+        role="row"
+        key={t.id}
+        onClick={selecting ? () => batch!.toggle(t) : undefined}
+        onContextMenu={(e) => {
+          if (selecting) return
+          e.preventDefault()
+          x.menu(t.id, { left: e.clientX, right: e.clientX, top: e.clientY, bottom: e.clientY })
+        }}
+      >
         <div>
+          {selecting && (
+            <TriCheck
+              state={picked ? 'all' : 'none'}
+              disabled={running}
+              label={running ? `${code(t)} 正在进行中，无法删除` : `选择 ${code(t)}`}
+              title={running ? '进行中的任务无法删除，请先停止' : undefined}
+              onClick={stop(() => batch!.toggle(t))}
+            />
+          )}
           <span class="id num">
             <Hit text={code(t)} q={q} />
           </span>
@@ -318,7 +388,7 @@ export function List({ list, f, x }: { list: TaskView[]; f: Filter; x: Actions }
           {PRIORITY[t.priority]}
         </div>
         <div class="dim num">{since(t.updatedAt)}</div>
-        <div class="end">
+        <div class={'end' + (selecting ? ' muted' : '')} aria-hidden={selecting ? 'true' : undefined}>
           {t.status === 'running' && t.run && (
             <span class="num" style={{ color: 'var(--run)' }}>
               <Elapsed from={t.run.startedAt} />
@@ -351,6 +421,23 @@ export function List({ list, f, x }: { list: TaskView[]; f: Filter; x: Actions }
                 <Status s={s} />
                 {STATUS[s]}
                 <span class="num">{items.length}</span>
+                {selecting && (
+                  <>
+                    <span class="grow" />
+                    {s === 'running' ? (
+                      <span class="batch-note">进行中不可删除</span>
+                    ) : (
+                      <TriCheck
+                        state={groupCheckState(items, batch!.selected)}
+                        cls="col-all"
+                        label={`全选${STATUS[s]}分组`}
+                        onClick={() => batch!.toggleGroup(items)}
+                      >
+                        <span>全选本组</span>
+                      </TriCheck>
+                    )}
+                  </>
+                )}
               </div>
               {items.map(row)}
             </>

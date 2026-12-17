@@ -1,5 +1,5 @@
 // 任务与 Agent 会话的核心逻辑。所有宿主调用都从这里发出
-import type { Agent, Check, FileChange, Meta, Project, Reason, RemoteEnv, Run, Settings, Snapshot, Task, TaskDetail, TaskInput, TaskView, Workspace } from '../shared/types.ts'
+import type { Agent, Check, DeleteResult, DeleteSessionFailure, DeleteSkipped, FileChange, Meta, Project, Reason, RemoteEnv, Run, Settings, Snapshot, Task, TaskDetail, TaskInput, TaskView, Workspace } from '../shared/types.ts'
 import { code, DAY } from '../shared/util.ts'
 import { addActivity, describe, editedFiles, kindOf, permissionText, pushFeed, questionText } from './activity.ts'
 import { agentName, detectAgents, RESUMABLE } from './agents.ts'
@@ -203,9 +203,11 @@ export class Service {
       readOnly: this.store.readOnly
     }
   }
+  /** 生成前端列表与看板使用的任务摘要 */
   view(t: Task): TaskView {
     const { run: r, ...rest } = t
     if (!r) return rest
+    const sessionKeys = this.sessionRefsOf(t).map((s) => s.key)
     return {
       ...rest,
       branch: r.branch,
@@ -219,7 +221,8 @@ export class Service {
         interactive: r.interactive,
         chat: !!r.chat,
         hasSession: !!r.chat || !!r.sessionId && RESUMABLE.has(t.agent),
-        hasTerminal: !!r.terminalId
+        hasTerminal: !!r.terminalId,
+        ...(sessionKeys.length ? { sessionKeys } : {})
       }
     }
   }
@@ -883,15 +886,155 @@ export class Service {
       this.log(`随任务 ${code(t)} 恢复重新打开会话失败：${textOf(e)}`)
     }
   }
-  delete(id: string) {
+  /** 提取单个任务关联的本地与远程会话引用列表 */
+  private sessionRefsOf(t: Task): { kind: 'chat' | 'terminal'; id: string; envId?: string; key: string; taskCode: string }[] {
+    const r = t.run
+    if (!r) return []
+    const scope = r.envId || 'local'
+    const taskCode = code(t)
+    const refs: { kind: 'chat' | 'terminal'; id: string; envId?: string; key: string; taskCode: string }[] = []
+    if (r.chat) refs.push({ kind: 'chat', id: r.chat, envId: r.envId, key: `chat:${scope}:${r.chat}`, taskCode })
+    if (r.terminalId) refs.push({ kind: 'terminal', id: r.terminalId, envId: r.envId, key: `term:${scope}:${r.terminalId}`, taskCode })
+    return refs
+  }
+  /** 清理单个被删任务关联的挂起定时器与临时运行态缓存 */
+  private clearTaskState(id: string) {
+    clearTimeout(this.posting.get(id))
+    this.posting.delete(id)
+    clearTimeout(this.filing.get(id))
+    this.filing.delete(id)
+    clearTimeout(this.reading.get(id))
+    this.reading.delete(id)
+    this.missing.delete(id)
+    this.grace.delete(id)
+    this.worked.delete(id)
+    this.readAt.delete(id)
+    for (const [token, entry] of this.undos) {
+      if (entry.before.id === id) this.undos.delete(token)
+    }
+  }
+  /** 同步清理单条独占关联会话（支持本地与远程聊天会话及终端会话） */
+  private async cleanupSessionRef(ref: { kind: 'chat' | 'terminal'; id: string; envId?: string; taskCode: string }): Promise<{ deleted: boolean; failure?: DeleteSessionFailure }> {
+    const remote = !!ref.envId
+    if (ref.kind === 'chat') {
+      const del = this.d.chat?.delete
+      if (!del) {
+        const message = 'Orca 宿主暂未开放聊天会话删除接口，请在 Orca 侧栏手动删除'
+        this.log(`删除任务 ${ref.taskCode} 关联${remote ? '远程' : '本地'}聊天会话 ${ref.id} 跳过：${message}`)
+        return { deleted: false, failure: { sessionId: ref.id, taskCode: ref.taskCode, remote, message } }
+      }
+      try {
+        await (ref.envId ? del(ref.id, ref.envId) : del(ref.id))
+        this.log(`已随任务 ${ref.taskCode} 同步删除${remote ? '远程' : '本地'}聊天会话：${ref.id}`)
+        return { deleted: true }
+      } catch (e) {
+        const msg = textOf(e)
+        if (/not[_\s-]*found|no such|does not exist/i.test(msg)) {
+          this.log(`任务 ${ref.taskCode} 关联聊天会话 ${ref.id} 已不存在，按已清理处理`)
+          return { deleted: true }
+        }
+        this.log(`随任务 ${ref.taskCode} 删除${remote ? '远程' : '本地'}聊天会话 ${ref.id} 失败：${msg}`)
+        return { deleted: false, failure: { sessionId: ref.id, taskCode: ref.taskCode, remote, message: msg } }
+      }
+    }
+    this.open.delete(ref.id)
+    try {
+      await this.closeTerminal(ref.id, ref.envId)
+      this.log(`已随任务 ${ref.taskCode} 同步关闭${remote ? '远程' : '本地'}终端会话：${ref.id}`)
+      return { deleted: true }
+    } catch (e) {
+      const msg = textOf(e)
+      if (/no live terminal|no terminal|not[_\s-]*found/i.test(msg)) {
+        this.log(`任务 ${ref.taskCode} 关联终端 ${ref.id} 已关闭，按已清理处理`)
+        return { deleted: true }
+      }
+      this.log(`随任务 ${ref.taskCode} 关闭${remote ? '远程' : '本地'}终端会话 ${ref.id} 失败：${msg}`)
+      return { deleted: false, failure: { sessionId: ref.id, taskCode: ref.taskCode, remote, message: msg } }
+    }
+  }
+  /** 永久删除单个任务并按独占/共享规则同步清理关联会话 */
+  async delete(id: string): Promise<DeleteResult> {
     this.writable()
     const t = this.need(id)
-    this.store.remove(id)
-    void this.cleanImages(this.imagesOf(t))
-    this.missing.delete(id)
-    this.d.post('removed', { id })
+    if (t.status === 'running') throw new UserError('进行中的任务无法删除，请先停止', 'conflict')
+    return this.deleteMany([id])
+  }
+  /** 批量永久删除多个任务，自动保护进行中任务并按独占/共享规则清理关联会话 */
+  async deleteMany(ids: string[]): Promise<DeleteResult> {
+    this.writable()
+    const uniqueIds = [...new Set((ids ?? []).map((x) => String(x ?? '').trim()).filter(Boolean))]
+    if (!uniqueIds.length) throw new UserError('请选择要删除的任务', 'invalid_params')
+
+    const targets: Task[] = []
+    const skipped: DeleteSkipped[] = []
+    for (const id of uniqueIds) {
+      const t = this.store.tasks.get(id)
+      if (!t) continue
+      if (t.status === 'running') {
+        const reason = '进行中的任务无法删除，请先停止'
+        skipped.push({ id: t.id, code: code(t), title: t.title, reason })
+        this.log(`跳过删除进行中任务：${code(t)} ${t.title}`)
+        continue
+      }
+      targets.push(t)
+    }
+
+    if (!targets.length) {
+      if (skipped.length) throw new UserError('进行中的任务无法删除，请先停止', 'conflict')
+      throw new UserError('任务已经不存在', 'invalid_params')
+    }
+
+    const deletingSet = new Set(targets.map((t) => t.id))
+    const remainingKeys = new Set<string>()
+    for (const task of this.store.tasks.values()) {
+      if (deletingSet.has(task.id)) continue
+      for (const ref of this.sessionRefsOf(task)) remainingKeys.add(ref.key)
+    }
+
+    const exclusiveRefs = new Map<string, { kind: 'chat' | 'terminal'; id: string; envId?: string; taskCode: string }>()
+    const retainedKeys = new Set<string>()
+    for (const t of targets) {
+      for (const ref of this.sessionRefsOf(t)) {
+        if (remainingKeys.has(ref.key)) {
+          if (!retainedKeys.has(ref.key)) {
+            retainedKeys.add(ref.key)
+            this.log(`保留共享会话 ${ref.id}（仍被其他任务关联），仅解除任务 ${ref.taskCode} 的关联`)
+          }
+        } else if (!exclusiveRefs.has(ref.key)) {
+          exclusiveRefs.set(ref.key, { kind: ref.kind, id: ref.id, envId: ref.envId, taskCode: ref.taskCode })
+        }
+      }
+    }
+
+    this.log(`开始删除 ${targets.length} 个任务：${targets.map((t) => code(t)).join('、')}（独占会话 ${exclusiveRefs.size} 个，共享保留 ${retainedKeys.size} 个）`)
+    const allImages: string[] = []
+    const deletedIds: string[] = []
+    for (const t of targets) {
+      this.clearTaskState(t.id)
+      this.store.remove(t.id)
+      allImages.push(...this.imagesOf(t))
+      deletedIds.push(t.id)
+      this.d.post('removed', { id: t.id })
+    }
+    if (allImages.length) void this.cleanImages(allImages)
     void this.updateBar()
-    return null
+
+    let deletedSessions = 0
+    const sessionFailures: DeleteSessionFailure[] = []
+    for (const ref of exclusiveRefs.values()) {
+      const outcome = await this.cleanupSessionRef(ref)
+      if (outcome.deleted) deletedSessions++
+      else if (outcome.failure) sessionFailures.push(outcome.failure)
+    }
+
+    this.log(`删除任务完成：已删任务 ${deletedIds.length} 个，跳过 ${skipped.length} 个，已清理会话 ${deletedSessions} 个，保留共享会话 ${retainedKeys.size} 个，会话清理异常 ${sessionFailures.length} 个`)
+    return {
+      deletedIds,
+      skipped,
+      deletedSessions,
+      retainedSessions: retainedKeys.size,
+      sessionFailures
+    }
   }
   private imagesOf(t: Pick<Task, 'images' | 'accept'>) {
     return [...(t.images ?? []), ...(t.accept ?? []).flatMap((a) => a?.images ?? [])]

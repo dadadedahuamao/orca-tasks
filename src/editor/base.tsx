@@ -106,6 +106,39 @@ export const Check = ({ on, onClick, label, children }: { on: boolean; onClick: 
     {children}
   </button>
 )
+/** 批量选择专用三态复选框，支持未选、半选与全选及禁用态 */
+export const TriCheck = ({
+  state,
+  onClick,
+  label,
+  title,
+  disabled,
+  cls = '',
+  children
+}: {
+  state: 'none' | 'some' | 'all'
+  onClick: (e: MouseEvent) => void
+  label?: string
+  title?: string
+  disabled?: boolean
+  cls?: string
+} & Kids) => (
+  <button
+    type="button"
+    class={'ck bck' + (disabled ? ' off' : '') + (cls ? ' ' + cls : '')}
+    role="checkbox"
+    aria-checked={state === 'some' ? 'mixed' : state === 'all'}
+    aria-disabled={disabled ? 'true' : undefined}
+    aria-label={label}
+    title={title}
+    onClick={onClick}
+  >
+    <span class={'cb bcb' + (state !== 'none' ? ' on' : '') + (state === 'some' ? ' mix' : '') + (disabled ? ' off' : '')}>
+      {state === 'some' ? <Icon n="minus" /> : <Icon n="check" />}
+    </span>
+    {children}
+  </button>
+)
 export const Hit = ({ text, q }: { text: string; q: string }) => {
   const i = q ? text.toLowerCase().indexOf(q.toLowerCase()) : -1
   return i < 0 ? (
@@ -158,7 +191,7 @@ export const Modal = ({ title, sub, tools, cls = '', width = 460, onClose, onPas
   })
   return (
     <div class="layer">
-      <div class="scrim" onClick={onClose} />
+      <div class="scrim" />
       <div class="modal-wrap">
         <div class={'modal' + (cls && ' ' + cls)} ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} style={{ maxWidth: width + 'px' }} onPaste={onPaste}>
           <div class="m-h">
