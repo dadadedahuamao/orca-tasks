@@ -162,6 +162,8 @@ const calls: Record<string, (v: any) => unknown> = {
     return { task: push(t) }
   },
   'settings.save': (v) => Object.assign(D.settings, { archiveChatWithTask: true, ...D.settings, ...v }),
+  /** 离线演示不连接 Orca，也不创建真实任务 */
+  'prompt.start': () => { throw new Error('演示模式不会创建真实会话，请在 Orca 任务看板中执行') },
   'image.put': (v) => {
     const parts = (uploads[v.key] ??= [])
     parts.push(v.data)

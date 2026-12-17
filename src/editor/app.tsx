@@ -1,5 +1,6 @@
 // 应用根组件：载入数据、接收推送、执行操作、保存界面状态
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
+import type { PromptInput } from '../shared/prompt.ts'
 import type { DeleteResult, Meta, Settings, Snapshot, Status, Task, TaskDefaults, TaskInput, TaskView, UpdateState } from '../shared/types.ts'
 import { UPDATE_INITIAL_DELAY_MS, UPDATE_POLL_TICK_MS } from '../shared/update.ts'
 import { addDays, code, dayKey, monday, range, recentProjects } from '../shared/util.ts'
@@ -8,9 +9,9 @@ declare const APP_VERSION: string
 import { type Anchor, Icon, rectOf, surfaceOpen, TriCheck } from './base.tsx'
 import { Archive } from './drawer.tsx'
 import { agentOf, type Api, db, defaultsSummary, env, hasRemoteEnvs, onlineEnvs } from './env.ts'
-import { bindImages } from './images.tsx'
+import { bindImages, upload } from './images.tsx'
 import { Help } from './help.tsx'
-import { PromptModal } from './prompt.tsx'
+import { clearSentPrompt, PromptModal } from './prompt.tsx'
 import { Confirm, CONFIRM, type ConfirmType, DefaultsModal, DeleteConfirm, type Draft, Policy, Reject, RunModal, TaskForm } from './forms.tsx'
 import { AgentPop, FilterPop, PrioPop, ProjectPop, TaskMenu } from './menus.tsx'
 import { type BatchState, Board, EMPTY, type Filter, groupCheckState, List, matches, Timeline } from './views.tsx'
@@ -222,7 +223,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
   }, [])
 
   // 看板打开期间可能在 Orca 里添加了项目，新建时重新读取
-  const creating = modal?.type === 'new'
+  const creating = modal?.type === 'new' || modal?.type === 'prompt'
   useEffect(() => {
     if (creating && restored.current) void load(true)
   }, [creating])
@@ -288,6 +289,20 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
     draft.current = null
     setModal(m)
   }
+  /** 顺序上传全部截图后只发一次启动请求，失败保留草稿，成功时只关闭本次建单弹窗 */
+  const startPrompt = (input: Omit<PromptInput, 'images'>, files: File[]) =>
+    act(async () => {
+      const images: string[] = []
+      for (const file of files) images.push(await upload(file, true))
+      const result = await api.request('prompt.start', { ...input, images }, SLOW).catch((error) => {
+        if (error?.code === 'timeout') throw new Error('创建会话超时，请先查看项目中的会话，避免重复建单')
+        throw error
+      })
+      if (!result?.chat && !result?.terminalId) throw new Error('未收到启动回执，请先查看项目中的会话，避免重复建单')
+      clearSentPrompt()
+      setModal((m) => m?.type === 'prompt' ? null : m)
+      say(result.terminalId ? 'Orca 已在终端启动建单，请到项目中查看' : '已创建建单会话，请在会话中查看结果')
+    })
   const change = (name: string, t: TaskView, text: string) =>
     act(async () => {
       const r: { task: TaskView; undo?: string } = await api.request(name, { id: t.id })
@@ -750,7 +765,8 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
           <button
             class="btn prompt-entry"
             data-k="prompt"
-            title="粘贴截图或写下需求，生成精简建单提示词"
+            disabled={locked || busy}
+            title="在所选项目创建会话，按需求和截图建单"
             onClick={() => {
               setPop(null)
               openModal({ type: 'prompt' })
@@ -797,7 +813,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
       {modal?.type === 'delete' && deleteTargets.length > 0 && <DeleteConfirm targets={deleteTargets} allTasks={tasks} x={x} />}
       {t && modal?.type === 'reject' && <Reject t={t} text={modal.text} x={x} />}
       <Help x={x} modal={modal} pop={pop} say={say} update={update} onCheckUpdate={checkUpdateNow} onInstallUpdate={installUpdateNow} runningCount={nRun} />
-      {modal?.type === 'prompt' && <PromptModal onClose={x.closeModal} />}
+      {modal?.type === 'prompt' && <PromptModal onClose={x.closeModal} busy={busy} onStart={startPrompt} />}
       {modal?.type === 'defaults' && <DefaultsModal x={x} />}
       {modal?.type === 'policy' && <Policy x={x} />}
       {pop?.type === 'project' && <ProjectPop f={f} setF={setF} p={pop} all={live} x={x} />}

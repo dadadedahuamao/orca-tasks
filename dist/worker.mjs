@@ -56,6 +56,25 @@ async function detectAgents(ask, env = process.env) {
   return order(all);
 }
 var order = (all) => all.filter((a) => a.installed || ALWAYS.has(a.id)).sort((a, b) => Number(b.installed) - Number(a.installed));
+function pickAgentForWorkspace(service2, workspace, defaults, requested = {}) {
+  const envAgents = workspace.envId ? service2.envs.find((e) => e.id === workspace.envId)?.agents ?? service2.agents : service2.agents;
+  const list = envAgents.length ? envAgents : service2.agents;
+  const want = requested.agent?.trim().toLowerCase();
+  const matched = want ? list.find((a) => a.id.toLowerCase() === want || a.name.toLowerCase() === want) : void 0;
+  const defaultAgentId = defaults?.agent;
+  const chosen = matched ?? (defaultAgentId ? list.find((a) => a.id === defaultAgentId && a.installed) : void 0) ?? list.find((a) => a.id === "codex" && a.installed) ?? list.find((a) => a.installed) ?? list[0];
+  const agent = chosen?.id ?? want ?? "codex";
+  const models = chosen?.models ?? [];
+  const sameAsDefaultAgent = !defaultAgentId || defaultAgentId === agent;
+  const reqModel = requested.model?.trim();
+  const matchedReqModel = reqModel ? models.find((m) => m.id === reqModel || m.name.toLowerCase() === reqModel.toLowerCase())?.id : void 0;
+  const model = matchedReqModel ?? (sameAsDefaultAgent && defaults?.model && models.some((m) => m.id === defaults.model) ? defaults.model : chosen?.badDefault ? models[0]?.id : void 0);
+  const modelObj = model ? models.find((m) => m.id === model) : void 0;
+  const reqEffort = requested.effort?.trim();
+  const validEffort = (val) => !!val && (!modelObj?.efforts?.length || modelObj.efforts.some((e) => e.value === val));
+  const effort = model ? validEffort(reqEffort) ? reqEffort : sameAsDefaultAgent && defaults?.model === model && validEffort(defaults?.effort) ? defaults.effort : void 0 : void 0;
+  return { agent, model, effort };
+}
 
 // src/worker/bridge.ts
 import { randomBytes } from "node:crypto";
@@ -225,7 +244,10 @@ function chatApi(cli) {
       throw e;
     }
   };
-  const result = ({ outcome: o }) => o.kind === "structured" ? { chat: o.sessionId } : { terminalId: o.handle };
+  const result = ({ outcome: o, prompt }) => ({
+    ...o.kind === "structured" ? { chat: o.sessionId } : { terminalId: o.handle },
+    ...prompt?.outcome ? { promptOutcome: prompt.outcome } : {}
+  });
   return {
     start: async (o) => {
       const target = o.envId ? `id:${o.workspaceId}` : o.workspaceId;
@@ -353,6 +375,26 @@ var nowOf = (tool) => {
   const kind = describe(tool, {}, "").kind;
   return { read: "正在读取文件", search: "正在搜索内容", edit: "正在修改文件", run: "正在运行命令", web: "正在查阅网页" }[kind] ?? "正在处理";
 };
+
+// src/worker/service.ts
+import { stat as stat3 } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+
+// src/shared/prompt.ts
+var FIXED_RULE = `按我的要求核对对象和数量，信息不足时只问缺口。
+使用 Orca 任务看板的 create_task 逐项建单，按下方项目和默认状态执行，单项另有要求时以该项为准。
+标题写对象和目标，描述用一句话写清交付物和必要约束。
+建单时不查库、不搜代码、不预设结论，分析和方案留到任务执行时完成。`;
+function normalizeDisplayPath(raw) {
+  return raw ? raw.replace(/\\/g, "/").replace(/\/+$/, "") : "";
+}
+function buildPromptText(input) {
+  const projectTarget = normalizeDisplayPath(input.projectPath) || input.projectName || "当前会话项目";
+  const settings = [`项目：${projectTarget}`, `默认状态：${input.status}（${input.status === "执行中" ? "立即执行，run=true" : "仅保存，run=false"}）`];
+  if (input.imageCount > 0) settings.push(`请先读取全部 ${input.imageCount} 张图片`);
+  const request = input.request.trim() || (input.imageCount ? "请根据图片内容建单。" : "");
+  return [FIXED_RULE, settings.join(" · "), "", `需求：${request}`].join("\n");
+}
 
 // src/worker/center.ts
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -1411,6 +1453,49 @@ var Service = class {
     void this.collectFiles(t);
     this.log(`已将任务 ${code(t)} 绑定到已有 Orca 会话：${sessionId}（状态：${t.status}${t.reason ? `/${t.reason}` : ""}）`);
     return this.view(t);
+  }
+  /** 在选定工作区启动独立建单会话，由会话核对需求后逐项建单，不为提示词本身创建任务 */
+  async startPrompt(v) {
+    this.writable();
+    if (!this.d.chat) throw new UserError("当前环境不支持创建聊天会话");
+    if (!Array.isArray(v.images) || !v.images.every(Images.valid)) throw new UserError("图片编号无效，请重新添加图片");
+    if (typeof v.request !== "string" || !v.request.trim() && !v.images.length) throw new UserError("请填写需求或添加图片");
+    if (v.status !== "执行中" && v.status !== "待执行") throw new UserError("请选择建单状态");
+    await this.refresh();
+    const w = this.workspaces.find((item) => item.id === v.workspaceId && item.projectId === v.projectId);
+    if (!w) throw new UserError("项目或工作区已不可用，请重新选择项目");
+    if (!w.local && v.images.length) throw new UserError("远程会话无法读取本机图片，请选择本机项目或移除图片");
+    const files = v.images.map((id) => this.images.file(id));
+    for (const file of files) {
+      const info = await stat3(file).catch(() => null);
+      if (!info?.isFile() || !info.size) throw new UserError("图片已失效，请重新添加");
+    }
+    const text = buildPromptText({ projectName: w.name, projectPath: w.path, status: v.status, request: v.request, imageCount: files.length });
+    const parts = [text];
+    if (files.length) parts.push(files.map((file, i) => `图片 ${i + 1}：${file}`).join("\n"));
+    if (w.local && import.meta.url?.startsWith("file:")) {
+      const mcp = fileURLToPath(new URL("./mcp.mjs", import.meta.url));
+      if (await stat3(mcp).then((info) => info.isFile(), () => false)) {
+        parts.push(`若尚未加载 create_task，可用 Node.js 启动随插件提供的 stdio MCP 服务（${mcp}），通过 tools/call 调用 create_task。请根据工具返回的任务编号汇报建单结果。`);
+      }
+    }
+    const prompt = parts.join("\n\n");
+    const chosen = pickAgentForWorkspace(this, w, this.store.settings.taskDefaults);
+    this.log(`正在创建建单会话：项目 ${w.projectId}，Agent ${chosen.agent}，${v.status}，图片 ${files.length} 张`);
+    try {
+      const result = await this.d.chat.start({ ...chosen, workspaceId: w.rawId ?? w.id, envId: w.envId, show: !w.envId, prompt });
+      const expected = result.chat ? "journaled" : "handed-to-terminal";
+      if (!result.chat && !result.terminalId || result.promptOutcome && result.promptOutcome !== expected) {
+        throw new UserError("未确认建单消息已送达，请先检查项目中的新会话，避免重复建单");
+      }
+      this.log(`建单会话已启动：${result.chat ?? result.terminalId}`);
+      return result;
+    } catch (e) {
+      this.log(`建单会话启动异常：${e?.code ?? e?.name}`);
+      if (e instanceof UserError) throw e;
+      if (e instanceof NoChat) throw new UserError(e.message);
+      throw new UserError("无法确认会话启动结果，请先检查所选项目的会话和默认 Agent，避免重复建单");
+    }
   }
   /** 创建或更新任务；创建时传入 orcaSessionId 可直接绑定已有会话而不启动新会话 */
   async save(v) {
@@ -2606,25 +2691,6 @@ function formatTaskSummary(task) {
     due: task.due,
     waiting_for: task.status === "pending" ? task.run?.ask?.slice(0, 300) : void 0
   };
-}
-function pickAgentForWorkspace(service2, workspace, defaults, requested) {
-  const envAgents = workspace.envId ? service2.envs.find((e) => e.id === workspace.envId)?.agents ?? service2.agents : service2.agents;
-  const list = envAgents.length ? envAgents : service2.agents;
-  const want = requested.agent?.trim().toLowerCase();
-  const matched = want ? list.find((a) => a.id.toLowerCase() === want || a.name.toLowerCase() === want) : void 0;
-  const defaultAgentId = defaults?.agent;
-  const chosen = matched ?? (defaultAgentId ? list.find((a) => a.id === defaultAgentId && a.installed) : void 0) ?? list.find((a) => a.id === "codex" && a.installed) ?? list.find((a) => a.installed) ?? list[0];
-  const agent = chosen?.id ?? want ?? "codex";
-  const models = chosen?.models ?? [];
-  const sameAsDefaultAgent = !defaultAgentId || defaultAgentId === agent;
-  const reqModel = requested.model?.trim();
-  const matchedReqModel = reqModel ? models.find((m) => m.id === reqModel || m.name.toLowerCase() === reqModel.toLowerCase())?.id : void 0;
-  const model = matchedReqModel ?? (sameAsDefaultAgent && defaults?.model && models.some((m) => m.id === defaults.model) ? defaults.model : chosen?.badDefault ? models[0]?.id : void 0);
-  const modelObj = model ? models.find((m) => m.id === model) : void 0;
-  const reqEffort = requested.effort?.trim();
-  const validEffort = (val) => !!val && (!modelObj?.efforts?.length || modelObj.efforts.some((e) => e.value === val));
-  const effort = model ? validEffort(reqEffort) ? reqEffort : sameAsDefaultAgent && defaults?.model === model && validEffort(defaults?.effort) ? defaults.effort : void 0 : void 0;
-  return { agent, model, effort };
 }
 function resolveWorkspace(service2, projectParam, preferWorkspaceId) {
   const want = projectParam.trim();
@@ -3887,6 +3953,7 @@ async function activate(orca) {
   });
   on("detail", (v) => s.detail(v.id));
   on("tail", (v) => s.tail(v.id));
+  on("prompt.start", (v) => s.startPrompt(v));
   on("task.save", (v) => s.save(v));
   on("task.patch", (v) => s.patch(v.id, v));
   on("task.run", (v) => s.run(v.id, v.mode === "new" ? "new" : "here", !!v.focus));

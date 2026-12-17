@@ -95,6 +95,7 @@ export default async function activate(orca: OrcaWorkerApi) {
   })
   on('detail', (v: Id) => s.detail(v.id))
   on('tail', (v: Id) => s.tail(v.id))
+  on('prompt.start', (v: Parameters<Service['startPrompt']>[0]) => s.startPrompt(v))
   on('task.save', (v: TaskInput) => s.save(v))
   on('task.patch', (v: Id & Parameters<Service['patch']>[1]) => s.patch(v.id, v))
   on('task.run', (v: Id & { mode: 'here' | 'new'; focus: boolean }) => s.run(v.id, v.mode === 'new' ? 'new' : 'here', !!v.focus))

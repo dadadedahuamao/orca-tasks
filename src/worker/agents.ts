@@ -2,7 +2,7 @@
 import { access, constants } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import type { Agent } from '../shared/types.ts'
+import type { Agent, RemoteEnv, TaskDefaults, Workspace } from '../shared/types.ts'
 
 const KNOWN: [id: string, name: string, bins: string[]][] = [
   ['codex', 'Codex', ['codex']],
@@ -55,3 +55,48 @@ export async function detectAgents(ask?: Ask, env: NodeJS.ProcessEnv = process.e
   return order(all)
 }
 const order = (all: Agent[]) => all.filter((a) => a.installed || ALWAYS.has(a.id)).sort((a, b) => Number(b.installed) - Number(a.installed))
+
+/** 解析目标环境可用 Agent、模型与推理强度配置，未显式指定时应用新建任务默认设置 */
+export function pickAgentForWorkspace(
+  service: { agents: Agent[]; envs: RemoteEnv[] },
+  workspace: Workspace,
+  defaults: TaskDefaults | undefined,
+  requested: { agent?: string; model?: string; effort?: string } = {}
+): { agent: string; model?: string; effort?: string } {
+  const envAgents: Agent[] = workspace.envId
+    ? service.envs.find((e) => e.id === workspace.envId)?.agents ?? service.agents
+    : service.agents
+  const list = envAgents.length ? envAgents : service.agents
+  const want = requested.agent?.trim().toLowerCase()
+  const matched = want ? list.find((a) => a.id.toLowerCase() === want || a.name.toLowerCase() === want) : undefined
+  const defaultAgentId = defaults?.agent
+  const chosen =
+    matched ??
+    (defaultAgentId ? list.find((a) => a.id === defaultAgentId && a.installed) : undefined) ??
+    list.find((a) => a.id === 'codex' && a.installed) ??
+    list.find((a) => a.installed) ??
+    list[0]
+  const agent = chosen?.id ?? want ?? 'codex'
+  const models = chosen?.models ?? []
+  const sameAsDefaultAgent = !defaultAgentId || defaultAgentId === agent
+  const reqModel = requested.model?.trim()
+  const matchedReqModel = reqModel ? models.find((m) => m.id === reqModel || m.name.toLowerCase() === reqModel.toLowerCase())?.id : undefined
+  const model =
+    matchedReqModel ??
+    (sameAsDefaultAgent && defaults?.model && models.some((m) => m.id === defaults.model)
+      ? defaults.model
+      : chosen?.badDefault
+        ? models[0]?.id
+        : undefined)
+  const modelObj = model ? models.find((m) => m.id === model) : undefined
+  const reqEffort = requested.effort?.trim()
+  const validEffort = (val?: string) => !!val && (!modelObj?.efforts?.length || modelObj.efforts.some((e) => e.value === val))
+  const effort = model
+    ? validEffort(reqEffort)
+      ? reqEffort
+      : sameAsDefaultAgent && defaults?.model === model && validEffort(defaults?.effort)
+        ? defaults.effort
+        : undefined
+    : undefined
+  return { agent, model, effort }
+}

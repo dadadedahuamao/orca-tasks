@@ -40,6 +40,57 @@ async function make() {
   return { ...x, log, box, on, run, names: () => log.map((l) => l[0]) }
 }
 
+test('提示词建单在指定项目启动一个新聊天，沿用默认配置，不额外创建任务', async () => {
+  const x = await make()
+  x.s.agents[0]!.models = [{ id: 'm1', name: 'M1', efforts: [{ value: 'high', label: '高' }] }]
+  x.store.settings.taskDefaults = { agent: 'claude', model: 'm1', effort: 'high' }
+  const result = await x.s.startPrompt({ projectId: 'p2', workspaceId: 'w2', request: '任务一\n任务二', status: '待执行', images: [] })
+  assert.equal(result.chat, 'c1')
+  assert.deepEqual(x.names(), ['start'])
+  const options = x.log[0]![1]
+  assert.equal(options.workspaceId, 'w2')
+  assert.equal(options.show, true)
+  assert.equal(options.agent, 'claude')
+  assert.equal(options.model, 'm1')
+  assert.equal(options.effort, 'high')
+  assert.match(options.prompt, /create_task/)
+  assert.match(options.prompt, /项目：D:\/work\/docs .*待执行.*run=false/)
+  assert.match(options.prompt, /任务一\n任务二/)
+  assert.equal(x.store.tasks.size, 0)
+})
+
+test('空需求、项目错配、图片无效或远程不可读时均不启动，聊天失败不重发', async () => {
+  const x = await make()
+  const v = { projectId: 'p1', workspaceId: 'w1', request: '按图建单', status: '执行中' as const, images: [] }
+  await assert.rejects(x.s.startPrompt({ ...v, request: '  ' }), /需求/)
+  await assert.rejects(x.s.startPrompt({ ...v, projectId: 'p2' }), /工作区/)
+  await assert.rejects(x.s.startPrompt({ ...v, images: ['../a.png'] }), /图片/)
+  await assert.rejects(x.s.startPrompt({ ...v, images: ['missing-1.png'] }), /图片/)
+  x.world.workspaces[0].hostId = 'ssh'
+  await assert.rejects(x.s.startPrompt({ ...v, images: ['missing-1.png'] }), /本机图片/)
+  assert.deepEqual(x.names(), [])
+  x.world.workspaces[0].hostId = 'local'
+  x.box.down = new NoChat('当前不支持聊天')
+  await assert.rejects(x.s.startPrompt(v), /当前不支持聊天/)
+  assert.deepEqual(x.names(), ['start'])
+  assert.equal(x.world.terminals.length, 0)
+})
+
+test('即使返回了新会话编号，首条消息未送达也不报告成功或重复发送', async () => {
+  let launches = 0
+  const chat = chatApi(async () => {
+    launches++
+    return { outcome: { kind: 'structured', sessionId: 's1' }, prompt: { outcome: 'failed' } } as never
+  })
+  const { s, store } = await setup({ chat })
+  await assert.rejects(
+    s.startPrompt({ projectId: 'p1', workspaceId: 'w1', request: '修复分页', status: '执行中', images: [] }),
+    /未确认建单消息已送达/
+  )
+  assert.equal(launches, 1)
+  assert.equal(store.tasks.size, 0)
+})
+
 test('任务在聊天会话里执行，说明保留换行', async () => {
   const x = await make()
   const id = await x.run({ model: 'm1' })

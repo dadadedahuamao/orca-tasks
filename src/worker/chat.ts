@@ -8,7 +8,7 @@ import { type Cli, envArgs } from './cli.ts'
 /** 这台电脑上的 Agent 不能以聊天方式打开，应改用终端 */
 export class NoChat extends Error {}
 export interface Entry { kind: string; role?: string; text?: string; name?: string; state?: string }
-export interface Started { chat?: string; terminalId?: string; path?: string; workspaceId?: string }
+export interface Started { chat?: string; terminalId?: string; path?: string; workspaceId?: string; promptOutcome?: string }
 export interface RemoteAgentState {
   orcaSessionId?: string
   sessionId?: string
@@ -41,7 +41,7 @@ export interface ChatApi {
 }
 
 const LIMIT = 100
-interface Launch { outcome: { kind: string; sessionId?: string; handle?: string } }
+interface Launch { outcome: { kind: string; sessionId?: string; handle?: string }; prompt?: { outcome?: string } }
 const ref = (id: string) => `orca_session_id:${id}`
 
 /** 从会话编号、引用前缀或结构化标签页标识中提取纯 Orca 会话编号 */
@@ -74,7 +74,11 @@ export function chatApi(cli: Cli): ChatApi {
       throw e
     }
   }
-  const result = ({ outcome: o }: Launch): Started => (o.kind === 'structured' ? { chat: o.sessionId } : { terminalId: o.handle })
+  /** 保留宿主提供的首条消息回执，兼容没有回执字段的旧版本 */
+  const result = ({ outcome: o, prompt }: Launch): Started => ({
+    ...(o.kind === 'structured' ? { chat: o.sessionId } : { terminalId: o.handle }),
+    ...(prompt?.outcome ? { promptOutcome: prompt.outcome } : {})
+  })
   return {
     start: async (o) => {
       const target = o.envId ? `id:${o.workspaceId}` : o.workspaceId

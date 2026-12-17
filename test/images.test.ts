@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { after, test } from 'node:test'
 import { memory, setup, wait } from './helpers.ts'
+import { chatApi } from '../src/worker/chat.ts'
 
 const roots: string[] = []
 after(() => Promise.all(roots.map((r) => rm(r, { recursive: true, force: true }))))
@@ -19,6 +20,24 @@ const start = async (opt: Parameters<typeof setup>[0] = {}) => {
   const files = () => readdir(path.join(imageRoot, w.store.scope)).catch(() => [] as string[])
   return { ...w, imageRoot, add, files }
 }
+
+test('截图建单把所有上传文件按顺序交给同一个会话并明确立即执行', async () => {
+  const calls: string[][] = []
+  const chat = chatApi(async (args) => {
+    calls.push(args)
+    return { outcome: { kind: 'structured', sessionId: 's' }, prompt: { outcome: 'journaled' } } as never
+  })
+  const { s, add } = await start({ chat })
+  const images = [await add(), await add()]
+  await s.startPrompt({ projectId: 'p1', workspaceId: 'w1', request: '', status: '执行中', images })
+  assert.equal(calls.length, 1)
+  const args = calls[0]!
+  const prompt = args[args.indexOf('--prompt') + 1]!
+  assert.match(prompt, /2 张图片/)
+  assert.match(prompt, /run=true/)
+  const first = prompt.indexOf(s.images.file(images[0]!))
+  assert.ok(first >= 0 && prompt.indexOf(s.images.file(images[1]!)) > first)
+})
 
 test('图片分段上传后能完整取回', async () => {
   const { s } = await start()

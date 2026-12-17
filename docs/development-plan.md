@@ -156,6 +156,7 @@ Agent 停下也不等于做完。任务说明要求它在全部做完并验证�
 | `detail` | `id` | 含动态、文件、终端快照的完整任务 |
 | `tail` | `id` | 最新终端输出，详情打开时每 2 秒一次 |
 | `task.save` | 表单内容，`run?` | 任务摘要。有 `id` 为编辑，没有为新建 |
+| `prompt.start` | `projectId`、`workspaceId`、`status`、`request`、`images` | 在指定工作区启动独立建单会话，返回启动回执。图片按上传编号解析为本机文件路径，仅限本机项目 |
 | `task.run` | `id`、`mode: here \| new`、`focus` | 任务摘要 |
 | `task.stop` | `id` | 任务摘要 |
 | `task.reply` | `id`、`text` | 任务摘要 |

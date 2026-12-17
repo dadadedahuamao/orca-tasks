@@ -1,8 +1,11 @@
 // 任务与 Agent 会话的核心逻辑。所有宿主调用都从这里发出
 import type { Agent, Check, DeleteResult, DeleteSessionFailure, DeleteSkipped, FileChange, Meta, Project, Reason, RemoteEnv, Run, Settings, Snapshot, Task, TaskDefaults, TaskDetail, TaskInput, TaskView, Workspace } from '../shared/types.ts'
+import { stat } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+import { buildPromptText, type PromptInput } from '../shared/prompt.ts'
 import { code, DAY } from '../shared/util.ts'
 import { addActivity, describe, editedFiles, kindOf, permissionText, pushFeed, questionText } from './activity.ts'
-import { agentName, detectAgents, RESUMABLE } from './agents.ts'
+import { agentName, detectAgents, pickAgentForWorkspace, RESUMABLE } from './agents.ts'
 import { chatActivity, type ChatApi, NoChat, normalizeOrcaSessionId, type RemoteAgentState, type Started, toMessages, turnOf } from './chat.ts'
 import { samePath, sameRemotePath } from './center.ts'
 import * as gitApi from './git.ts'
@@ -399,6 +402,52 @@ export class Service {
     this.log(`已将任务 ${code(t)} 绑定到已有 Orca 会话：${sessionId}（状态：${t.status}${t.reason ? `/${t.reason}` : ''}）`)
     return this.view(t)
   }
+  /** 在选定工作区启动独立建单会话，由会话核对需求后逐项建单，不为提示词本身创建任务 */
+  async startPrompt(v: PromptInput): Promise<Started> {
+    this.writable()
+    if (!this.d.chat) throw new UserError('当前环境不支持创建聊天会话')
+    if (!Array.isArray(v.images) || !v.images.every(Images.valid)) throw new UserError('图片编号无效，请重新添加图片')
+    if (typeof v.request !== 'string' || (!v.request.trim() && !v.images.length)) throw new UserError('请填写需求或添加图片')
+    if (v.status !== '执行中' && v.status !== '待执行') throw new UserError('请选择建单状态')
+    await this.refresh()
+    const w = this.workspaces.find((item) => item.id === v.workspaceId && item.projectId === v.projectId)
+    if (!w) throw new UserError('项目或工作区已不可用，请重新选择项目')
+    if (!w.local && v.images.length) throw new UserError('远程会话无法读取本机图片，请选择本机项目或移除图片')
+    const files = v.images.map((id) => this.images.file(id))
+    for (const file of files) {
+      const info = await stat(file).catch(() => null)
+      if (!info?.isFile() || !info.size) throw new UserError('图片已失效，请重新添加')
+    }
+    const text = buildPromptText({ projectName: w.name, projectPath: w.path, status: v.status, request: v.request, imageCount: files.length })
+    const parts = [text]
+    if (files.length) parts.push(files.map((file, i) => `图片 ${i + 1}：${file}`).join('\n'))
+    // 未预装看板工具的本机会话也可直接连接随插件交付的 MCP 服务
+    if (w.local && import.meta.url?.startsWith('file:')) {
+      const mcp = fileURLToPath(new URL('./mcp.mjs', import.meta.url))
+      if (await stat(mcp).then((info) => info.isFile(), () => false)) {
+        parts.push(`若尚未加载 create_task，可用 Node.js 启动随插件提供的 stdio MCP 服务（${mcp}），通过 tools/call 调用 create_task。请根据工具返回的任务编号汇报建单结果。`)
+      }
+    }
+    const prompt = parts.join('\n\n')
+    const chosen = pickAgentForWorkspace(this, w, this.store.settings.taskDefaults)
+    this.log(`正在创建建单会话：项目 ${w.projectId}，Agent ${chosen.agent}，${v.status}，图片 ${files.length} 张`)
+    try {
+      const result = await this.d.chat.start({ ...chosen, workspaceId: w.rawId ?? w.id, envId: w.envId, show: !w.envId, prompt })
+      const expected = result.chat ? 'journaled' : 'handed-to-terminal'
+      if ((!result.chat && !result.terminalId) || (result.promptOutcome && result.promptOutcome !== expected)) {
+        throw new UserError('未确认建单消息已送达，请先检查项目中的新会话，避免重复建单')
+      }
+      this.log(`建单会话已启动：${result.chat ?? result.terminalId}`)
+      return result
+    } catch (e) {
+      this.log(`建单会话启动异常：${(e as { code?: string })?.code ?? (e as Error)?.name}`)
+      if (e instanceof UserError) throw e
+      if (e instanceof NoChat) throw new UserError(e.message)
+      // 命令行失败消息可能包含整段需求，避免写入日志或直接显示给用户
+      throw new UserError('无法确认会话启动结果，请先检查所选项目的会话和默认 Agent，避免重复建单')
+    }
+  }
+
   /** 创建或更新任务；创建时传入 orcaSessionId 可直接绑定已有会话而不启动新会话 */
   async save(v: TaskInput): Promise<{ task: TaskView; error?: string }> {
     this.writable()
