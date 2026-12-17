@@ -237,3 +237,60 @@ test('本机建单桥接对未指定选项应用默认设置，且显式传参�
     await rm(tmp, { recursive: true, force: true })
   }
 })
+
+test('本机建单桥接支持按已有 orcaSessionId 自动定位工作区并无打扰绑定', async () => {
+  const touched: string[] = []
+  const env = await setup({
+    chat: {
+      start: async () => {
+        touched.push('start')
+        return { chat: 'bad' }
+      },
+      create: async () => {
+        touched.push('create')
+        return { chat: 'bad' }
+      },
+      read: async () => [{ kind: 'message', role: 'assistant', text: '正在构建并截图同步文档' }],
+      send: async () => {
+        touched.push('send')
+      },
+      rename: async () => {
+        touched.push('rename')
+      },
+      closeTerminal: async () => {},
+      showAgent: async (id) =>
+        id === 'b2f46352-88b8-4464-92af-c129e9309dcf'
+          ? {
+              orcaSessionId: id,
+              agent: 'antigravity',
+              state: 'working',
+              worktreeId: 'w1',
+              paneKey: `structured-agent-session-${id}:tab`
+            }
+          : null
+    }
+  })
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'orca-bridge-attach-'))
+  const bridge = new Bridge({ service: env.s, openBoard: async () => undefined, dir: tmp, version: '1.0.0' })
+
+  try {
+    const info = await bridge.start()
+    const created = await postRpc(info.port, info.token, {
+      method: 'tool.create',
+      params: {
+        title: '插件样式更新同步更新html和README',
+        orcaSessionId: 'b2f46352-88b8-4464-92af-c129e9309dcf'
+      }
+    })
+    assert.equal(created.status, 200)
+    assert.equal(created.data.result.status, '进行中')
+    assert.equal(created.data.result.orcaSessionId, 'b2f46352-88b8-4464-92af-c129e9309dcf')
+    const task = [...env.store.tasks.values()][0]!
+    assert.equal(task.run?.chat, 'b2f46352-88b8-4464-92af-c129e9309dcf')
+    assert.equal(task.agent, 'antigravity')
+    assert.deepEqual(touched, [], '绑定建单不得触发任何启动、发送或改名操作')
+  } finally {
+    await bridge.close()
+    await rm(tmp, { recursive: true, force: true })
+  }
+})

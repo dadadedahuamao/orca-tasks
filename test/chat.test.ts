@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { type ChatApi, chatApi, type Entry, NoChat, toMessages, turnOf } from '../src/worker/chat.ts'
+import { type ChatApi, chatApi, type Entry, NoChat, normalizeOrcaSessionId, toMessages, turnOf } from '../src/worker/chat.ts'
 import { setup, wait } from './helpers.ts'
 
 const user = (text: string): Entry => ({ kind: 'message', role: 'user', text })
@@ -405,4 +405,141 @@ test('删除任务同步删除独占聊天会话，共享会话保留，删除�
   assert.equal(r3.deletedSessions, 0)
   assert.equal(r3.sessionFailures.length, 1)
   assert.match(r3.sessionFailures[0]!.message, /暂未开放/)
+})
+
+test('normalizeOrcaSessionId 与 showAgent 兼容 places 结构', async () => {
+  assert.equal(normalizeOrcaSessionId('b2f46352-88b8-4464-92af-c129e9309dcf'), 'b2f46352-88b8-4464-92af-c129e9309dcf')
+  assert.equal(normalizeOrcaSessionId('orca_session_id:b2f46352-88b8-4464-92af-c129e9309dcf'), 'b2f46352-88b8-4464-92af-c129e9309dcf')
+  assert.equal(normalizeOrcaSessionId('structured-agent-session-b2f46352-88b8-4464-92af-c129e9309dcf'), 'b2f46352-88b8-4464-92af-c129e9309dcf')
+  assert.equal(normalizeOrcaSessionId('structured-agent-session-b2f46352-88b8-4464-92af-c129e9309dcf:61c68c2a'), 'b2f46352-88b8-4464-92af-c129e9309dcf')
+
+  const api = chatApi(async (args) => {
+    assert.deepEqual(args, ['agent', 'show', 'orca_session_id:s-place'])
+    return {
+      orcaSessionId: 's-place',
+      kind: 'chat',
+      places: [
+        {
+          orcaSessionId: 's-place',
+          kind: 'chat',
+          agent: 'antigravity',
+          state: 'working',
+          worktreeId: 'w1',
+          paneKey: 'structured-agent-session-s-place:tab1'
+        }
+      ]
+    } as never
+  })
+  const shown = await api.showAgent!('s-place')
+  assert.equal(shown?.orcaSessionId, 's-place')
+  assert.equal(shown?.agent, 'antigravity')
+  assert.equal(shown?.state, 'working')
+  assert.equal(shown?.worktreeId, 'w1')
+})
+
+test('绑定已有 Orca 会话建单：不发送新消息、不打断执行且持续追踪对账', async () => {
+  const calls: string[] = []
+  let currentState: 'working' | 'done' = 'working'
+  const entries: Entry[] = [user('原始提示'), agent('正在处理文档与截图'), shell]
+  const chat: ChatApi = {
+    start: async () => {
+      calls.push('start')
+      return { chat: 'unexpected' }
+    },
+    create: async () => {
+      calls.push('create')
+      return { chat: 'unexpected' }
+    },
+    read: async (id) => {
+      calls.push(`read:${id}`)
+      return entries
+    },
+    send: async () => {
+      calls.push('send')
+    },
+    rename: async () => {
+      calls.push('rename')
+    },
+    closeTerminal: async () => {
+      calls.push('closeTerminal')
+    },
+    showAgent: async (id) => {
+      if (id !== 'sess-existing') return null
+      return {
+        orcaSessionId: 'sess-existing',
+        agent: 'antigravity',
+        state: currentState,
+        worktreeId: 'w1',
+        paneKey: 'structured-agent-session-sess-existing:leaf'
+      }
+    }
+  }
+  const x = await setup({ chat })
+
+  const { task } = await x.s.save(
+    x.input({
+      title: '插件样式更新同步更新html和README',
+      agent: '',
+      run: true,
+      orcaSessionId: 'structured-agent-session-sess-existing:leaf'
+    })
+  )
+  assert.equal(task.status, 'running')
+  assert.equal(task.agent, 'antigravity')
+  assert.equal(x.task(task.id).run?.chat, 'sess-existing')
+  assert.equal(x.task(task.id).run?.marks, false)
+  assert.equal(x.task(task.id).run?.seenWorking, true)
+  assert.deepEqual(calls, ['read:sess-existing'], '绑定已有会话时不得触发 start/create/send/rename')
+
+  // 重复绑定同一活跃会话应直接拒绝且不残留新任务
+  await assert.rejects(
+    () => x.s.save(x.input({ title: '重复绑定', orcaSessionId: 'sess-existing' })),
+    /已关联到任务/
+  )
+  assert.equal(x.store.tasks.size, 1)
+
+  // 宿主 agents.list 为空时，对账通过 showAgent 核实会话存活，不误标关闭
+  await x.s.tick()
+  await x.s.tick()
+  assert.equal(x.task(task.id).status, 'running')
+
+  // 原会话完成后自动进入待验收（不强求「任务已完成」标记）
+  entries.push(agent('已同步更新 html 和 README。'))
+  currentState = 'done'
+  await x.s.tick()
+  await x.s.tick()
+  await wait(40)
+  assert.equal(x.task(task.id).status, 'pending')
+  assert.equal(x.task(task.id).reason, 'review')
+  assert.equal(x.task(task.id).run?.ask, '已同步更新 html 和 README。')
+})
+
+test('本机绑定会话在 showAgent 返回空 places 时按只读会话内容保活与收口，不误报中断', async () => {
+  const entries: Entry[] = [user('后台任务'), shell]
+  const chat: ChatApi = {
+    start: async () => ({ chat: 'unused' }),
+    create: async () => ({ chat: 'unused' }),
+    read: async () => entries,
+    send: async () => {},
+    rename: async () => {},
+    closeTerminal: async () => {},
+    showAgent: async () => null
+  }
+  const x = await setup({ chat })
+  const { task } = await x.s.save(x.input({ title: '后台执行中会话', orcaSessionId: 'bg-sess' }))
+  assert.equal(task.status, 'running')
+
+  // showAgent 返回 null 且末尾仍在执行工具时，保持进行中而非误标已关闭
+  await x.s.tick()
+  await x.s.tick()
+  assert.equal(x.task(task.id).status, 'running')
+
+  // 末尾出现助手最终答复后，对账平滑进入待验收
+  entries.push(agent('全部同步已完成。'))
+  await x.s.tick()
+  await x.s.tick()
+  await wait(40)
+  assert.equal(x.task(task.id).status, 'pending')
+  assert.equal(x.task(task.id).reason, 'review')
+  assert.equal(x.task(task.id).run?.ask, '全部同步已完成。')
 })

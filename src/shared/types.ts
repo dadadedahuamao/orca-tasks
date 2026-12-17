@@ -212,6 +212,8 @@ export interface TaskInput {
   start?: string | null
   due?: string | null
   run?: boolean
+  /** 绑定已有 Orca 聊天会话编号，创建任务后直接追踪该会话而不发送新消息 */
+  orcaSessionId?: string
 }
 
 /** 自动更新状态机阶段 */

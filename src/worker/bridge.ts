@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { Agent, Priority, Status, Task, TaskDefaults, Workspace } from '../shared/types.ts'
 import { code, findProjects } from '../shared/util.ts'
+import { normalizeOrcaSessionId } from './chat.ts'
 import { type Service, UserError } from './service.ts'
 
 export interface BridgeInfo {
@@ -257,19 +258,37 @@ export class Bridge {
     throw new UserError(`不支持的桥接方法 ${method}`, 'invalid_params')
   }
 
-  /** 供外部会话调用：在 Orca 看板中创建任务并按需立即启动 */
+  /** 供外部会话调用：在 Orca 看板中创建任务，支持按需立即启动或绑定已有 Orca 会话 */
   private async createTask(params: Record<string, unknown>) {
     const service = this.deps.service
     const title = String(params.title ?? '').trim()
     if (!title) throw new UserError('请填写任务标题', 'invalid_params')
+    const rawSessionInput =
+      typeof params.orcaSessionId === 'string' && params.orcaSessionId.trim()
+        ? params.orcaSessionId.trim()
+        : typeof params.orcaTabId === 'string' && params.orcaTabId.trim()
+          ? params.orcaTabId.trim()
+          : ''
+    const normalizedSessionId = rawSessionInput ? normalizeOrcaSessionId(rawSessionInput) : ''
+    if (rawSessionInput && !normalizedSessionId) throw new UserError('请提供有效的 Orca 会话编号', 'invalid_params')
+
     const snap = await service.snapshot()
-    const workspace = resolveWorkspace(service, String(params.project ?? ''), snap.prefer.workspaceId)
+    const inspected = normalizedSessionId ? await service.inspectSession(normalizedSessionId) : undefined
+    const projectInput = String(params.project ?? '').trim()
+    const matchedBySession =
+      !projectInput && inspected?.info?.worktreeId
+        ? service.workspaces.find((w) => w.id === inspected.info!.worktreeId || w.rawId === inspected.info!.worktreeId)
+        : undefined
+    const workspace = matchedBySession ?? resolveWorkspace(service, projectInput, snap.prefer.workspaceId)
     const defaults = snap.settings.taskDefaults
+    const explicitAgent = typeof params.agent === 'string' && params.agent.trim() ? params.agent.trim() : undefined
     const chosen = pickAgentForWorkspace(service, workspace, defaults, {
-      agent: typeof params.agent === 'string' ? params.agent : undefined,
+      agent: explicitAgent ?? inspected?.info?.agent,
       model: typeof params.model === 'string' ? params.model : undefined,
       effort: typeof params.effort === 'string' ? params.effort : undefined
     })
+    // 绑定已有会话且未显式覆盖 agent 时，保留原会话真实 Agent 标识而不回退默认列表
+    const boundAgent = normalizedSessionId && !explicitAgent && inspected?.info?.agent ? inspected.info.agent : chosen.agent
     const rawPriority = typeof params.priority === 'string' ? (params.priority as Priority) : undefined
     const priority: Priority = rawPriority && PRIORITIES.has(rawPriority) ? rawPriority : defaults?.priority ?? 'normal'
     const accept = (Array.isArray(params.acceptance) ? params.acceptance : [])
@@ -281,18 +300,19 @@ export class Bridge {
       accept,
       projectId: workspace.projectId,
       workspaceId: workspace.id,
-      agent: chosen.agent,
-      model: chosen.model,
-      effort: chosen.effort,
+      agent: boundAgent,
+      model: boundAgent === chosen.agent ? chosen.model : undefined,
+      effort: boundAgent === chosen.agent ? chosen.effort : undefined,
       priority,
       worktree: !!params.worktree,
       start: typeof params.start === 'string' ? params.start : undefined,
       due: typeof params.due === 'string' ? params.due : undefined,
-      run: !!params.run
+      run: normalizedSessionId ? false : !!params.run,
+      ...(normalizedSessionId ? { orcaSessionId: normalizedSessionId } : {})
     })
     const created = saved.task
     this.deps.log?.(
-      `本机建单桥接已创建任务：${code(created)} ${created.title}（${created.projectName}，agent=${created.agent}，model=${created.model ?? 'default'}，effort=${created.effort ?? 'default'}，priority=${created.priority}，run=${!!params.run}）`
+      `本机建单桥接已创建任务：${code(created)} ${created.title}（${created.projectName}，agent=${created.agent}，model=${created.model ?? 'default'}，effort=${created.effort ?? 'default'}，priority=${created.priority}，run=${!normalizedSessionId && !!params.run}${normalizedSessionId ? `，orcaSessionId=${normalizedSessionId}` : ''}）`
     )
     return {
       code: code(created),
@@ -301,6 +321,7 @@ export class Bridge {
       status: STATUS_LABEL[created.status],
       priority: created.priority,
       due: created.due,
+      ...(normalizedSessionId ? { orcaSessionId: normalizedSessionId } : {}),
       error: saved.error
     }
   }

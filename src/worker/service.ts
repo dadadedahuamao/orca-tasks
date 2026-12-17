@@ -3,7 +3,7 @@ import type { Agent, Check, DeleteResult, DeleteSessionFailure, DeleteSkipped, F
 import { code, DAY } from '../shared/util.ts'
 import { addActivity, describe, editedFiles, kindOf, permissionText, pushFeed, questionText } from './activity.ts'
 import { agentName, detectAgents, RESUMABLE } from './agents.ts'
-import { chatActivity, type ChatApi, NoChat, type RemoteAgentState, type Started, toMessages, turnOf } from './chat.ts'
+import { chatActivity, type ChatApi, NoChat, normalizeOrcaSessionId, type RemoteAgentState, type Started, toMessages, turnOf } from './chat.ts'
 import { samePath, sameRemotePath } from './center.ts'
 import * as gitApi from './git.ts'
 import { Images } from './images.ts'
@@ -317,6 +317,89 @@ export class Service {
       .slice(0, 30)
       .map((a) => ({ ...a, text: a.text || '与图片一致' }))
   }
+  /** 只读查询指定 Orca 聊天会话的当前状态，不发送消息也不打断会话执行 */
+  async inspectSession(rawSessionId: string, envId?: string): Promise<{ sessionId: string; info: RemoteAgentState | null }> {
+    const sessionId = normalizeOrcaSessionId(rawSessionId)
+    if (!sessionId) throw new UserError('请提供有效的 Orca 会话编号', 'invalid_params')
+    let info: RemoteAgentState | null = null
+    if (this.d.chat?.showAgent) {
+      info = await this.d.chat.showAgent(sessionId, envId).catch(() => null)
+    }
+    if (!info && this.d.chat?.listAgents) {
+      const list = await this.d.chat.listAgents(envId).catch(() => [])
+      info = list.find((x) => x.orcaSessionId === sessionId || x.paneKey?.includes(sessionId)) ?? null
+    }
+    return { sessionId, info }
+  }
+  /** 校验已有 Orca 聊天会话可被绑定，返回归一化编号与只读探查结果 */
+  private async prepareAttachSession(rawSessionId: string, w: Workspace): Promise<{ sessionId: string; info: RemoteAgentState | null }> {
+    const { sessionId, info } = await this.inspectSession(rawSessionId, w.envId)
+    const conflict = this.tracked().find((x) => x.run?.chat === sessionId)
+    if (conflict) throw new UserError(`该会话已关联到任务 ${code(conflict)}`, 'conflict')
+    if (!info) {
+      const readable = this.d.chat ? await this.d.chat.read(sessionId, w.envId).then(() => true, () => false) : false
+      if (!readable) throw new UserError('未找到指定的 Orca 会话，请确认会话编号和环境是否正确', 'invalid_params')
+    }
+    return { sessionId, info }
+  }
+  /** 将新建任务直接绑定到已有 Orca 聊天会话，仅同步状态与消息，不发送新指令 */
+  private async attachExistingSession(t: Task, w: Workspace, sessionId: string, info: RemoteAgentState | null): Promise<TaskView> {
+    const now = this.now()
+    const name = agentName(t.agent)
+    const run: Run = {
+      workspaceId: w.id,
+      rawWorkspaceId: w.rawId,
+      envId: w.envId,
+      envName: w.envName,
+      branch: w.branch,
+      path: w.path,
+      local: w.local,
+      chat: sessionId,
+      sessionId: info?.sessionId,
+      terminalId: info?.terminalId,
+      startedAt: now,
+      seenWorking: true,
+      marks: false,
+      now: info?.state === 'working' ? '正在执行' : '已关联已有会话',
+      calls: [],
+      feed: [],
+      files: []
+    }
+    if (w.local) {
+      run.base = await this.git.head(w.path)
+    }
+    pushFeed(run, {
+      at: now,
+      kind: 'start',
+      text: `关联已有 ${name} 会话`,
+      detail: run.envName ? `${run.envName} · ${run.branch || run.path}` : run.branch || run.path
+    })
+    Object.assign(t, { status: 'running', reason: undefined, doneAt: undefined, envId: w.envId, envName: w.envName, run })
+    if (this.d.chat) {
+      await this.readChat(t, info?.state === 'done')
+    }
+    if (info?.state === 'waiting' || info?.state === 'blocked') {
+      this.pend(t, 'permission', `${name} 在等你确认一项请求，请到会话里处理。`, { kind: 'ask', text: '等待确认' })
+    } else if (info?.state === 'done') {
+      const { said, error } = turnOf(run.messages ?? [])
+      const mark = splitMark(said)
+      const msg = mark.text
+      run.result = msg || run.result
+      if (error) this.pend(t, 'failed', error, { kind: 'fail', text: '执行失败' })
+      else if (!mark.done && asksQuestion(msg)) this.pend(t, 'question', msg, { kind: 'ask', text: '等你确认' })
+      else this.pend(t, 'review', msg || '本轮执行已结束，请检查结果。', { kind: 'done', text: '本轮执行结束' })
+      if (mark.done && !error) run.reported = true
+    } else {
+      this.touch(t)
+    }
+    this.missing.delete(t.id)
+    this.worked.delete(t.id)
+    this.replay()
+    void this.collectFiles(t)
+    this.log(`已将任务 ${code(t)} 绑定到已有 Orca 会话：${sessionId}（状态：${t.status}${t.reason ? `/${t.reason}` : ''}）`)
+    return this.view(t)
+  }
+  /** 创建或更新任务；创建时传入 orcaSessionId 可直接绑定已有会话而不启动新会话 */
   async save(v: TaskInput): Promise<{ task: TaskView; error?: string }> {
     this.writable()
     const title = String(v.title ?? '').trim().slice(0, 120)
@@ -344,10 +427,17 @@ export class Service {
     const extra = { ...common, ...place, agent: v.agent || 'codex', worktree: !!v.worktree }
     if (old) return { task: this.view(this.touch(Object.assign(old, extra))) }
 
+    const rawSessionId = typeof v.orcaSessionId === 'string' ? v.orcaSessionId.trim() : ''
+    const attached = rawSessionId ? await this.prepareAttachSession(rawSessionId, w!) : undefined
+    const effectiveAgent = v.agent || attached?.info?.agent || 'codex'
+
     const now = this.now()
     const no = this.store.takeNo()
-    const t = { id: `t${no}-${now.toString(36)}`, no, status: 'todo', createdAt: now, updatedAt: now, ...extra } as Task
+    const t = { id: `t${no}-${now.toString(36)}`, no, status: 'todo', createdAt: now, updatedAt: now, ...extra, agent: effectiveAgent } as Task
     this.add(t)
+    if (attached) {
+      return { task: await this.attachExistingSession(t, w!, attached.sessionId, attached.info) }
+    }
     if (!v.run) return { task: this.view(t) }
     try {
       return { task: await this.run(t.id, t.worktree ? 'new' : 'here', false) }
@@ -719,7 +809,7 @@ export class Service {
         }
       }
       if (!focused) {
-        this.log(`任务 ${code(t)} 未能自动打开独立窗口或切换工作区，返回手动定位提示`)
+        this.log(`任务 ${code(t)} 未能在当前窗口切换到目标工作区，返回手动定位提示`)
         return {
           fallback: true,
           projectName: this.projects.find((p) => p.id === t.projectId)?.name ?? t.projectName,
@@ -1417,7 +1507,10 @@ export class Service {
       for (const t of list) {
         if (this.busy.has(t.id)) continue
         const r = t.run!
-        const a = agents.find((x) => r.sessionId && x.sessionId === r.sessionId) ?? agents.find((x) => r.terminalId && x.terminalId === r.terminalId)
+        const a =
+          agents.find((x) => r.chat && (x.orcaSessionId === r.chat || x.paneKey?.includes(r.chat))) ??
+          agents.find((x) => r.sessionId && x.sessionId === r.sessionId) ??
+          agents.find((x) => r.terminalId && x.terminalId === r.terminalId)
         if (a) this.sync(t, r, a)
         else await this.gone(t, r, workspaceId)
       }
@@ -1504,6 +1597,28 @@ export class Service {
     this.missing.set(t.id, n)
     if (n < 2) return
     this.missing.delete(t.id)
+    // 本机聊天会话未出现在宿主 agents.list 时，优先通过 showAgent 与只读 read 核实真实状态
+    if (r.chat && this.d.chat) {
+      const shown = await this.d.chat.showAgent?.(r.chat).catch(() => null)
+      if (shown) {
+        this.sync(t, r, shown)
+        return
+      }
+      const entries = await this.d.chat.read(r.chat).catch(() => undefined)
+      if (entries && entries.length > 0) {
+        if (t.status === 'pending' && !r.interactive && t.reason !== 'permission') return
+        const before = r.calls.reduce((sum, [, c]) => sum + c, 0)
+        await this.readChat(t)
+        const after = r.calls.reduce((sum, [, c]) => sum + c, 0)
+        const tail = entries.at(-1)
+        // 仍有新增工具调用或末尾为工具执行时，说明会话在后台继续工作，保持进行中
+        if (after > before || tail?.kind === 'tool') return
+        if (t.status === 'running' && r.seenWorking) {
+          void this.finish(t)
+          return
+        }
+      }
+    }
     const terminals: Any[] = await this.call('terminal.list', { workspaceId }).then((x) => x.terminals, () => [])
     const exists = !!r.terminalId && terminals.some((x) => x.id === r.terminalId)
     if (t.status === 'pending' && !r.interactive && t.reason !== 'permission') {

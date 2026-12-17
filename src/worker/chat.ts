@@ -13,6 +13,9 @@ export interface RemoteAgentState {
   orcaSessionId?: string
   sessionId?: string
   terminalId?: string
+  agent?: string
+  kind?: string
+  title?: string
   state: 'working' | 'blocked' | 'waiting' | 'done'
   worktreeId?: string
   paneKey?: string
@@ -33,13 +36,23 @@ export interface ChatApi {
   closeTerminal(id: string, envId?: string): Promise<unknown>
   activate?(selector: string, envId?: string): Promise<unknown>
   openWindow?(selector: string, envId?: string): Promise<unknown>
-  listAgents?(envId: string): Promise<RemoteAgentState[]>
-  showAgent?(id: string, envId: string): Promise<RemoteAgentState | null>
+  listAgents?(envId?: string): Promise<RemoteAgentState[]>
+  showAgent?(id: string, envId?: string): Promise<RemoteAgentState | null>
 }
 
 const LIMIT = 100
 interface Launch { outcome: { kind: string; sessionId?: string; handle?: string } }
 const ref = (id: string) => `orca_session_id:${id}`
+
+/** 从会话编号、引用前缀或结构化标签页标识中提取纯 Orca 会话编号 */
+export function normalizeOrcaSessionId(raw: string): string {
+  const text = raw.trim()
+  if (!text) return ''
+  const withoutRef = text.replace(/^orca_session_id:/i, '').trim()
+  const structured = withoutRef.match(/^structured-agent-session-([^:\s]+)(?::.*)?$/i)
+  if (structured?.[1]) return structured[1].trim()
+  return withoutRef
+}
 
 export function chatApi(cli: Cli): ChatApi {
   const common = (o: Open) => [
@@ -105,8 +118,18 @@ export function chatApi(cli: Cli): ChatApi {
     },
     showAgent: async (id, envId) => {
       try {
-        const r = await cli<{ agent?: RemoteAgentState } & RemoteAgentState>(['agent', 'show', ref(id), ...envArgs(envId)], { timeout: 5e3 })
-        return r.agent ?? (r.state ? r : null)
+        const r = await cli<{ agent?: RemoteAgentState; places?: RemoteAgentState[]; orcaSessionId?: string; kind?: string } & Partial<RemoteAgentState>>(
+          ['agent', 'show', ref(id), ...envArgs(envId)],
+          { timeout: 5e3 }
+        )
+        const place = Array.isArray(r.places) ? r.places.find((p) => p && typeof p === 'object') : undefined
+        const picked = r.agent ?? place ?? (r.state ? (r as RemoteAgentState) : null)
+        if (!picked) return null
+        return {
+          ...picked,
+          orcaSessionId: picked.orcaSessionId ?? r.orcaSessionId ?? id,
+          kind: picked.kind ?? r.kind
+        }
       } catch {
         return null
       }
