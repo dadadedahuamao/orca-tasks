@@ -675,20 +675,40 @@ export class Service {
     if (r.chat) {
       await this.call('workspace.open', { workspaceId: r.workspaceId }).catch(() => {})
       // 规避 Orca 在启用远程运行环境时静默忽略本机 workspace.open 的问题（stablyai/orca#70898）
-      const focused = await this.waitWorkspaceFocused(r.workspaceId)
-      if (!focused && this.d.chat?.activate) {
-        const selectors = [...new Set([r.workspaceId ? `id:${r.workspaceId}` : '', r.path ? `path:${r.path}` : ''].filter(Boolean))]
-        let ok = false
-        for (const sel of selectors) {
-          try {
-            await this.d.chat.activate(sel)
-            ok = true
-            break
-          } catch (e) {
-            this.log(`通过命令行切换工作区失败（${sel}）：${textOf(e)}`)
+      let focused = await this.waitWorkspaceFocused(r.workspaceId)
+      if (!focused && (this.d.chat?.activate || this.d.chat?.openWindow)) {
+        const hasPrefix = /^(?:identity|id|folder|path|name|branch):/
+        const selectors = [
+          ...new Set(
+            [
+              r.workspaceId ? (hasPrefix.test(r.workspaceId) ? r.workspaceId : `id:${r.workspaceId}`) : '',
+              r.path ? `path:${r.path}` : ''
+            ].filter(Boolean)
+          )
+        ]
+        if (this.d.chat?.activate) {
+          for (const sel of selectors) {
+            try {
+              await this.d.chat.activate(sel)
+              focused = await this.waitWorkspaceFocused(r.workspaceId)
+              if (focused) break
+            } catch (e) {
+              this.log(`通过命令行激活工作区失败（${sel}）：${textOf(e)}`)
+            }
           }
         }
-        if (!ok) {
+        if (!focused && this.d.chat?.openWindow) {
+          for (const sel of selectors) {
+            try {
+              await this.d.chat.openWindow(sel)
+              focused = true
+              break
+            } catch (e) {
+              this.log(`通过新窗口打开工作区失败（${sel}）：${textOf(e)}`)
+            }
+          }
+        }
+        if (!focused) {
           return {
             fallback: true,
             projectName: this.projects.find((p) => p.id === t.projectId)?.name ?? t.projectName,

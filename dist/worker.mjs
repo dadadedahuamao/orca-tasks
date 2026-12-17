@@ -388,6 +388,12 @@ function chatApi(cli) {
     rename: (id, name, envId) => cli(["chat", "rename", "--session", id, "--name", name, ...envArgs(envId)]),
     closeTerminal: (id, envId) => cli(["terminal", "close", "--terminal", id, ...envArgs(envId)]),
     activate: (selector, envId) => cli(["worktree", "activate", "--worktree", selector, ...envArgs(envId)], { timeout: 1e4 }),
+    openWindow: async (selector, envId) => {
+      const r = await cli(["open", "--new-window", "--worktree", selector, ...envArgs(envId)], { timeout: 15e3 });
+      if (r?.windowKey) await cli(["window", "focus", r.windowKey], { timeout: 5e3 }).catch(() => {
+      });
+      return r;
+    },
     listAgents: async (envId) => {
       const r = await cli(["agent", "list", ...envArgs(envId)], { timeout: 5e3 });
       return r.agents ?? [];
@@ -1440,20 +1446,40 @@ var Service = class {
     if (r.chat) {
       await this.call("workspace.open", { workspaceId: r.workspaceId }).catch(() => {
       });
-      const focused = await this.waitWorkspaceFocused(r.workspaceId);
-      if (!focused && this.d.chat?.activate) {
-        const selectors = [...new Set([r.workspaceId ? `id:${r.workspaceId}` : "", r.path ? `path:${r.path}` : ""].filter(Boolean))];
-        let ok = false;
-        for (const sel of selectors) {
-          try {
-            await this.d.chat.activate(sel);
-            ok = true;
-            break;
-          } catch (e) {
-            this.log(`通过命令行切换工作区失败（${sel}）：${textOf(e)}`);
+      let focused = await this.waitWorkspaceFocused(r.workspaceId);
+      if (!focused && (this.d.chat?.activate || this.d.chat?.openWindow)) {
+        const hasPrefix = /^(?:identity|id|folder|path|name|branch):/;
+        const selectors = [
+          ...new Set(
+            [
+              r.workspaceId ? hasPrefix.test(r.workspaceId) ? r.workspaceId : `id:${r.workspaceId}` : "",
+              r.path ? `path:${r.path}` : ""
+            ].filter(Boolean)
+          )
+        ];
+        if (this.d.chat?.activate) {
+          for (const sel of selectors) {
+            try {
+              await this.d.chat.activate(sel);
+              focused = await this.waitWorkspaceFocused(r.workspaceId);
+              if (focused) break;
+            } catch (e) {
+              this.log(`通过命令行激活工作区失败（${sel}）：${textOf(e)}`);
+            }
           }
         }
-        if (!ok) {
+        if (!focused && this.d.chat?.openWindow) {
+          for (const sel of selectors) {
+            try {
+              await this.d.chat.openWindow(sel);
+              focused = true;
+              break;
+            } catch (e) {
+              this.log(`通过新窗口打开工作区失败（${sel}）：${textOf(e)}`);
+            }
+          }
+        }
+        if (!focused) {
           return {
             fallback: true,
             projectName: this.projects.find((p) => p.id === t.projectId)?.name ?? t.projectName,
