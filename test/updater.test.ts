@@ -16,6 +16,7 @@ import {
   UPDATE_RETRY_MS
 } from '../src/shared/update.ts'
 import type { KV } from '../src/worker/store.ts'
+import { parseProxyUrl, readEnvProxy, shouldBypassProxy } from '../src/worker/http.ts'
 import { Updater } from '../src/worker/updater.ts'
 import { createZip, extractZip } from '../src/worker/zip.ts'
 
@@ -61,6 +62,18 @@ test('语义化版本号逐段按数值比较，第三位不设上限且校验�
   assert.equal(isTrustedReleaseUrl('https://evil.example.com/orca-tasks-v1.1.0.zip', 'dadadedahuamao/orca-tasks'), false)
   assert.equal(isTrustedReleaseUrl('http://github.com/dadadedahuamao/orca-tasks/releases/download/v1.1.0/a.zip', 'dadadedahuamao/orca-tasks'), false)
   assert.equal(parseSha256Sums(`${'a'.repeat(64)}  orca-tasks-v1.1.0.zip\n`, 'orca-tasks-v1.1.0.zip'), 'a'.repeat(64))
+})
+
+test('代理地址解析支持 Windows 多协议格式、环境变量与 NO_PROXY 绕过规则', () => {
+  const single = parseProxyUrl('127.0.0.1:7890')
+  assert.equal(single?.host, '127.0.0.1')
+  assert.equal(single?.port, 7890)
+  const multi = parseProxyUrl('http=127.0.0.1:7890;https=127.0.0.1:7891')
+  assert.equal(multi?.port, 7891)
+  const envCfg = readEnvProxy({ HTTPS_PROXY: 'http://127.0.0.1:8080', NO_PROXY: 'localhost,*.internal.local' })
+  assert.equal(envCfg?.port, 8080)
+  assert.equal(shouldBypassProxy('api.internal.local', envCfg?.bypass ?? []), true)
+  assert.equal(shouldBypassProxy('github.com', envCfg?.bypass ?? []), false)
 })
 
 test('ZIP 解压支持校验完整性并拦截路径穿越攻击', async () => {

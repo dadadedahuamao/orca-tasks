@@ -16,6 +16,7 @@ import {
   UPDATE_RETRY_MS
 } from '../shared/update.ts'
 import type { Cli } from './cli.ts'
+import { createProxyAwareFetch } from './http.ts'
 import type { KV } from './store.ts'
 import { extractZip } from './zip.ts'
 
@@ -82,17 +83,24 @@ async function exists(file: string): Promise<boolean> {
   }
 }
 
+/** 提取底层异常详情（含 cause 与错误码）供日志排查 */
+function describeErrorDetail(err: unknown): string {
+  const e = err as Error & { code?: string; cause?: { code?: string; message?: string } }
+  const parts = [e?.code, e?.message, e?.cause?.code, e?.cause?.message].filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+  return [...new Set(parts)].join(' | ') || String(err)
+}
+
 /** 从错误对象中提取可读错误文案并归类提示标题 */
 function classifyError(err: unknown, fallbackTitle: string): { title: string; message: string } {
   const e = err as Error & { name?: string; cause?: { code?: string } }
-  const msg = String(e?.message ?? err ?? '').trim()
+  const msg = describeErrorDetail(err)
   if (e?.name === 'AbortError' || /timeout|timed out|ETIMEDOUT/i.test(msg)) {
     return { title: '连接 GitHub 超时', message: '请检查网络或代理设置后重试。' }
   }
-  if (/ENOTFOUND|ECONNREFUSED|ECONNRESET|fetch failed|network/i.test(msg)) {
+  if (/ENOTFOUND|ECONNREFUSED|ECONNRESET|EHOSTUNREACH|EAI_AGAIN|fetch failed|network|socket hang up/i.test(msg)) {
     return { title: '无法连接 GitHub', message: '当前网络无法访问 GitHub Releases，请检查网络或代理后重试。' }
   }
-  return { title: fallbackTitle, message: msg || '请稍后重试。' }
+  return { title: fallbackTitle, message: String(e?.message ?? err ?? '').trim() || '请稍后重试。' }
 }
 
 /** 从 Orca 权限审批错误中提取可执行的确认命令 */
@@ -128,7 +136,7 @@ export class Updater {
   constructor(deps: UpdaterDeps) {
     this.deps = deps
     this.now = deps.now ?? Date.now
-    this.fetchImpl = deps.fetchImpl ?? globalThis.fetch.bind(globalThis)
+    this.fetchImpl = deps.fetchImpl ?? createProxyAwareFetch(deps.log)
     this.updatesDir = deps.updatesDir ?? path.join(os.homedir(), '.orca', 'task-center-updates')
     this.checkDirtyRepo = deps.checkDirtyRepo ?? defaultCheckDirtyRepo
     this.state = {
@@ -269,7 +277,7 @@ export class Updater {
     } catch (err) {
       await this.persistCache()
       const classified = classifyError(err, '检查更新失败')
-      this.deps.log(`检查插件更新失败（${silent ? '静默跳过' : '展示错误'}）：${classified.title} - ${classified.message}`)
+      this.deps.log(`检查插件更新失败（${silent ? '静默跳过' : '展示错误'}）：${classified.title} - ${describeErrorDetail(err)}`)
       if (silent) {
         this.setState({
           phase: prevAvailable && prevLatest ? 'available' : prevPhase === 'checking' ? 'idle' : prevPhase,
