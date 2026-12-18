@@ -5,6 +5,11 @@
   "version": "1.6.0",
   "description": "把多个项目的任务交给 Agent 执行，在一块看板上查看进度、处理提问并验收结果。",
   "author": { "name": "程小虎" },
+  "icon": "assets/icon.png",
+  "cover": {
+    "path": "assets/cover.jpg",
+    "alt": "Orca Tasks 四列任务看板，光标正在拖动带白色对勾的橙色任务卡"
+  },
   "execution": "trusted-worker",
   "engines": { "orca": ">=1.4.310" },
   "pluginApi": 1,
