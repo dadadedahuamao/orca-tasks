@@ -4,7 +4,7 @@
   <p><strong>面向 Orca 桌面端的跨项目任务看板插件</strong></p>
   <p>四列看板 / 列表 / 时间线、Codex 与 Claude Code 聊天会话执行、Git Worktree 隔离、图片附件、已配对远程运行环境、文件变更统计与自动归档</p>
   <p>
-    <a href="https://github.com/dadadedahuamao/orca-tasks"><img src="https://img.shields.io/badge/Version-v1.6.3-2563eb" height="20" alt="Version v1.6.3" /></a>
+    <a href="https://github.com/dadadedahuamao/orca-tasks"><img src="https://img.shields.io/badge/Version-v1.6.4-2563eb" height="20" alt="Version v1.6.4" /></a>
     <img src="https://img.shields.io/badge/Orca-%3E%3D1.4.310-0f172a" height="20" alt="Orca >= 1.4.310" />
     <img src="https://img.shields.io/badge/Node.js-%3E%3D20-339933" height="20" alt="Node.js >= 20" />
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-475569" height="20" alt="Platform" />
@@ -293,6 +293,10 @@ npm run check
 ---
 
 ## 更新日志
+
+### v1.6.4
+- 移除顶栏「更多操作（`...`）」菜单中重复的「新建默认设置」按钮，仅保留在「+ 新建任务」下拉菜单中
+- 同步三端统一版本号至 v1.6.4
 
 ### v1.6.3
 - 修复插件在线更新反复弹出权限审批的问题：按安装来源自动分流，Git / 市场来源与本地独立发行包来源统一改用 `orca plugin update` 同源免审批原地升级，保护本地源码目录并准确区分安装确认与权限变更提示

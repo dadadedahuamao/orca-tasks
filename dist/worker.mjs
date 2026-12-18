@@ -4369,7 +4369,7 @@ async function activate(orca) {
     hides: center.owns
   });
   const updater = new Updater({
-    currentVersion: true ? "1.6.3" : "1.1.0",
+    currentVersion: true ? "1.6.4" : "1.1.0",
     repo: UPDATE_REPO,
     kv,
     cli: orcaCli,
