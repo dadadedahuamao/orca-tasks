@@ -117,9 +117,59 @@ function Group<T extends string>({ name, value, opts, onChange }: { name: string
   )
 }
 const UPDATED: [number, string][] = [[0, '不限'], [1, '今天'], [7, '最近 7 天'], [30, '最近 30 天']]
-export function FilterPop({ f, setF, p, x }: FilterProps) {
+/** 渲染统一筛选弹窗，整合项目、Agent、状态、优先级与更新时间筛选 */
+export function FilterPop({ f, setF, p, all, x }: FilterProps & { all: TaskView[] }) {
+  const [q, setQ] = useState('')
+  const k = q.trim().toLowerCase()
+  const items = db.projects.filter((o) => (o.name + ' ' + (o.envName ?? '本机')).toLowerCase().includes(k))
+  const remotes = onlineEnvs()
+  const toggleProject = (id: string) => setF({ project: f.project.includes(id) ? [] : [id] })
+  const toggleAgent = (id: string) => setF({ agent: f.agent.includes(id) ? [] : [id] })
   return (
-    <Pop anchor={p.anchor} align="end" width={332} label="更多筛选" onClose={x.closePop}>
+    <Pop anchor={p.anchor} align="end" width={332} label="筛选" onClose={x.closePop}>
+      <div class="fgroup">
+        <p>项目</p>
+        {db.projects.length > 4 && (
+          <div class="msearch fproj-search">
+            <Icon n="search" s />
+            <input placeholder={remotes.length ? '搜索项目或在线环境' : '搜索项目'} aria-label="搜索项目" value={q} onInput={(e) => setQ(e.currentTarget.value)} />
+          </div>
+        )}
+        <div class="fproj-list">
+          {!k && (
+            <MI icon="layers" on={!f.project.length} onClick={() => setF({ project: [] })}>
+              全部项目
+            </MI>
+          )}
+          {items.map((o) => (
+            <MI
+              key={o.id}
+              icon="folder"
+              sub={f.project.includes(o.id) ? 0 : remotes.length > 0 ? (o.envName ?? '本机') : all.filter((t) => t.projectId === o.id).length}
+              on={f.project.includes(o.id)}
+              onClick={() => toggleProject(o.id)}
+            >
+              {o.name}
+            </MI>
+          ))}
+          {!items.length && <div class="mh">没有匹配的项目</div>}
+        </div>
+      </div>
+      <div class="sep" />
+      <div class="fgroup">
+        <p>Agent</p>
+        <div class="opts">
+          <button class="opt" aria-pressed={!f.agent.length} onClick={() => setF({ agent: [] })}>
+            全部 Agent
+          </button>
+          {agentOptions(true).map((a) => (
+            <button key={a.id} class="opt" aria-pressed={f.agent.includes(a.id)} onClick={() => toggleAgent(a.id)}>
+              {a.name}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div class="sep" />
       <Group name="状态" value={f.status} opts={STATUS_IDS.map((s) => [s, STATUS[s]])} onChange={(status) => setF({ status })} />
       <Group name="优先级" value={f.priority} opts={PRIORITIES} onChange={(priority) => setF({ priority })} />
       <div class="fgroup">
@@ -134,7 +184,7 @@ export function FilterPop({ f, setF, p, x }: FilterProps) {
       </div>
       <div class="sep" />
       <div style={{ display: 'flex', padding: '3px 4px' }}>
-        <button class="btn ghost sm" onClick={() => setF({ status: [], priority: [], updated: 0 })}>
+        <button class="btn ghost sm" onClick={() => setF({ project: [], agent: [], status: [], priority: [], updated: 0 })}>
           清除筛选
         </button>
         <span class="grow" />

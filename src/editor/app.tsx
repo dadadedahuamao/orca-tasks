@@ -6,9 +6,9 @@ import { UPDATE_INITIAL_DELAY_MS, UPDATE_POLL_TICK_MS } from '../shared/update.t
 import { addDays, code, dayKey, monday, range, recentProjects } from '../shared/util.ts'
 
 declare const APP_VERSION: string
-import { type Anchor, Icon, rectOf, surfaceOpen, TriCheck } from './base.tsx'
+import { type Anchor, Icon, MI, Pop, rectOf, surfaceOpen, TriCheck } from './base.tsx'
 import { Archive } from './drawer.tsx'
-import { agentOf, type Api, db, defaultsSummary, env, hasRemoteEnvs, onlineEnvs } from './env.ts'
+import { agentOf, type Api, db, env, hasRemoteEnvs, onlineEnvs } from './env.ts'
 import { bindImages, upload } from './images.tsx'
 import { Help, UpdateToast } from './help.tsx'
 import { clearSentPrompt, PromptModal } from './prompt.tsx'
@@ -24,7 +24,7 @@ export type ModalState =
   | { type: 'delete'; ids: string[] }
   | { type: 'policy' | 'about' | 'feedback' | 'prompt' | 'defaults' }
 export interface PopState {
-  type: 'project' | 'agent' | 'filter' | 'menu' | 'priority' | 'help'
+  type: 'project' | 'agent' | 'filter' | 'menu' | 'priority' | 'help' | 'more' | 'create'
   anchor: Anchor
   id?: string
   inDrawer?: boolean
@@ -135,6 +135,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
   const [busy, setBusy] = useState(false)
   const [selectMode, setSelectMode] = useState(false)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [searchOpen, setSearchOpen] = useState(false)
   const [update, setUpdate] = useState<UpdateState>({ phase: 'idle', currentVersion: APP_VERSION, available: false })
   const root = useRef<HTMLDivElement>(null)
   const search = useRef<HTMLInputElement>(null)
@@ -484,9 +485,9 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
         return
       }
       if (/INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '') || e.ctrlKey || e.metaKey || e.altKey) return
-      if (e.key === '/' && search.current) {
+      if (e.key === '/') {
         e.preventDefault()
-        search.current.focus()
+        openSearch()
       }
       if (e.key.toLowerCase() === 'n' && !locked) {
         e.preventDefault()
@@ -570,7 +571,6 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
     )
   }
   const nRun = live.filter((t) => t.status === 'running').length
-  const waits = live.filter((t) => t.status === 'pending')
   const hasUpdate = update.available && !!update.latest && update.phase !== 'done'
   /** 手动立即检查插件更新 */
   const checkUpdateNow = () => {
@@ -597,7 +597,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
   }
   const t = modal && 'id' in modal ? byId(modal.id) : undefined
   const pt = byId(pop?.id)
-  const extra = f.status.length + f.priority.length + (f.updated ? 1 : 0)
+  const extra = f.project.length + f.agent.length + f.status.length + f.priority.length + (f.updated ? 1 : 0)
   const pickedProj = f.project.length ? db.projects.find((p) => p.id === f.project[0]) : undefined
   const pName = f.project.length
     ? pickedProj
@@ -605,8 +605,10 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
         ? `${pickedProj.name} · ${pickedProj.envName}`
         : pickedProj.name
       : '项目已移除'
-    : '全部项目'
-  const aName = f.agent.length ? agentOf(f.agent[0]!).name : '全部 Agent'
+    : ''
+  const aName = f.agent.length ? agentOf(f.agent[0]!).name : ''
+  const searchExpanded = searchOpen || !!f.q
+  const usable = phase === 'ready' && live.length > 0
   const remotes = onlineEnvs()
   const showRefreshEnvs = hasRemoteEnvs()
   const refreshEnvs = () =>
@@ -616,19 +618,22 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
       const online = (m.envs ?? []).filter((e) => e.online)
       say(online.length ? `已刷新远程环境：${online.map((e) => e.name).join('、')} 在线` : '已刷新远程环境，当前没有在线的远程分区')
     })
-  const summary =
-    phase === 'loading' ? '' : phase === 'slow' ? '正在读取任务' : broken ? '后台未连接' : readOnly ? '数据来自更新版本的插件，当前只能查看' : !live.length ? '' : nRun ? `${nRun} 项正在执行` : '当前没有任务在执行'
-  const drop = (type: 'project' | 'agent' | 'filter', icon: string, name: string, on: boolean) => (
-    <button class={'btn ghost' + (on ? ' on' : '')} data-k={type} aria-haspopup="menu" title={name} onClick={(e) => setPop({ type, anchor: rectOf(e) })}>
-      <Icon n={icon} s />
-      <span class="tx trunc" style={{ maxWidth: '130px' }}>
-        {name}
-      </span>
-      {type === 'filter' ? extra ? <span class="num">{extra}</span> : '' : <Icon n="chevron-down" s />}
-    </button>
-  )
-  const bar = () => (
-    <div class="bar">
+  /** 展开顶栏搜索框并聚焦输入 */
+  const openSearch = () => {
+    setPop(null)
+    setSearchOpen(true)
+    window.setTimeout(() => search.current?.focus(), 0)
+  }
+  /** 清空搜索关键词并收起搜索框 */
+  const closeSearch = () => {
+    setF({ q: '' })
+    setSearchOpen(false)
+    search.current?.blur()
+  }
+  const heading = phase === 'slow' ? '正在读取任务' : broken ? '后台未连接' : ''
+  const filterTip = [pName && `项目：${pName}`, aName && `Agent：${aName}`].filter(Boolean).join(' · ')
+  const tools = () => (
+    <>
       <div class="seg" role="tablist" aria-label="视图">
         {VIEWS.map(([k, i, n]) => (
           <button role="tab" aria-selected={view === k} aria-label={n} title={n} onClick={() => setView(k)}>
@@ -653,32 +658,58 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
         </>
       ) : (
         <>
-          {drop('project', 'folder', pName, f.project.length > 0)}
-          {drop('agent', 'bot', aName, f.agent.length > 0)}
-          {drop('filter', 'list-filter', '筛选', extra > 0)}
-          <div class="search">
-            <Icon n="search" />
+          <div
+            class={'search collapsible' + (searchExpanded ? ' open' : '')}
+            data-k="search"
+            title={searchExpanded ? undefined : '搜索任务（快捷键 /）'}
+            onClick={() => {
+              if (!searchExpanded) openSearch()
+            }}
+          >
+            <Icon n="search" s />
             <input
               ref={search}
               placeholder="搜索任务"
               aria-label="搜索任务"
               value={f.q}
               onInput={(e) => setF({ q: e.currentTarget.value })}
+              onBlur={() => {
+                if (!f.q) setSearchOpen(false)
+              }}
               onKeyDown={(e) => {
                 if (e.key !== 'Escape' || e.isComposing) return
-                setF({ q: '' })
-                e.currentTarget.blur()
+                closeSearch()
               }}
             />
-            {f.q && (
-              <button class="ib sm" aria-label="清空搜索" onClick={() => setF({ q: '' })}>
+            {searchExpanded && (
+              <button
+                type="button"
+                class="ib sm"
+                aria-label={f.q ? '清空搜索' : '收起搜索'}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  closeSearch()
+                }}
+              >
                 <Icon n="x" s />
               </button>
             )}
           </div>
+          <button
+            class={'btn ghost' + (extra ? ' on' : '')}
+            data-k="filter"
+            aria-haspopup="menu"
+            title={filterTip ? `筛选（${filterTip}）` : '筛选'}
+            onClick={(e) => setPop({ type: 'filter', anchor: rectOf(e) })}
+          >
+            <Icon n="list-filter" s />
+            <span class="tx">筛选</span>
+            {extra > 0 && <span class="num">{extra}</span>}
+          </button>
         </>
       )}
-    </div>
+    </>
   )
   const body = () => {
     if (broken)
@@ -696,7 +727,6 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
     if (live.length)
       return (
         <>
-          {bar()}
           {batchBar()}
           {view === 'board' && <Board list={list} f={f} x={x} dragging={dragging} batch={batch} />}
           {view === 'list' && <List list={list} f={f} x={x} batch={batch} />}
@@ -728,7 +758,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
     <div class="ot" ref={root}>
       <div class="main">
         <header class="top">
-          <div class="grow">
+          <div class="board-heading">
             <div class="ttl">
               <h1>任务看板</h1>
               <button class="help-trigger" aria-label={hasUpdate ? '更多选项（有新版本）' : '更多选项'} aria-haspopup="menu" aria-expanded={pop?.type === 'help'}
@@ -738,85 +768,54 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
                     e.currentTarget.click()
                   }
                 }}
-                onClick={(e) => setPop({ type: 'help', anchor: e.currentTarget.closest('.grow')!.getBoundingClientRect() })}>
+                onClick={(e) => setPop({ type: 'help', anchor: e.currentTarget.closest('.board-heading')!.getBoundingClientRect() })}>
                 <Icon n="chevron-down" />
                 {hasUpdate && <i class="update-dot" aria-hidden="true" />}
               </button>
             </div>
-            {(summary || waits.length > 0 || remotes.length > 0) && (
-              <div class="sum">
-                {summary && <span>{summary}</span>}
-                {waits.length > 0 && (
-                  <>
-                    {summary && <span>·</span>}
-                    <button onClick={() => setF({ status: ['pending'] })}>{waits.length} 项等你处理</button>
-                  </>
-                )}
-                {remotes.length > 0 && (
-                  <>
-                    {(summary || waits.length > 0) && <span>·</span>}
-                    <span class="env-stat" title={remotes.map((e) => e.name).join('、')}>
-                      <Icon n="server" s />
-                      {remotes.length} 台远程在线
-                    </span>
-                  </>
-                )}
-              </div>
-            )}
+            {!usable && heading && <span class="dim">{heading}</span>}
           </div>
-          {showRefreshEnvs && (
-            <button class="btn ghost" disabled={busy} title="重新探测所有已配对远程分区" onClick={refreshEnvs}>
-              <Icon n="refresh-cw" s />
-              <span>刷新环境</span>
-            </button>
-          )}
-          {canBatch && live.length > 0 && (
-            <button class={'btn ghost' + (selectMode ? ' on' : '')} data-k="batch" disabled={busy} title={selectMode ? '退出批量选择模式' : '批量勾选并删除任务'} onClick={toggleBatchMode}>
-              <Icon n="list-checks" s />
-              <span>批量选择</span>
-            </button>
-          )}
-          <button
-            class="btn prompt-entry"
-            data-k="prompt"
-            disabled={locked || busy}
-            title="在所选项目创建会话，按需求和截图建单"
-            onClick={() => {
-              setPop(null)
-              openModal({ type: 'prompt' })
-            }}
-          >
-            <Icon n="sparkles" s />
-            <span>提示词建单</span>
-          </button>
-          <button class="btn ghost" onClick={() => setDrawer('archive')}>
-            <Icon n="archive" s />
-            <span>归档</span>
-          </button>
-          <div class="btn-split">
-            <button class="btn primary split-main" disabled={locked && phase !== 'loading'} onClick={() => !locked && openModal({ type: 'new' })}>
-              <Icon n="plus" s />
-              <span>新建任务</span>
-            </button>
+          {usable ? tools() : <span class="grow" />}
+          <div class="acts">
             <button
               type="button"
-              class="btn primary split-cfg"
-              data-k="defaults"
-              aria-label="新建任务默认设置"
-              disabled={phase !== 'ready' || readOnly}
-              onClick={() => {
-                setPop(null)
-                openModal({ type: 'defaults' })
-              }}
+              class={'btn ghost icon-only' + (pop?.type === 'more' || selectMode ? ' on' : '')}
+              data-k="more"
+              aria-label="更多操作"
+              aria-haspopup="menu"
+              aria-expanded={pop?.type === 'more'}
+              title="更多操作（批量选择、归档、新建默认设置）"
+              onClick={(e) => setPop(pop?.type === 'more' ? null : { type: 'more', anchor: rectOf(e) })}
             >
-              <Icon n="sliders-horizontal" s />
+              <Icon n="ellipsis" s />
             </button>
-            <div class="split-tip" role="tooltip">
-              <b>新建任务默认设置</b>
-              <span>{defaultsSummary()}</span>
+            <div class="btn-split">
+              <button class="btn primary split-main" disabled={locked && phase !== 'loading'} onClick={() => !locked && openModal({ type: 'new' })}>
+                <Icon n="plus" s />
+                <span>新建任务</span>
+              </button>
+              <button
+                type="button"
+                class="btn primary split-cfg"
+                data-k="create-menu"
+                aria-label="更多新建方式"
+                aria-haspopup="menu"
+                aria-expanded={pop?.type === 'create'}
+                disabled={phase !== 'ready' || readOnly}
+                title="更多新建方式（提示词建单、新建默认设置）"
+                onClick={(e) => setPop(pop?.type === 'create' ? null : { type: 'create', anchor: rectOf(e) })}
+              >
+                <Icon n="chevron-down" s />
+              </button>
             </div>
           </div>
         </header>
+        {readOnly && (
+          <div class="warn strip">
+            <Icon n="info" s />
+            <span class="grow">数据来自更新版本的插件，当前只能查看</span>
+          </div>
+        )}
         {body()}
       </div>
       {drawer === 'archive' && <Archive list={tasks.filter((o) => o.archivedAt)} x={x} />}
@@ -841,7 +840,83 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
       {modal?.type === 'policy' && <Policy x={x} />}
       {pop?.type === 'project' && <ProjectPop f={f} setF={setF} p={pop} all={live} x={x} />}
       {pop?.type === 'agent' && <AgentPop f={f} setF={setF} p={pop} x={x} />}
-      {pop?.type === 'filter' && <FilterPop f={f} setF={setF} p={pop} x={x} />}
+      {pop?.type === 'filter' && <FilterPop f={f} setF={setF} p={pop} all={live} x={x} />}
+      {pop?.type === 'more' && (
+        <Pop anchor={pop.anchor} align="end" width={216} label="更多操作" onClose={x.closePop}>
+          {canBatch && live.length > 0 && (
+            <MI
+              icon="list-checks"
+              on={selectMode}
+              disabled={busy}
+              onClick={() => {
+                x.closePop()
+                toggleBatchMode()
+              }}
+            >
+              {selectMode ? '退出批量选择' : '批量选择'}
+            </MI>
+          )}
+          <MI
+            icon="archive"
+            onClick={() => {
+              x.closePop()
+              setDrawer('archive')
+            }}
+          >
+            任务归档
+          </MI>
+          {showRefreshEnvs && (
+            <MI
+              icon="refresh-cw"
+              sub={remotes.length ? `${remotes.length} 在线` : undefined}
+              disabled={busy}
+              onClick={() => {
+                x.closePop()
+                refreshEnvs()
+              }}
+            >
+              刷新远程环境
+            </MI>
+          )}
+          <div class="sep" />
+          <MI
+            icon="sliders-horizontal"
+            disabled={phase !== 'ready' || readOnly}
+            onClick={() => {
+              x.closePop()
+              openModal({ type: 'defaults' })
+            }}
+          >
+            新建默认设置
+          </MI>
+        </Pop>
+      )}
+      {pop?.type === 'create' && (
+        <Pop anchor={pop.anchor} align="end" width={224} label="更多新建方式" onClose={x.closePop}>
+          <MI
+            icon="sparkles"
+            sub="AI 拆单"
+            disabled={locked || busy}
+            onClick={() => {
+              x.closePop()
+              openModal({ type: 'prompt' })
+            }}
+          >
+            提示词建单
+          </MI>
+          <div class="sep" />
+          <MI
+            icon="sliders-horizontal"
+            disabled={phase !== 'ready' || readOnly}
+            onClick={() => {
+              x.closePop()
+              openModal({ type: 'defaults' })
+            }}
+          >
+            新建默认设置
+          </MI>
+        </Pop>
+      )}
       {pt && pop?.type === 'menu' && <TaskMenu t={pt} p={pop} x={x} />}
       {pt && pop?.type === 'priority' && <PrioPop key="prio" t={pt} p={pop} x={x} />}
       {toast && (
