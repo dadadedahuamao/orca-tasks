@@ -2,6 +2,11 @@
 
 本文件记录 Orca Tasks（与 Codex Tasks、Agy Tasks 保持三端同步版本）的正式发布变更说明。
 
+## v1.6.3
+
+- 修复插件在线更新反复弹出权限审批的问题：按安装来源自动分流，Git / 市场来源与本地独立发行包来源统一改用 `orca plugin update` 同源免审批原地升级，保护本地源码目录并准确区分安装确认与权限变更提示
+- 清理「新建默认设置」未使用的摘要代码，同步三端统一版本号至 v1.6.3
+
 ## v1.6.2
 
 - 在 `orca-plugin.json` 补齐 SPDX 许可证标识 `LicenseRef-All-Rights-Reserved`，满足 Orca 官方社区插件目录自动收录校验
