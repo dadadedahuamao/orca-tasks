@@ -12,6 +12,7 @@ import {
   compareVersions,
   formatBytes,
   isNewerVersion,
+  isPageVersionOutdated,
   isTrustedReleaseUrl,
   parseSha256Sums,
   UPDATE_INTERVAL_MS,
@@ -64,6 +65,15 @@ test('语义化版本号逐段按数值比较，第三位不设上限且校验�
   assert.equal(isTrustedReleaseUrl('https://evil.example.com/orca-tasks-v1.1.0.zip', 'dadadedahuamao/orca-tasks'), false)
   assert.equal(isTrustedReleaseUrl('http://github.com/dadadedahuamao/orca-tasks/releases/download/v1.1.0/a.zip', 'dadadedahuamao/orca-tasks'), false)
   assert.equal(parseSha256Sums(`${'a'.repeat(64)}  orca-tasks-v1.1.0.zip\n`, 'orca-tasks-v1.1.0.zip'), 'a'.repeat(64))
+})
+
+test('前端旧页面缓存落后于后台服务版本时能准确识别版本错位', () => {
+  assert.equal(isPageVersionOutdated('1.6.2', '1.6.4'), true)
+  assert.equal(isPageVersionOutdated('v1.6.2', 'v1.6.10'), true)
+  assert.equal(isPageVersionOutdated('1.6.4', '1.6.4'), false)
+  assert.equal(isPageVersionOutdated('1.6.5', '1.6.4'), false)
+  assert.equal(isPageVersionOutdated('1.6.2', undefined), false)
+  assert.equal(isPageVersionOutdated('1.6.2', 'invalid'), false)
 })
 
 test('代理地址解析支持 Windows 多协议格式、环境变量与 NO_PROXY 绕过规则', () => {
