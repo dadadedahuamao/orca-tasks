@@ -488,17 +488,26 @@ const sample=[
  ['让需要你拍板的问题浮出来','在 Codex 侧栏的「更多」中打开任务看板。合并三个页面的缓存逻辑时，Codex 会询问要不要统一过期时间。直接在任务里答复，交付后查看文件变更，再决定通过或退回。',['18','52','07','31','21','47']],
  ['在一块看板上调度多个 Agent','点击 Orca 左下角的「任务中心」，选择项目、工作区和 Agent。让 Codex 优化查询，Claude Code 修复分页。还可以选择已连接的远程环境执行任务，授权请求回到 Orca 会话处理。',['00','41','40','10','03','30']]
 ]
-const promptFor=(i,update)=>{
- const name=names[i],id=name.toLowerCase()+'-tasks',req=['Git、Node.js 20 或更高版本，以及已登录的 agy 命令行。确认能运行 node、npm 和 agy','Codex 桌面端、Git 和 Node.js 20 或更高版本。确认 node、npm 可用，优先使用桌面端自带的 codex 程序，核对当前账号实际使用的 CODEX_HOME','Orca 桌面端 1.4.310 或更高版本、orca 命令行、Git 及至少一个已安装并登录的 Agent 命令行（如 codex 或 claude）'][i]
- return `请在本机为 ${name} ${update?'更新':'安装'}「任务看板」插件 ${id}，仓库为 ${repo(i)}。请直接执行，完成后给出核验结果。
+const promptFor=i=>{
+ const name=names[i],id=name.toLowerCase()+'-tasks',url=repo(i)
+ const req=[
+  'Node.js 20 或更高版本，以及已登录的 agy 命令行。确认能运行 node 和 agy',
+  'Codex 桌面端和 Node.js 20 或更高版本。确认 node 可用，优先使用桌面端自带的 codex 程序，核对当前账号实际使用的 CODEX_HOME',
+  'Orca 桌面端 1.4.310 或更高版本、orca 命令行及至少一个已安装并登录的 Agent 命令行（如 codex 或 claude）'
+ ][i]
+ const step=[
+  '将 ZIP 解压到临时目录并核对 plugin.json 版本与目标版本一致，执行 agy plugin install "<解压目录>"；若 Windows 客户端运行中占用目录导致安装失败，改为逐文件同步到 ~/.gemini/config/plugins/agy-tasks 并将 mcp_config.json 放到最后写入以触发热重载，完成后清理临时目录。检查 agy plugin list 与 ~/.gemini/config/plugins/agy-tasks/plugin.json 的实际版本。',
+  '先在临时目录解压 ZIP 并核对 plugins/codex-tasks/.codex-plugin/plugin.json 版本，验证通过后再替换到长期保留的独立托管目录 $CODEX_HOME/codex-tasks/updates/current（默认 ~/.codex/codex-tasks/updates/current，不要放在临时目录，替换前备份旧目录并在失败时回滚）。随后使用桌面端自带的 codex 执行 codex plugin marketplace add "<托管目录>"（若同名市场已存在且拒绝覆盖，先执行 codex plugin marketplace remove codex-tasks 再添加）和 codex plugin add codex-tasks@codex-tasks。核对当前 Codex 账号下 codex-tasks@codex-tasks 的启用状态与实际安装版本，并提醒我重启 Codex（或在「插件 -> 管理」中重新开关启用）后到「更多」打开看板。',
+  '将 ZIP 解压到 ~/.orca/task-center-updates/releases/v<版本> 并核对 orca-plugin.json 版本，执行 orca plugin install "<解压目录>"，把 Orca 输出的权限清单和带 --approve 的确认命令完整展示给我，经我确认后再执行批准命令。用 orca plugin list 核对 local.task-center 的版本和状态。'
+ ][i]
+ return `请在本机以「官方 Release 发行包独立安装」方式为 ${name} 安装「任务看板」插件 ${id}，仓库为 ${url}。请直接执行，完成后给出核验结果。
 
-先检查${req}。阅读仓库最新 README 和安装脚本，按当前系统及官方仓库说明操作。需要登录、额外授权或缺少前置依赖时，说明具体要求。不要读取或输出凭据。
+先检查${req}。阅读仓库最新 README 的独立安装说明，按当前系统操作；不要克隆源码仓库，也不要执行 npm install。需要登录、额外授权或缺少前置依赖时，说明具体要求。不要读取或输出凭据。
 
-${update?'查找当前安装及其对应的源码目录，记录旧版本，核对 Git 远程地址。':'先检查是否已安装。没有源码时，在用户目录下独立的 plugin-sources 目录中执行 git clone '+repo(i)+'.git，保留该目录。'}若已有源码，仅在确认仓库正确、工作区干净且位于 main 分支后执行 git -c rebase.autoStash=false -c merge.autoStash=false pull --ff-only --no-autostash origin main，确认本地 HEAD 和 origin/main 一致。${update?'如果找不到旧源码，在独立新目录克隆该仓库的 main 分支，确认安装目标与旧插件一致，避免重复注册。':''}如有本地改动、分叉或同步失败，保留现场并报告。不要强制覆盖、清理缓存、暂存或删除已有工作，保留配置与任务数据。
+先检查是否已安装及当前版本；如旧版曾从本地源码目录安装，请保留原源码目录不动，直接切换为官方独立发行包安装。从 ${url}/releases/latest/download/update.json 读取最新版本号、downloadUrl 与 sha256（若无法读取，降级查询 GitHub Releases API 与 SHA256SUMS），下载官方 ${id}-v<版本>.zip 并严格校验 SHA-256 与预期一致，校验失败立即中止。全程保留已有配置与任务数据，不要删除用户数据目录。
 
-在该仓库根目录执行 ${i===2?'orca plugin install .，列出申请的权限，经用户确认后再执行 CLI 提示的批准命令。用 orca plugin list 核对 local.task-center 的版本和状态':'npm run setup。'+(i===1?'核对当前 Codex 账号下 codex-tasks@codex-tasks 的启用状态和实际安装版本。提示我重启 Codex 或重新启用插件后到「更多」打开看板':'检查 agy 插件列表与用户目录 .gemini/config/plugins/agy-tasks/plugin.json 的实际版本')}。对照仓库的插件清单，报告安装位置、提交号、${update?'更新前后版本':'安装版本'}和验证结果。遇到文件占用或无法验证时如实说明，不强退正在使用的应用。`
+${step}报告安装方式（官方独立发行包）、安装位置、安装版本和验证结果，并提示后续新版本会直接在插件内推送更新。遇到文件占用或无法验证时如实说明，不强退正在使用的应用。`
 }
-let promptIndex=0
 function install(i){
  active=i;$('#target').selectedIndex=i
  $('#tabs').innerHTML=names.map((n,j)=>tab('plugin:'+j,mark(j),i===j)).join('')
@@ -507,23 +516,20 @@ function install(i){
  <div class="shortcut">${arr.map(k=>btn('lab:'+k,scenes[i].find(a=>a[0]===k)[1]+I('chevron-right'),'')).join('')}</div>
  <div class="actions">${next('lab:'+arr[0],'探索全部 '+scenes[i].length+' 个场景 '+I('arrow-right'))}${link(repo(i),'GitHub 仓库')}</div>
  </div><button class="shot" data-act="lab:${arr[0]}" aria-label="打开 ${names[i]} 交互示例"><img src="data:image/webp;base64,${shots[i]}" alt="${names[i]} 任务看板示例，${title}" width="1290" height="900" style="height:auto"></button>`
- $('#setup').innerHTML=`<div><h3 class="row">${mark(i)} 一键安装与更新</h3><p>复制提示词，发给能在本机执行命令的 Agent。登录和授权由你确认。</p></div><div class="actions">${btn('copy:0',I('copy')+'复制安装提示词','btn primary')}${btn('copy:1',I('copy')+'复制更新提示词')}<button class="textbtn" data-act="prompt:0">查看提示词</button></div><div id="receipt" role="status"></div>`
+ $('#setup').innerHTML=`<div><h3 class="row">${mark(i)} 一键安装</h3><p>复制提示词，发给能在本机执行命令的 Agent。登录和授权由你确认，安装后新版本会在插件内直接推送更新。</p></div><div class="actions">${btn('copy',I('copy')+'复制安装提示词','btn primary')}<button class="textbtn" data-act="prompt">查看提示词</button></div><div id="receipt" role="status"></div>`
 }
-function promptDialog(j){
- promptIndex=j
- const switching=modal.open && modal.querySelector('.prompt-tabs')
- show(names[active]+' · Agent 提示词',`<div class="seg prompt-tabs" role="group" aria-label="提示词类型">${tab('prompt:0',(j===0?I('check'):'')+'一键安装',j===0)}${tab('prompt:1',(j===1?I('check'):'')+'一键更新',j===1)}</div><pre id="command">${promptFor(active,j)}</pre>${actions(next('copy:'+j,I('copy')+'复制'+(j?'更新':'安装')+'提示词'))}<div id="copied" role="status"></div>`)
- if(switching)modal.querySelector('.prompt-tabs [aria-pressed=true]').focus({preventScroll:true})
+function promptDialog(){
+ show(names[active]+' · Agent 安装提示词',`<pre id="command">${promptFor(active)}</pre>${actions(next('copy',I('copy')+'复制安装提示词'))}<div id="copied" role="status"></div>`)
 }
-async function copyPrompt(j){
+async function copyPrompt(){
  let ok=false
- const v=promptFor(active,j)
+ const v=promptFor(active)
  try{await navigator.clipboard.writeText(v);ok=true}catch{
  const t=document.createElement('textarea');t.value=v;t.style='position:fixed;top:0;left:-9999px';(modal.open?modal:document.body).append(t);t.select()
  try{ok=document.execCommand('copy')}catch{} t.remove()
  }
- if(!ok){promptDialog(j);let r=document.createRange();r.selectNodeContents($('#command'));getSelection().removeAllRanges();getSelection().addRange(r)}
- $(modal.open?'#copied':'#receipt').textContent=ok?`已复制 ${names[active]} ${j?'更新':'安装'}提示词，请粘贴到你的 Agent 中。`:'浏览器限制自动复制，已选中文本，请按 Ctrl / ⌘ + C。'
+ if(!ok){promptDialog();let r=document.createRange();r.selectNodeContents($('#command'));getSelection().removeAllRanges();getSelection().addRange(r)}
+ $(modal.open?'#copied':'#receipt').textContent=ok?`已复制 ${names[active]} 安装提示词，请粘贴到你的 Agent 中。`:'浏览器限制自动复制，已选中文本，请按 Ctrl / ⌘ + C。'
 }
 let index=0,dark=false
 function explorer(code){
@@ -580,8 +586,8 @@ document.addEventListener('click',e=>{
 
  case 'close':modal.close();break
  case 'plugin':install(j);break
- case 'copy':copyPrompt(j);break
- case 'prompt':promptDialog(j);break
+ case 'copy':copyPrompt();break
+ case 'prompt':promptDialog();break
  case 'lab':dark=false;explorer(val);break
  case 'prev':case 'next':{let all=scenes[active];explorer(all[(index+(op==='prev'?-1:1)+all.length)%all.length][0]);break}
  case 'theme':dark=!dark;explorer(scenes[active][index][0]);break

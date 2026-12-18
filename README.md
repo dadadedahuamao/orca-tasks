@@ -163,25 +163,22 @@ Orca Tasks 区分并适配以下两种远程场景：
 
 ## 安装、升级与卸载
 
-> **环境要求**：需安装 **Orca 1.4.310 或更高版本**，并已安装、登录至少一个 Agent CLI（如 `codex` 或 `claude`）；如需 Git 独立工作树与增量文件统计，需本机可用 `git`。仓库已提交预构建产物，安装无需执行 `npm install`。
+> **环境要求**：需安装 **Orca 1.4.310 或更高版本**，并已安装、登录至少一个 Agent CLI（如 `codex` 或 `claude`）。默认采用**官方 Release 发行包独立安装**，无需克隆源码仓库或执行 `npm install`，安装后可直接在插件内一键自动更新；如需 Git 独立工作树与增量文件统计，需本机可用 `git`。
 
 ### 方式一：发给 Agent 自动安装（推荐）
 
 将下面这段提示发给 Orca 中的 Agent 或其他可执行本地命令的编码助手：
 
-> 请帮我安装 Orca Tasks 插件：https://github.com/dadadedahuamao/orca-tasks 。先阅读 README，将仓库克隆到本地目录后执行 `orca plugin install .`。注意不要跳过权限确认步骤——请把 Orca 输出的权限清单和带 `--approve` 的确认命令完整展示给我，由我确认后再完成最终安装。
+> 请帮我以独立发行包方式安装 Orca Tasks 插件：https://github.com/dadadedahuamao/orca-tasks 。先阅读 README，从 `https://github.com/dadadedahuamao/orca-tasks/releases/latest/download/update.json` 获取最新版本、ZIP 下载地址与 SHA-256，下载官方 `orca-tasks-v<版本>.zip` 并校验 SHA-256，解压到 `~/.orca/task-center-updates/releases/v<版本>` 后执行 `orca plugin install "<解压目录>"`。不要跳过权限确认步骤——请把 Orca 输出的权限清单和带 `--approve` 的确认命令完整展示给我，由我确认后再完成最终安装。
 
-### 方式二：命令行手动安装
+### 方式二：下载发行包手动安装（独立安装）
 
-克隆仓库并在仓库根目录执行：
+1. 前往 [GitHub Releases](https://github.com/dadadedahuamao/orca-tasks/releases/latest) 下载最新的 `orca-tasks-v<版本>.zip`（可对照同页 `SHA256SUMS` 校验完整性）。
+2. 将压缩包解压到本地目录（例如 `~/.orca/task-center-updates/releases/v<版本>`），并在终端执行：
 
 ```powershell
-git clone https://github.com/dadadedahuamao/orca-tasks.git
-cd orca-tasks
-orca plugin install .
+orca plugin install "$HOME\.orca\task-center-updates\releases\v<版本>"
 ```
-
-也可直接安装精简发行目录：`orca plugin install ./release/task-center`。
 
 执行后 Orca 会列出插件申请的 8 项权限并给出带 `--approve` 的确认命令，核对无误后执行该命令即可生效。
 
@@ -190,11 +187,27 @@ orca plugin install .
 
 ### 升级与卸载
 
-- **升级**：拉取最新代码（`git pull`）后重新执行 `orca plugin install .` 覆盖安装，任务数据与设置自动保留。
+- **插件内一键更新（推荐）**：独立安装后，插件会定期自动检测新版，也可在顶栏「任务看板 ⌄ -> 关于任务看板」点击「检查更新 / 立即更新」，自动下载官方发行包、校验 SHA-256 并完成更新，任务数据与设置完整保留。
+- **手动覆盖更新**：从 [GitHub Releases](https://github.com/dadadedahuamao/orca-tasks/releases/latest) 下载新版 ZIP 解压后，重新执行 `orca plugin install "<解压目录>"` 覆盖安装。
 - **卸载**：
   ```powershell
   orca plugin uninstall local.task-center
   ```
+
+<details>
+<summary><strong>从源码安装（开发者可选）</strong></summary>
+
+如需基于本地源码调试，可克隆仓库并在仓库根目录执行（仓库已提交预构建产物，无需先执行 `npm install`）：
+
+```powershell
+git clone https://github.com/dadadedahuamao/orca-tasks.git
+cd orca-tasks
+orca plugin install .
+```
+
+也可直接安装精简发行目录：`orca plugin install ./release/task-center`。后续如需切换为独立发行包并启用插件内自动更新，直接在「关于任务看板」点击更新或按上方独立安装方式覆盖安装即可。
+
+</details>
 
 ---
 
