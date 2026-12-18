@@ -169,15 +169,15 @@ Orca Tasks 区分并适配以下两种远程场景：
 
 将下面这段提示发给 Orca 中的 Agent 或其他可执行本地命令的编码助手：
 
-> 请帮我以独立发行包方式安装 Orca Tasks 插件：https://github.com/dadadedahuamao/orca-tasks 。先阅读 README，从 `https://github.com/dadadedahuamao/orca-tasks/releases/latest/download/update.json` 获取最新版本、ZIP 下载地址与 SHA-256，下载官方 `orca-tasks-v<版本>.zip` 并校验 SHA-256，解压到 `~/.orca/task-center-updates/releases/v<版本>` 后执行 `orca plugin install "<解压目录>"`。不要跳过权限确认步骤——请把 Orca 输出的权限清单和带 `--approve` 的确认命令完整展示给我，由我确认后再完成最终安装。
+> 请帮我以独立发行包方式安装 Orca Tasks 插件：https://github.com/dadadedahuamao/orca-tasks 。先阅读 README，从 `https://github.com/dadadedahuamao/orca-tasks/releases/latest/download/update.json` 获取最新版本、ZIP 下载地址与 SHA-256，下载官方 `orca-tasks-v<版本>.zip` 并校验 SHA-256，解压到 `~/.orca/task-center-updates/current` 后执行 `orca plugin install "<解压目录>"`。不要跳过权限确认步骤——请把 Orca 输出的权限清单和带 `--approve` 的确认命令完整展示给我，由我确认后再完成最终安装。
 
 ### 方式二：下载发行包手动安装（独立安装）
 
 1. 前往 [GitHub Releases](https://github.com/dadadedahuamao/orca-tasks/releases/latest) 下载最新的 `orca-tasks-v<版本>.zip`（可对照同页 `SHA256SUMS` 校验完整性）。
-2. 将压缩包解压到本地目录（例如 `~/.orca/task-center-updates/releases/v<版本>`），并在终端执行：
+2. 将压缩包解压到固定目录（例如 `~/.orca/task-center-updates/current`），并在终端执行：
 
 ```powershell
-orca plugin install "$HOME\.orca\task-center-updates\releases\v<版本>"
+orca plugin install "$HOME\.orca\task-center-updates\current"
 ```
 
 执行后 Orca 会列出插件申请的 8 项权限并给出带 `--approve` 的确认命令，核对无误后执行该命令即可生效。
@@ -187,8 +187,8 @@ orca plugin install "$HOME\.orca\task-center-updates\releases\v<版本>"
 
 ### 升级与卸载
 
-- **插件内一键更新（推荐）**：独立安装后，插件会定期自动检测新版，也可在顶栏「任务看板 ⌄ -> 关于任务看板」点击「检查更新 / 立即更新」，自动下载官方发行包、校验 SHA-256 并完成更新，任务数据与设置完整保留。
-- **手动覆盖更新**：从 [GitHub Releases](https://github.com/dadadedahuamao/orca-tasks/releases/latest) 下载新版 ZIP 解压后，重新执行 `orca plugin install "<解压目录>"` 覆盖安装。
+- **插件内一键更新（推荐）**：无论通过 Git 仓库（`dadadedahuamao.task-center`）、插件市场还是独立发行包（`local.task-center`）安装，插件均会定期自动检测新版；也可在顶栏「任务看板 ⌄ -> 关于任务看板」点击「检查更新 / 立即更新」。只要新版本未新增权限，会自动调用 `orca plugin update` 原地免审批静默升级，任务数据与设置完整保留。
+- **手动覆盖更新**：Git 安装可直接执行 `orca plugin update dadadedahuamao.task-center`；独立发行包安装可将新版 ZIP 解压覆盖到原安装目录（如 `~/.orca/task-center-updates/current`）后执行 `orca plugin update local.task-center`。
 - **卸载**：
   ```powershell
   orca plugin uninstall local.task-center

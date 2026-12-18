@@ -221,7 +221,7 @@ export function Help({ x, modal, pop, say, update, onCheckUpdate, onInstallUpdat
             }
           }}
         >
-          {copiedCmd ? '已复制命令' : '复制命令模板'}
+          {copiedCmd ? '已复制命令' : '复制确认命令'}
         </button>
       )
     }
@@ -274,10 +274,15 @@ export function Help({ x, modal, pop, say, update, onCheckUpdate, onInstallUpdat
       )
     }
     if (update.phase === 'approval') {
+      const isInstall = update.approvalReason === 'install'
       return (
         <div class="help-detail" aria-live="polite">
-          <strong>需要确认新增权限</strong>
-          <p>当前版本已保留。请先在终端核对并确认权限变更。</p>
+          <strong>{isInstall ? '需要确认插件安装' : '需要确认新增权限'}</strong>
+          <p>
+            {isInstall
+              ? '当前版本已保留。请在终端核对来源与权限并执行下方命令完成安装，完成后后续升级将自动免审批更新。'
+              : '当前版本已保留。请先在终端核对并确认权限变更。'}
+          </p>
           <div class="help-cmd">{update.approvalCommand || 'orca plugin update local.task-center --approve <确认码>'}</div>
           <button type="button" class="help-link" onClick={() => void open(releaseUrl)}>发布说明 ↗</button>
         </div>
@@ -493,7 +498,9 @@ export function UpdateToast({
         : update.phase === 'dirty'
           ? '本地源码有未提交的改动'
           : update.phase === 'approval'
-            ? '需要确认新增权限'
+            ? update.approvalReason === 'install'
+              ? '需要确认插件安装'
+              : '需要确认新增权限'
             : update.phase === 'error'
               ? update.errorTitle || '任务看板更新失败'
               : '发现任务看板新版本'
@@ -506,7 +513,9 @@ export function UpdateToast({
       : update.phase === 'dirty'
         ? '已跳过覆盖当前目录。可独立安装官方发行包，保留本地源码目录不动，后续可正常在线更新。'
         : update.phase === 'approval'
-          ? '当前版本已保留。请复制并在终端执行确认命令以完成更新。'
+          ? update.approvalReason === 'install'
+            ? '当前版本已保留。请复制并在终端执行确认命令以完成安装，完成后后续将自动静默升级。'
+            : '当前版本已保留。请复制并在终端执行确认命令以完成更新。'
           : update.phase === 'error'
             ? update.errorMessage || '请检查网络或代理设置后重试。'
             : update.latest?.notes || '包含功能优化与问题修复，点击立即更新即可一键安装。'

@@ -1,7 +1,7 @@
 // Orca Tasks 自动检测更新、完整性校验与升级兼容测试
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import http from 'node:http'
 import net from 'node:net'
 import os from 'node:os'
@@ -289,14 +289,15 @@ test('Orca 一键安装：支持 SHA-256 校验、权限审批拦截、本地脏
     assert.match(badHash.errorMessage ?? '', /SHA-256/)
     assert.equal(cliCalls.some((c) => c[1] === 'install'), false)
 
-    // 3. Orca 新增权限需确认时切入 approval 并返回确认命令
+    // 3. 首次独立安装需终端确认时切入 approval 并标记原因为 install
     corruptZip = false
     cliMode = 'approval'
     const approvalState = await updater.install({ forceStandalone: true })
     assert.equal(approvalState.phase, 'approval')
+    assert.equal(approvalState.approvalReason, 'install')
     assert.match(approvalState.approvalCommand ?? '', /--approve ap1-demo123/)
 
-    // 4. 正常安装完成并标记运行中任务延后生效，且保留原数据目录
+    // 4. 正常安装完成并写入固定目录 current，标记运行中任务延后生效
     cliMode = 'ok'
     isDev = false
     dirtyRepo = false
@@ -305,8 +306,282 @@ test('Orca 一键安装：支持 SHA-256 校验、权限审批拦截、本地脏
     assert.equal(done.installedVersion, '1.1.0')
     assert.equal(done.available, false)
     assert.equal(done.deferred, true)
-    const installedManifest = JSON.parse(await readFile(path.join(tmpDir, 'releases', 'v1.1.0', 'orca-plugin.json'), 'utf8'))
+    const installedManifest = JSON.parse(await readFile(path.join(tmpDir, 'current', 'orca-plugin.json'), 'utf8'))
     assert.equal(installedManifest.version, '1.1.0')
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true })
+  }
+})
+
+test('Git 安装来源直接调用 orca plugin update 免审批原地升级，且权限扩张时返回 update 审批命令', async () => {
+  const kv = makeMemoryKV()
+  const { sha256, zip } = buildOrcaReleaseZip('1.6.2')
+  let zipDownloaded = false
+  let updateMode: 'ok' | 'approval' | 'up-to-date-old' | 'up-to-date-ready' = 'ok'
+  const cliCalls: string[][] = []
+
+  const fetchImpl: typeof fetch = async (url) => {
+    if (String(url).endsWith('update.json')) {
+      return new Response(
+        JSON.stringify({
+          version: '1.6.2',
+          assetName: 'orca-tasks-v1.6.2.zip',
+          downloadUrl: 'https://github.com/dadadedahuamao/orca-tasks/releases/download/v1.6.2/orca-tasks-v1.6.2.zip',
+          sha256,
+          size: zip.length,
+          releaseUrl: 'https://github.com/dadadedahuamao/orca-tasks/releases/tag/v1.6.2',
+          notes: '修复自动更新'
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      )
+    }
+    zipDownloaded = true
+    return new Response(new Uint8Array(zip), { status: 200 })
+  }
+
+  const createUpdater = () =>
+    new Updater({
+      currentVersion: '1.6.1',
+      repo: 'dadadedahuamao/orca-tasks',
+      kv,
+      runningCount: () => 0,
+      post: () => {},
+      log: () => {},
+      fetchImpl,
+      cli: async (args) => {
+        cliCalls.push(args)
+        if (args[0] === 'plugin' && args[1] === 'list') {
+          return {
+            plugins: [
+              { pluginKey: 'local.task-center', version: '1.6.0', status: 'idle', isDev: false, source: { kind: 'local-path', reference: 'C:\\old' } },
+              {
+                pluginKey: 'dadadedahuamao.task-center',
+                version: '1.6.1',
+                status: 'running',
+                isDev: false,
+                source: { kind: 'git', reference: 'https://github.com/dadadedahuamao/orca-tasks', url: 'https://github.com/dadadedahuamao/orca-tasks' }
+              }
+            ]
+          } as never
+        }
+        if (args[0] === 'plugin' && args[1] === 'update') {
+          if (updateMode === 'approval') {
+            throw Object.assign(new Error('permission changed'), {
+              code: 'approval_required',
+              data: {
+                action: 'update',
+                approvalFingerprint: 'ap1-perm999',
+                command: 'orca plugin update dadadedahuamao.task-center --json --approve ap1-perm999'
+              }
+            })
+          }
+          if (updateMode === 'up-to-date-old') {
+            return { status: 'up-to-date', pluginKey: 'dadadedahuamao.task-center', version: '1.6.1' } as never
+          }
+          if (updateMode === 'up-to-date-ready') {
+            return { status: 'up-to-date', pluginKey: 'dadadedahuamao.task-center', version: '1.6.2' } as never
+          }
+          return { status: 'updated', pluginKey: 'dadadedahuamao.task-center', version: '1.6.2', approval: 'kept' } as never
+        }
+        if (args[0] === 'plugin' && args[1] === 'install') {
+          return { pluginKey: 'dadadedahuamao.task-center', version: '1.6.2' } as never
+        }
+        return {} as never
+      }
+    })
+
+  // 1. 正常同源免审批升级：精准命中 running 状态的 dadadedahuamao.task-center，不下载 ZIP
+  const u1 = createUpdater()
+  await u1.check({ force: true, silent: false })
+  const res1 = await u1.install()
+  assert.equal(res1.phase, 'done')
+  assert.equal(res1.installedVersion, '1.6.2')
+  assert.equal(zipDownloaded, false)
+  assert.deepEqual(cliCalls.at(-1), ['plugin', 'update', 'dadadedahuamao.task-center'])
+
+  // 2. 权限扩张时返回 approvalReason=permissions 与 update 确认命令
+  updateMode = 'approval'
+  const u2 = createUpdater()
+  await u2.check({ force: true, silent: false })
+  const res2 = await u2.install()
+  assert.equal(res2.phase, 'approval')
+  assert.equal(res2.approvalReason, 'permissions')
+  assert.equal(res2.approvalCommand, 'orca plugin update dadadedahuamao.task-center --json --approve ap1-perm999')
+
+  // 3. 宿主已处于目标版本（up-to-date v1.6.2）时直接标记完成以便重载
+  updateMode = 'up-to-date-ready'
+  const u3 = createUpdater()
+  await u3.check({ force: true, silent: false })
+  const res3 = await u3.install()
+  assert.equal(res3.phase, 'done')
+  assert.equal(res3.installedVersion, '1.6.2')
+
+  // 4. Git 锁定旧提交返回 up-to-date 旧版本时，按官方标签同源更新而非新建 local.task-center
+  updateMode = 'up-to-date-old'
+  const u4 = createUpdater()
+  await u4.check({ force: true, silent: false })
+  const res4 = await u4.install()
+  assert.equal(res4.phase, 'done')
+  assert.deepEqual(cliCalls.at(-1), ['plugin', 'install', 'dadadedahuamao/orca-tasks@v1.6.2'])
+})
+
+test('本地独立发行包安装原地同步源目录并调用 orca plugin update 免审批升级，异常时回滚源目录', async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'orca-local-update-test-'))
+  try {
+    const legacyDir = path.join(tmpDir, 'releases', 'v1.6.1')
+    await mkdir(path.join(legacyDir, 'dist', 'editor'), { recursive: true })
+    await writeFile(path.join(legacyDir, 'orca-plugin.json'), JSON.stringify({ id: 'task-center', version: '1.6.1' }), 'utf8')
+    await writeFile(path.join(legacyDir, 'dist', 'worker.mjs'), 'export const ver = "1.6.1"\n', 'utf8')
+    await writeFile(path.join(legacyDir, 'dist', 'editor', 'index.html'), 'old\n', 'utf8')
+    await writeFile(path.join(legacyDir, 'obsolete.txt'), 'remove-me', 'utf8')
+
+    const { zip, sha256 } = buildOrcaReleaseZip('1.6.2')
+    let updateMode: 'fail' | 'ok' = 'fail'
+    const cliCalls: string[][] = []
+
+    const fetchImpl: typeof fetch = async (url) => {
+      if (String(url).endsWith('update.json')) {
+        return new Response(
+          JSON.stringify({
+            version: '1.6.2',
+            assetName: 'orca-tasks-v1.6.2.zip',
+            downloadUrl: 'https://github.com/dadadedahuamao/orca-tasks/releases/download/v1.6.2/orca-tasks-v1.6.2.zip',
+            sha256,
+            size: zip.length,
+            releaseUrl: 'https://github.com/dadadedahuamao/orca-tasks/releases/tag/v1.6.2',
+            notes: '原地同步测试'
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        )
+      }
+      return new Response(new Uint8Array(zip), { status: 200 })
+    }
+
+    const makeUpdater = () =>
+      new Updater({
+        currentVersion: '1.6.1',
+        repo: 'dadadedahuamao/orca-tasks',
+        kv: makeMemoryKV(),
+        updatesDir: tmpDir,
+        runningCount: () => 0,
+        post: () => {},
+        log: () => {},
+        fetchImpl,
+        cli: async (args) => {
+          cliCalls.push(args)
+          if (args[0] === 'plugin' && args[1] === 'list') {
+            return {
+              plugins: [
+                {
+                  pluginKey: 'local.task-center',
+                  version: '1.6.1',
+                  status: 'running',
+                  isDev: false,
+                  source: { kind: 'local-path', reference: legacyDir }
+                }
+              ]
+            } as never
+          }
+          if (args[0] === 'plugin' && args[1] === 'update') {
+            if (updateMode === 'fail') throw new Error('boom')
+            return { status: 'updated', pluginKey: 'local.task-center', version: '1.6.2', approval: 'kept' } as never
+          }
+          throw new Error(`unexpected cli: ${args.join(' ')}`)
+        }
+      })
+
+    // 1. 更新失败时自动回滚原目录文件，保留 v1.6.1
+    const uFail = makeUpdater()
+    await uFail.check({ force: true, silent: false })
+    const failed = await uFail.install()
+    assert.equal(failed.phase, 'error')
+    const rolledBack = JSON.parse(await readFile(path.join(legacyDir, 'orca-plugin.json'), 'utf8'))
+    assert.equal(rolledBack.version, '1.6.1')
+    assert.equal(await readFile(path.join(legacyDir, 'obsolete.txt'), 'utf8'), 'remove-me')
+
+    // 2. 更新成功时原地覆盖 legacyDir、清理旧残留文件并调用 orca plugin update local.task-center
+    updateMode = 'ok'
+    const uOk = makeUpdater()
+    await uOk.check({ force: true, silent: false })
+    const done = await uOk.install()
+    assert.equal(done.phase, 'done')
+    assert.equal(done.installedVersion, '1.6.2')
+    assert.deepEqual(cliCalls.at(-1), ['plugin', 'update', 'local.task-center'])
+    const upgraded = JSON.parse(await readFile(path.join(legacyDir, 'orca-plugin.json'), 'utf8'))
+    assert.equal(upgraded.version, '1.6.2')
+    await assert.rejects(() => readFile(path.join(legacyDir, 'obsolete.txt'), 'utf8'))
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true })
+  }
+})
+
+test('本地源码仓库目录安装的插件绝不原地覆盖源码目录，改为写入 current 执行独立安装', async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'orca-source-protect-test-'))
+  try {
+    const repoDir = path.join(tmpDir, 'dev-repo')
+    const updatesDir = path.join(tmpDir, 'updates')
+    await mkdir(path.join(repoDir, '.git'), { recursive: true })
+    await writeFile(path.join(repoDir, 'orca-plugin.json'), JSON.stringify({ id: 'task-center', version: '1.6.1' }), 'utf8')
+    await writeFile(path.join(repoDir, 'keep-dev.txt'), 'do-not-touch', 'utf8')
+
+    const { zip, sha256 } = buildOrcaReleaseZip('1.6.2')
+    const cliCalls: string[][] = []
+
+    const updater = new Updater({
+      currentVersion: '1.6.1',
+      repo: 'dadadedahuamao/orca-tasks',
+      kv: makeMemoryKV(),
+      updatesDir,
+      runningCount: () => 0,
+      post: () => {},
+      log: () => {},
+      checkDirtyRepo: async () => false,
+      fetchImpl: async (url) => {
+        if (String(url).endsWith('update.json')) {
+          return new Response(
+            JSON.stringify({
+              version: '1.6.2',
+              assetName: 'orca-tasks-v1.6.2.zip',
+              downloadUrl: 'https://github.com/dadadedahuamao/orca-tasks/releases/download/v1.6.2/orca-tasks-v1.6.2.zip',
+              sha256,
+              size: zip.length,
+              releaseUrl: 'https://github.com/dadadedahuamao/orca-tasks/releases/tag/v1.6.2',
+              notes: '源码保护'
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          )
+        }
+        return new Response(new Uint8Array(zip), { status: 200 })
+      },
+      cli: async (args) => {
+        cliCalls.push(args)
+        if (args[0] === 'plugin' && args[1] === 'list') {
+          return {
+            plugins: [
+              {
+                pluginKey: 'local.task-center',
+                version: '1.6.1',
+                status: 'running',
+                isDev: false,
+                source: { kind: 'local-path', reference: repoDir }
+              }
+            ]
+          } as never
+        }
+        if (args[0] === 'plugin' && args[1] === 'install') {
+          return { pluginKey: 'local.task-center', version: '1.6.2' } as never
+        }
+        throw new Error(`unexpected cli: ${args.join(' ')}`)
+      }
+    })
+
+    await updater.check({ force: true, silent: false })
+    const done = await updater.install()
+    assert.equal(done.phase, 'done')
+    assert.deepEqual(cliCalls.at(-1), ['plugin', 'install', path.join(updatesDir, 'current')])
+    assert.equal(await readFile(path.join(repoDir, 'keep-dev.txt'), 'utf8'), 'do-not-touch')
+    const devManifest = JSON.parse(await readFile(path.join(repoDir, 'orca-plugin.json'), 'utf8'))
+    assert.equal(devManifest.version, '1.6.1')
   } finally {
     await rm(tmpDir, { recursive: true, force: true })
   }

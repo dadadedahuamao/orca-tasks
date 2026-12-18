@@ -2,11 +2,12 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { access, mkdir, readFile, rm } from 'node:fs/promises'
+import { access, cp, mkdir, readdir, readFile, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import type { UpdateRelease, UpdateStage, UpdateState } from '../shared/types.ts'
 import {
+  compareVersions,
   isNewerVersion,
   isTrustedReleaseUrl,
   isValidSha256,
@@ -35,8 +36,19 @@ interface OrcaPluginEntry {
   pluginKey?: string
   id?: string
   version?: string
+  status?: string
   isDev?: boolean
-  source?: { kind?: string; reference?: string }
+  source?: { kind?: string; reference?: string; url?: string; path?: string }
+}
+
+/** Orca 插件更新命令返回结果精简结构 */
+interface OrcaPluginUpdateResult {
+  status?: string
+  pluginKey?: string
+  version?: string
+  previousVersion?: string
+  approval?: string
+  reason?: string
 }
 
 /** 自动更新引擎构造依赖 */
@@ -94,8 +106,11 @@ function describeErrorDetail(err: unknown): string {
 
 /** 从错误对象中提取可读错误文案并归类提示标题 */
 function classifyError(err: unknown, fallbackTitle: string): { title: string; message: string } {
-  const e = err as Error & { name?: string; cause?: { code?: string } }
+  const e = err as Error & { name?: string; code?: string; cause?: { code?: string } }
   const msg = describeErrorDetail(err)
+  if (e?.code === 'git_auth_failed' || /git_auth_failed/i.test(msg)) {
+    return { title: 'Git 访问仓库失败', message: '无法读取 Git 仓库，请检查本机 Git 登录凭据或网络代理后重试。' }
+  }
   if (e?.name === 'AbortError' || /timeout|timed out|ETIMEDOUT/i.test(msg)) {
     return { title: '连接 GitHub 超时', message: '请检查网络或代理设置后重试。' }
   }
@@ -105,20 +120,135 @@ function classifyError(err: unknown, fallbackTitle: string): { title: string; me
   return { title: fallbackTitle, message: String(e?.message ?? err ?? '').trim() || '请稍后重试。' }
 }
 
+/** 判断异常是否属于 Orca 插件安装或权限审批拦截 */
+function isApprovalError(err: unknown): boolean {
+  const code = String((err as { code?: string })?.code ?? '')
+  return code === 'approval_required' || code === 'approval_stale' || /approval_required|approval_stale|--approve/i.test(String((err as Error)?.message ?? ''))
+}
+
+/** 根据 Orca 返回动作与调用模式区分审批原因 */
+function resolveApprovalReason(err: unknown, mode: 'update' | 'install'): 'permissions' | 'install' {
+  const action = String((err as { data?: Record<string, unknown> })?.data?.action ?? '').toLowerCase()
+  if (action === 'install') return 'install'
+  if (action === 'update') return 'permissions'
+  return mode === 'install' ? 'install' : 'permissions'
+}
+
 /** 从 Orca 权限审批错误中提取可执行的确认命令 */
-function extractApprovalCommand(err: unknown, releaseDir: string, pluginKey: string): string {
+function extractApprovalCommand(err: unknown, installTarget: string, pluginKey: string): string {
   const e = err as { message?: string; data?: Record<string, unknown> }
   const data = e?.data ?? {}
   if (typeof data.approveCommand === 'string' && data.approveCommand.trim()) return data.approveCommand.trim()
   if (typeof data.command === 'string' && data.command.trim()) return data.command.trim()
-  const fp = typeof data.fingerprint === 'string' ? data.fingerprint.trim() : typeof data.consentFingerprint === 'string' ? data.consentFingerprint.trim() : ''
+  const fp =
+    typeof data.approvalFingerprint === 'string'
+      ? data.approvalFingerprint.trim()
+      : typeof data.fingerprint === 'string'
+        ? data.fingerprint.trim()
+        : typeof data.consentFingerprint === 'string'
+          ? data.consentFingerprint.trim()
+          : ''
   const msg = String(e?.message ?? '')
   const matchedCmd = /(orca\s+plugin\s+(?:install|update)\s+[^\r\n]+--approve\s+\S+)/i.exec(msg)
   if (matchedCmd?.[1]) return matchedCmd[1].trim()
   const matchedFp = /--approve\s+([^\s"'`]+)/i.exec(msg)
   const token = fp || matchedFp?.[1] || '<确认码>'
-  if (releaseDir) return `orca plugin install "${releaseDir}" --approve ${token}`
+  if (installTarget) {
+    const quoted = /\s/.test(installTarget) || installTarget.includes('\\') || installTarget.includes('/') ? `"${installTarget}"` : installTarget
+    return `orca plugin install ${quoted} --approve ${token}`
+  }
   return `orca plugin update ${pluginKey || 'local.task-center'} --approve ${token}`
+}
+
+/** 判断目标路径是否位于指定父目录之内 */
+function isSubPath(parentDir: string, targetPath: string): boolean {
+  const parent = path.resolve(parentDir)
+  const target = path.resolve(targetPath)
+  const normParent = process.platform === 'win32' ? parent.toLowerCase() : parent
+  const normTarget = process.platform === 'win32' ? target.toLowerCase() : target
+  const rel = path.relative(normParent, normTarget)
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel)
+}
+
+/** 从 Git 地址或仓库标识中规范化提取 GitHub 的 owner/repo */
+function extractGitHubRepo(urlOrRef?: string): string {
+  if (!urlOrRef) return ''
+  const text = urlOrRef.trim().replace(/\.git$/i, '').replace(/\/+$/, '')
+  const httpsMatch = /^https?:\/\/github\.com\/([^/\s]+\/[^/\s]+)$/i.exec(text)
+  if (httpsMatch?.[1]) return httpsMatch[1].toLowerCase()
+  const sshMatch = /^git@github\.com:([^/\s]+\/[^/\s]+)$/i.exec(text)
+  if (sshMatch?.[1]) return sshMatch[1].toLowerCase()
+  const shortMatch = /^([^/\s:]+\/[^/\s:@]+)(?:@.+)?$/.exec(text)
+  if (shortMatch?.[1]) return shortMatch[1].toLowerCase()
+  return ''
+}
+
+/** 判断本地目录是否为开发源码仓库或源码子目录，避免自动更新误改开发文件 */
+async function isLikelySourceWorkspace(dir: string, updatesDir: string): Promise<boolean> {
+  if (!dir) return false
+  if (isSubPath(updatesDir, dir)) return false
+  const markers = ['.git', 'src', 'package.json', 'node_modules']
+  for (const name of markers) {
+    if (await exists(path.join(dir, name))) return true
+  }
+  // 向上最多检查 3 层父目录，防止覆盖仓库内 release/task-center 等构建输出目录
+  let cur = path.resolve(dir)
+  for (let i = 0; i < 3; i++) {
+    const parent = path.dirname(cur)
+    if (parent === cur) break
+    cur = parent
+    if (await exists(path.join(cur, '.git'))) return true
+  }
+  return false
+}
+
+/** 递归收集目录下全部文件的相对路径 */
+async function listRelativeFiles(rootDir: string, base = ''): Promise<string[]> {
+  const full = base ? path.join(rootDir, base) : rootDir
+  if (!(await exists(full))) return []
+  const items = await readdir(full, { withFileTypes: true })
+  const out: string[] = []
+  for (const item of items) {
+    const rel = base ? path.posix.join(base, item.name) : item.name
+    if (item.isDirectory()) out.push(...(await listRelativeFiles(rootDir, rel)))
+    else if (item.isFile()) out.push(rel)
+  }
+  return out
+}
+
+/** 递归清理同步后残留的空子目录 */
+async function removeEmptyDirs(rootDir: string, isRoot = true): Promise<void> {
+  if (!(await exists(rootDir))) return
+  const items = await readdir(rootDir, { withFileTypes: true })
+  for (const item of items) {
+    if (item.isDirectory()) {
+      await removeEmptyDirs(path.join(rootDir, item.name), false)
+    }
+  }
+  if (!isRoot) {
+    const remain = await readdir(rootDir)
+    if (remain.length === 0) await rm(rootDir, { recursive: true, force: true })
+  }
+}
+
+/** 原地同步插件目录内容，保留目标目录本身以兼容 Windows 文件句柄 */
+async function syncDirectory(sourceDir: string, targetDir: string): Promise<void> {
+  await mkdir(targetDir, { recursive: true })
+  const nextFiles = await listRelativeFiles(sourceDir)
+  const keepSet = new Set(nextFiles)
+  const existingFiles = await listRelativeFiles(targetDir)
+  for (const rel of existingFiles) {
+    if (!keepSet.has(rel)) {
+      await rm(path.join(targetDir, rel), { force: true })
+    }
+  }
+  for (const rel of nextFiles) {
+    const src = path.join(sourceDir, rel)
+    const dest = path.join(targetDir, rel)
+    await mkdir(path.dirname(dest), { recursive: true })
+    await cp(src, dest, { force: true })
+  }
+  await removeEmptyDirs(targetDir)
 }
 
 /** Orca Tasks 自动检测与一键更新管理器 */
@@ -250,7 +380,8 @@ export class Updater {
         phase: 'checking',
         errorTitle: undefined,
         errorMessage: undefined,
-        approvalCommand: undefined
+        approvalCommand: undefined,
+        approvalReason: undefined
       })
     }
 
@@ -277,7 +408,8 @@ export class Updater {
           lastCheckedAt: checkedAt,
           errorTitle: undefined,
           errorMessage: undefined,
-          approvalCommand: undefined
+          approvalCommand: undefined,
+          approvalReason: undefined
         })
       } else {
         this.deps.log(`当前已是最新版本：v${baseVersion}`)
@@ -288,7 +420,8 @@ export class Updater {
           lastCheckedAt: checkedAt,
           errorTitle: undefined,
           errorMessage: undefined,
-          approvalCommand: undefined
+          approvalCommand: undefined,
+          approvalReason: undefined
         })
       }
     } catch (err) {
@@ -325,7 +458,7 @@ export class Updater {
     return task
   }
 
-  /** 内部执行完整的下载、SHA-256 校验、解压与 Orca 宿主安装流程 */
+  /** 内部按插件安装来源分流执行同源免审批更新或独立发行包安装流程 */
   private async runInstall(forceStandalone: boolean): Promise<UpdateState> {
     let release = this.state.latest ?? this.cache.latest
     if (!release || !isNewerVersion(release.version, this.state.installedVersion ?? this.state.currentVersion)) {
@@ -345,6 +478,20 @@ export class Updater {
       })
       return this.status()
     }
+
+    const pluginInfo = await this.inspectCurrentPlugin()
+    const sourceKind = pluginInfo?.source?.kind
+    const sourceRef = pluginInfo?.source?.reference || pluginInfo?.source?.path || ''
+    const pluginKey = pluginInfo?.pluginKey || 'local.task-center'
+    this.deps.log(
+      `准备更新插件至 v${release.version}（当前插件：${pluginInfo?.pluginKey ?? '未识别'}，来源：${sourceKind ?? '未知'}，开发模式：${pluginInfo?.isDev ? '是' : '否'}，强制独立安装：${forceStandalone ? '是' : '否'}）`
+    )
+
+    // 路径一：Git 或插件市场目录安装时直接走 orca plugin update，权限未扩张即可免审批原地升级
+    if (!forceStandalone && pluginInfo && !pluginInfo.isDev && pluginInfo.pluginKey && (sourceKind === 'git' || sourceKind === 'catalog')) {
+      return this.updateFromRemoteSource(pluginInfo, release)
+    }
+
     if (!isValidSha256(release.sha256)) {
       this.deps.log(`发行清单缺少有效的 SHA-256 校验值：v${release.version}`)
       this.setState({
@@ -355,11 +502,11 @@ export class Updater {
       return this.status()
     }
 
-    const pluginInfo = await this.inspectCurrentPlugin()
-    if (!forceStandalone && pluginInfo?.isDev && pluginInfo.source?.reference) {
-      const dirty = await this.checkDirtyRepo(pluginInfo.source.reference)
+    const isSourceWorkspace = sourceRef ? await isLikelySourceWorkspace(sourceRef, this.updatesDir) : false
+    if (!forceStandalone && sourceRef && (pluginInfo?.isDev || isSourceWorkspace)) {
+      const dirty = await this.checkDirtyRepo(sourceRef)
       if (dirty) {
-        this.deps.log(`检测到本地开发源码存在未提交改动，已跳过自动更新：${pluginInfo.source.reference}`)
+        this.deps.log(`检测到本地开发源码存在未提交改动，已跳过自动更新：${sourceRef}`)
         this.setState({
           phase: 'dirty',
           available: true,
@@ -372,7 +519,18 @@ export class Updater {
     }
 
     const workDir = path.join(this.updatesDir, `tmp-${release.version}-${this.now()}`)
-    const releaseDir = path.join(this.updatesDir, 'releases', `v${release.version}`)
+    const currentDir = path.join(this.updatesDir, 'current')
+    const canInPlaceLocalUpdate =
+      !forceStandalone &&
+      !!pluginInfo &&
+      !pluginInfo.isDev &&
+      !!pluginInfo.pluginKey &&
+      sourceKind === 'local-path' &&
+      !!sourceRef &&
+      !isSourceWorkspace &&
+      (isSubPath(this.updatesDir, sourceRef) || (await exists(sourceRef)))
+
+    let backupDir: string | undefined
     this.deps.log(`开始下载并安装插件更新：v${release.version}`)
     this.reportProgress('downloading', 5, release)
 
@@ -390,51 +548,56 @@ export class Updater {
       await extractZip(archive, workDir)
       await this.validateExtractedPlugin(workDir, release.version)
 
-      await rm(releaseDir, { recursive: true, force: true })
-      await mkdir(path.dirname(releaseDir), { recursive: true })
-      await extractZip(archive, releaseDir)
+      if (canInPlaceLocalUpdate) {
+        // 路径二 A：本地独立发行包安装时，原地同步原来源目录再调 orca plugin update，保留原授权免审批升级
+        if (await exists(sourceRef)) {
+          backupDir = path.join(this.updatesDir, `backup-${release.version}-${this.now()}`)
+          await syncDirectory(sourceRef, backupDir)
+        }
+        await syncDirectory(workDir, sourceRef)
+        await rm(workDir, { recursive: true, force: true })
+
+        this.reportProgress('installing', 92, release)
+        this.deps.log(`已将 v${release.version} 同步至原安装目录 ${sourceRef}，调用 orca plugin update ${pluginKey}`)
+        try {
+          const res = await this.deps.cli<OrcaPluginUpdateResult>(['plugin', 'update', pluginKey], { timeout: 60_000 })
+          const installedVer = normalizeVersion(res?.version ?? '') || release.version
+          if (backupDir) await rm(backupDir, { recursive: true, force: true }).catch(() => {})
+          this.deps.log(`本地来源原地更新成功：${pluginKey} -> v${installedVer}（approval=${res?.approval ?? 'kept'}）`)
+          return this.markDone(release, installedVer)
+        } catch (err) {
+          if (isApprovalError(err)) {
+            // 权限变更等待终端审批时保留 sourceRef 中的新版文件，避免审批指纹失效
+            if (backupDir) await rm(backupDir, { recursive: true, force: true }).catch(() => {})
+            return this.markApproval(err, release, '', pluginKey, 'update')
+          }
+          if (backupDir && (await exists(backupDir))) {
+            await syncDirectory(backupDir, sourceRef).catch(() => {})
+            await rm(backupDir, { recursive: true, force: true }).catch(() => {})
+          }
+          throw err
+        }
+      }
+
+      // 路径二 B：首次独立安装或从开发源码切换至独立发行包时，写入固定目录 current 以便后续免审批更新
+      await syncDirectory(workDir, currentDir)
       await rm(workDir, { recursive: true, force: true })
 
       this.reportProgress('installing', 92, release)
+      this.deps.log(`已将 v${release.version} 写入固定独立目录 ${currentDir}，调用 orca plugin install`)
       try {
-        await this.deps.cli(['plugin', 'install', releaseDir], { timeout: 60_000 })
+        await this.deps.cli(['plugin', 'install', currentDir], { timeout: 60_000 })
       } catch (err) {
-        const code = String((err as { code?: string })?.code ?? '')
-        if (code === 'approval_required' || code === 'approval_stale' || /approval_required|approval_stale|--approve/i.test(String((err as Error)?.message ?? ''))) {
-          const cmd = extractApprovalCommand(err, releaseDir, pluginInfo?.pluginKey ?? 'local.task-center')
-          this.deps.log(`更新 v${release.version} 需要用户确认新增权限：${cmd}`)
-          this.setState({
-            phase: 'approval',
-            available: true,
-            latest: release,
-            approvalCommand: cmd,
-            stage: undefined,
-            progress: undefined,
-            errorTitle: undefined,
-            errorMessage: undefined
-          })
-          return this.status()
+        if (isApprovalError(err)) {
+          return this.markApproval(err, release, currentDir, pluginKey, 'install')
         }
         throw err
       }
 
-      const running = this.deps.runningCount()
-      this.deps.log(`插件已成功安装至 v${release.version}（当前运行任务数：${running}）`)
-      this.setState({
-        phase: 'done',
-        available: false,
-        installedVersion: release.version,
-        latest: release,
-        deferred: running > 0,
-        stage: undefined,
-        progress: 100,
-        approvalCommand: undefined,
-        errorTitle: undefined,
-        errorMessage: undefined
-      })
-      return this.status()
+      return this.markDone(release, release.version)
     } catch (err) {
       await rm(workDir, { recursive: true, force: true }).catch(() => {})
+      if (backupDir) await rm(backupDir, { recursive: true, force: true }).catch(() => {})
       const classified = classifyError(err, '更新安装失败')
       this.deps.log(`安装更新 v${release.version} 失败（已保留原版本）：${classified.message}`)
       this.setState({
@@ -450,6 +613,104 @@ export class Updater {
     }
   }
 
+  /** 通过 Orca 原生 plugin update 命令对 Git 或插件市场来源执行同源免审批升级 */
+  private async updateFromRemoteSource(pluginInfo: OrcaPluginEntry, release: UpdateRelease): Promise<UpdateState> {
+    const pluginKey = pluginInfo.pluginKey!
+    const sourceKind = pluginInfo.source?.kind ?? 'git'
+    this.deps.log(`使用 Orca 原生同源更新：orca plugin update ${pluginKey}（来源：${sourceKind}）`)
+    this.reportProgress('installing', 25, release)
+
+    try {
+      const res = await this.deps.cli<OrcaPluginUpdateResult>(['plugin', 'update', pluginKey], { timeout: 120_000 })
+      const reportedVer = normalizeVersion(res?.version ?? '')
+      if (res?.status === 'updated' || (reportedVer && compareVersions(reportedVer, release.version) >= 0)) {
+        const finalVer = reportedVer || release.version
+        this.deps.log(`同源更新完成：${pluginKey} -> v${finalVer}（status=${res?.status ?? 'updated'}，approval=${res?.approval ?? 'kept'}）`)
+        return this.markDone(release, finalVer)
+      }
+
+      // 若 Git 安装锁定了旧提交导致 up-to-date 停在旧版本，按官方标签同源安装同一插件键
+      const sourceRepo = extractGitHubRepo(pluginInfo.source?.url || pluginInfo.source?.reference)
+      if (sourceKind === 'git' && sourceRepo && sourceRepo === this.deps.repo.toLowerCase()) {
+        const tagSpec = `${this.deps.repo}@v${release.version}`
+        this.deps.log(`orca plugin update 停留在旧版本（v${reportedVer || this.state.currentVersion}），尝试按官方标签更新：${tagSpec}`)
+        this.reportProgress('installing', 65, release)
+        try {
+          await this.deps.cli(['plugin', 'install', tagSpec], { timeout: 120_000 })
+          return this.markDone(release, release.version)
+        } catch (err) {
+          if (isApprovalError(err)) {
+            return this.markApproval(err, release, tagSpec, pluginKey, 'install')
+          }
+          throw err
+        }
+      }
+
+      throw new Error(`当前插件来源（${sourceKind}）尚未同步 v${release.version}（当前 ${reportedVer ? `v${reportedVer}` : '版本未变更'}），请稍后重试。`)
+    } catch (err) {
+      if (isApprovalError(err)) {
+        return this.markApproval(err, release, '', pluginKey, 'update')
+      }
+      const classified = classifyError(err, '更新安装失败')
+      this.deps.log(`同源更新 ${pluginKey} 至 v${release.version} 失败（已保留原版本）：${describeErrorDetail(err)}`)
+      this.setState({
+        phase: 'error',
+        available: true,
+        latest: release,
+        stage: undefined,
+        progress: undefined,
+        errorTitle: classified.title,
+        errorMessage: `${classified.message} 原版本已保留，可重试安装。`
+      })
+      return this.status()
+    }
+  }
+
+  /** 将更新状态切入已完成并记录运行任务延后生效标记 */
+  private markDone(release: UpdateRelease, installedVersion: string): UpdateState {
+    const running = this.deps.runningCount()
+    this.deps.log(`插件已成功更新至 v${installedVersion}（当前运行任务数：${running}）`)
+    this.setState({
+      phase: 'done',
+      available: false,
+      installedVersion,
+      latest: release,
+      deferred: running > 0,
+      stage: undefined,
+      progress: 100,
+      approvalCommand: undefined,
+      approvalReason: undefined,
+      errorTitle: undefined,
+      errorMessage: undefined
+    })
+    return this.status()
+  }
+
+  /** 将更新状态切入等待终端确认并记录可执行命令与原因 */
+  private markApproval(
+    err: unknown,
+    release: UpdateRelease,
+    installTarget: string,
+    pluginKey: string,
+    mode: 'update' | 'install'
+  ): UpdateState {
+    const cmd = extractApprovalCommand(err, installTarget, pluginKey)
+    const reason = resolveApprovalReason(err, mode)
+    this.deps.log(`更新 v${release.version} 需要终端确认（原因：${reason}）：${cmd}`)
+    this.setState({
+      phase: 'approval',
+      available: true,
+      latest: release,
+      approvalCommand: cmd,
+      approvalReason: reason,
+      stage: undefined,
+      progress: undefined,
+      errorTitle: undefined,
+      errorMessage: undefined
+    })
+    return this.status()
+  }
+
   /** 推送安装子阶段与进度百分比 */
   private reportProgress(stage: UpdateStage, progress: number, latest: UpdateRelease) {
     this.setState({
@@ -460,16 +721,25 @@ export class Updater {
       progress: Math.max(0, Math.min(100, Math.round(progress))),
       errorTitle: undefined,
       errorMessage: undefined,
-      approvalCommand: undefined
+      approvalCommand: undefined,
+      approvalReason: undefined
     })
   }
 
-  /** 查询 Orca 宿主中当前任务看板插件的安装信息 */
+  /** 查询 Orca 宿主中当前正在运行的任务看板插件安装信息 */
   private async inspectCurrentPlugin(): Promise<OrcaPluginEntry | undefined> {
     try {
       const res = await this.deps.cli<{ plugins?: OrcaPluginEntry[] }>(['plugin', 'list'], { timeout: 10_000 })
       const list = Array.isArray(res?.plugins) ? res.plugins : []
-      return list.find((p) => p.pluginKey?.endsWith('.task-center') || p.id === 'task-center')
+      const matches = list.filter((p) => p.pluginKey?.endsWith('.task-center') || p.id === 'task-center')
+      if (matches.length <= 1) return matches[0]
+      const currentVer = this.state.currentVersion
+      return (
+        matches.find((p) => p.status === 'running' && normalizeVersion(p.version ?? '') === currentVer) ??
+        matches.find((p) => p.status === 'running') ??
+        matches.find((p) => normalizeVersion(p.version ?? '') === currentVer) ??
+        matches[0]
+      )
     } catch (err) {
       this.deps.log(`查询 Orca 插件安装形态失败：${(err as Error).message}`)
       return undefined

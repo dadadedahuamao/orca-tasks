@@ -253,6 +253,8 @@ export interface UpdateState {
   lastCheckedAt?: number
   runningCount?: number
   approvalCommand?: string
+  /** 审批原因：permissions 表示同源更新触发权限变更，install 表示首次或切换安装来源需终端确认 */
+  approvalReason?: 'permissions' | 'install'
   errorTitle?: string
   errorMessage?: string
   deferred?: boolean
