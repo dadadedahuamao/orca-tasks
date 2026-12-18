@@ -4,7 +4,7 @@
   <p><strong>面向 Orca 桌面端的跨项目任务看板插件</strong></p>
   <p>四列看板 / 列表 / 时间线、Codex 与 Claude Code 聊天会话执行、Git Worktree 隔离、图片附件、已配对远程运行环境、文件变更统计与自动归档</p>
   <p>
-    <a href="https://github.com/dadadedahuamao/orca-tasks"><img src="https://img.shields.io/badge/Version-v1.6.1-2563eb" height="20" alt="Version v1.6.1" /></a>
+    <a href="https://github.com/dadadedahuamao/orca-tasks"><img src="https://img.shields.io/badge/Version-v1.6.2-2563eb" height="20" alt="Version v1.6.2" /></a>
     <img src="https://img.shields.io/badge/Orca-%3E%3D1.4.310-0f172a" height="20" alt="Orca >= 1.4.310" />
     <img src="https://img.shields.io/badge/Node.js-%3E%3D20-339933" height="20" alt="Node.js >= 20" />
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-475569" height="20" alt="Platform" />
@@ -293,6 +293,11 @@ npm run check
 ---
 
 ## 更新日志
+
+### v1.6.2
+- 在 `orca-plugin.json` 补齐 SPDX 许可证标识 `LicenseRef-All-Rights-Reserved`，满足 Orca 官方社区插件目录自动收录校验
+- 精简任务看板顶栏为极简单行布局并整合筛选与操作菜单
+- 移出 `main` 分支冗余原型 HTML 与截图，插件市场拉取体积缩减 87% 至 1.86 MB，同步三端版本号至 v1.6.2
 
 ### v1.6.1
 - 新增 Orca 任务看板插件正式封面（`assets/cover.jpg`）与图标配置，适配 Orca 官方社区插件目录自动收录展示

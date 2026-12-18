@@ -2,6 +2,12 @@
 
 本文件记录 Orca Tasks（与 Codex Tasks、Agy Tasks 保持三端同步版本）的正式发布变更说明。
 
+## v1.6.2
+
+- 在 `orca-plugin.json` 补齐 SPDX 许可证标识 `LicenseRef-All-Rights-Reserved`，满足 Orca 官方社区插件目录自动收录校验
+- 精简任务看板顶栏为极简单行布局并整合筛选与操作菜单
+- 移出 `main` 分支冗余原型 HTML 与截图，插件市场拉取体积缩减 87% 至 1.86 MB，同步三端版本号至 v1.6.2
+
 ## v1.6.1
 
 - 新增 Orca 任务看板插件正式封面（`assets/cover.jpg`）与图标配置，适配 Orca 官方社区插件目录自动收录展示
