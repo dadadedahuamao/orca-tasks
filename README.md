@@ -23,7 +23,7 @@
 </div>
 
 <p align="center">
-  <img src="docs/prototype/screens/00.webp" alt="Orca Tasks 任务看板主界面" width="100%" />
+  <img src="https://raw.githubusercontent.com/dadadedahuamao/orca-tasks/docs-archive/docs/prototype/screens/00.webp" alt="Orca Tasks 任务看板主界面" width="100%" />
 </p>
 
 > 作为 Orca 原生插件运行在桌面端内部：写下目标与验收标准，一键交给 Codex、Claude Code 等 Agent 在本机或已配对远程环境中执行；所有进度、提问、授权、文件改动和验收结果都集中到一块看板里处理，所有任务数据仅保存在本机。
@@ -37,7 +37,7 @@
 选择项目，填写需求或粘贴截图，点击「创建会话执行」。会话核对需求后逐项建单。「执行中」默认立即启动任务，「待执行」默认仅保存到看板。本机项目通过文件路径传递截图，远程项目支持纯文字。发送后自动定位到本机项目的新会话。
 
 <p align="center">
-  <img src="docs/prototype/screens/41.webp" alt="在所选项目创建会话执行建单" width="85%" />
+  <img src="https://raw.githubusercontent.com/dadadedahuamao/orca-tasks/docs-archive/docs/prototype/screens/41.webp" alt="在所选项目创建会话执行建单" width="85%" />
 </p>
 
 <table>
@@ -47,11 +47,11 @@
   </tr>
   <tr>
     <td>
-      <img src="docs/prototype/screens/00-dark.webp" alt="深色主题任务看板" width="100%" />
+      <img src="https://raw.githubusercontent.com/dadadedahuamao/orca-tasks/docs-archive/docs/prototype/screens/00-dark.webp" alt="深色主题任务看板" width="100%" />
       <p>自动跟随 Orca 宿主浅色与深色主题及系统配色变量；左下角常驻「任务中心」入口，实时显示进行中旋转动效与待处理计数。</p>
     </td>
     <td>
-      <img src="docs/prototype/screens/01.webp" alt="新建任务表单" width="100%" />
+      <img src="https://raw.githubusercontent.com/dadadedahuamao/orca-tasks/docs-archive/docs/prototype/screens/01.webp" alt="新建任务表单" width="100%" />
       <p>填写任务名称、描述、工作区、Agent/模型、优先级、排期与多条验收标准，支持 <code>Ctrl+V</code> 直接粘贴图片（描述最多 9 张，每条验收标准最多 4 张），并支持勾选独立 Git Worktree 执行。</p>
     </td>
   </tr>
@@ -61,11 +61,11 @@
   </tr>
   <tr>
     <td>
-      <img src="docs/prototype/screens/04-dark.webp" alt="执行动态详情抽屉" width="100%" />
+      <img src="https://raw.githubusercontent.com/dadadedahuamao/orca-tasks/docs-archive/docs/prototype/screens/04-dark.webp" alt="执行动态详情抽屉" width="100%" />
       <p>右侧详情抽屉实时展示耗时、最近 12 分钟工具调用节奏柱图、合并后的工具操作动态流以及会话预览，支持随时停止执行或展开完整对话。</p>
     </td>
     <td>
-      <img src="docs/prototype/screens/05.webp" alt="待处理详情抽屉" width="100%" />
+      <img src="https://raw.githubusercontent.com/dadadedahuamao/orca-tasks/docs-archive/docs/prototype/screens/05.webp" alt="待处理详情抽屉" width="100%" />
       <p>Agent 停下时自动识别原因并归入「待处理」，卡片与详情页清晰标注「等你确认 / 等你授权 / 交付待验收 / 未报告完成」等状态，支持一键确认方案或退回修改。</p>
     </td>
   </tr>
@@ -75,11 +75,11 @@
   </tr>
   <tr>
     <td>
-      <img src="docs/prototype/screens/20.webp" alt="看板内嵌会话窗口" width="100%" />
+      <img src="https://raw.githubusercontent.com/dadadedahuamao/orca-tasks/docs-archive/docs/prototype/screens/20.webp" alt="看板内嵌会话窗口" width="100%" />
       <p>无需切离看板即可在弹窗中阅读完整 Markdown 对话与合并后的工具步骤，执行中随时插话补充要求，也可一键跳转至 Orca 原生工作区查看。</p>
     </td>
     <td>
-      <img src="docs/prototype/screens/26.webp" alt="文件变更统计" width="100%" />
+      <img src="https://raw.githubusercontent.com/dadadedahuamao/orca-tasks/docs-archive/docs/prototype/screens/26.webp" alt="文件变更统计" width="100%" />
       <p>基于启动前记录的 Git 基线增量计算本次任务修改的文件路径与 <code>+新增 / -删除</code> 行数，自动排除启动前已有的工作区未提交改动。</p>
     </td>
   </tr>
@@ -89,11 +89,11 @@
   </tr>
   <tr>
     <td>
-      <img src="docs/prototype/screens/16.webp" alt="列表分组视图" width="100%" />
+      <img src="https://raw.githubusercontent.com/dadadedahuamao/orca-tasks/docs-archive/docs/prototype/screens/16.webp" alt="列表分组视图" width="100%" />
       <p>按「待处理 → 进行中 → 未开始 → 已完成」分组表格呈现编号、标题、项目（含远程环境微标）、Agent、优先级与快捷操作按钮，适合密集排查。</p>
     </td>
     <td>
-      <img src="docs/prototype/screens/17.webp" alt="周时间线排期视图" width="100%" />
+      <img src="https://raw.githubusercontent.com/dadadedahuamao/orca-tasks/docs-archive/docs/prototype/screens/17.webp" alt="周时间线排期视图" width="100%" />
       <p>在新建或编辑任务时通过区间月历设置起止排期，在周时间线视图中直观查看跨项目任务排期色条与当前时刻参考线，支持按周前后翻页。</p>
     </td>
   </tr>
@@ -103,11 +103,11 @@
   </tr>
   <tr>
     <td>
-      <img src="docs/prototype/screens/38.webp" alt="多项目搜索选择器" width="100%" />
+      <img src="https://raw.githubusercontent.com/dadadedahuamao/orca-tasks/docs-archive/docs/prototype/screens/38.webp" alt="多项目搜索选择器" width="100%" />
       <p>支持按项目名称、文件夹名与在线远程环境名实时搜索与键盘导航，项目超过 6 个时自动置顶最近使用的 3 个项目，存在远程节点时按主机手风琴分组。</p>
     </td>
     <td>
-      <img src="docs/prototype/screens/07.webp" alt="归档列表抽屉" width="100%" />
+      <img src="https://raw.githubusercontent.com/dadadedahuamao/orca-tasks/docs-archive/docs/prototype/screens/07.webp" alt="归档列表抽屉" width="100%" />
       <p>已完成任务默认 7 天后自动归档（可设为 3/7/30 天或关闭），归档抽屉按完成日期分组检索并随时恢复；验收、重开与归档均支持 30 秒内一键撤销。</p>
     </td>
   </tr>
@@ -287,7 +287,7 @@ npm run check
 
 - [开发方案](docs/development-plan.md)：宿主能力实测结论、状态机、后台接口与验收记录
 - [设计说明](docs/design.md)：布局决策、视觉规范与全部界面逐图索引
-- [交互原型](docs/prototype/Orca-Tasks.html) | [47 屏效果图总览](docs/prototype/index.html)
+- [交互原型](https://github.com/dadadedahuamao/orca-tasks/blob/docs-archive/docs/prototype/Orca-Tasks.html) | [47 屏效果图总览](https://github.com/dadadedahuamao/orca-tasks/tree/docs-archive/docs/prototype)
 - 第三方开源组件：Preact（MIT）、htm（Apache-2.0，仅原型使用）、Lucide（ISC）、Geist（OFL-1.1），完整许可文本随构建产物附带于 `dist/editor/LICENSES.txt`。
 
 ---
