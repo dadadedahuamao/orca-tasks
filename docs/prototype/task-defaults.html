@@ -1,0 +1,162 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>新建任务默认设置 · 三端原型</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#151516;font:14px/1.5 "Microsoft YaHei UI",sans-serif}svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round;flex:none}button,select,input{font:inherit;color:inherit;cursor:pointer;border:none;background:none;border-radius:9px}button,header,nav,.row,.split,h2,footer,aside,b,small{display:flex;align-items:center;gap:8px}button{padding:8px 12px;font-weight:550;justify-content:center}button:hover,nav button.active{background:#eeeef0;color:#121212}nav{padding:10px 3%;border-bottom:1px solid #eee;color:#747479;font-size:13px}nav button{padding:5px 14px}i{flex:1}main{padding:28px 3%}header{margin-bottom:28px;gap:4px;flex-wrap:wrap}h1,h2,p{margin:0}h1{font-size:23px;letter-spacing:-.6px}small,p,aside,footer button:first-child{color:#737378;font-weight:400;font-size:13px}header small{margin-top:4px}.prompt{color:#2166c9;background:#f1f7ff}.split,.black{background:#101011;color:white;border-radius:10px;gap:0;position:relative}.split button:hover,.black:hover{background:#323234;color:white}.split button{height:38px}.split button:first-child{border-radius:10px 0 0 10px;padding:0 15px}#settings{border-radius:0 10px 10px 0;border-left:1px solid #505050;width:40px}#tip{position:absolute;right:0;top:47px;width:max-content;background:#202022;color:white;padding:11px 15px;border-radius:10px;box-shadow:0 5px 18px #0002;pointer-events:none;font-size:13px;display:none}#tip:before{content:"";position:absolute;top:-4px;right:16px;background:inherit;width:9px;height:9px;transform:rotate(45deg)}#tip small{color:#d2d2d5;margin-top:3px;font-size:12px}#settings:hover+#tip{display:block}
+.row{color:#66666b;font-size:13px;margin-bottom:16px;gap:18px}.row b{font-weight:500}.row b:first-child{background:#f1f1f2;padding:6px 11px;border-radius:8px;color:black}section{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}article{background:#f6f6f7;border-radius:15px;padding:12px;min-height:65vh}article>b{height:34px;padding:0 5px;margin-bottom:8px}em{width:10px;height:10px;background:var(--c);border-radius:50%}article div{padding:16px;background:white;box-shadow:0 1px 3px #0000000b;border:1px solid #e7e7e9;border-radius:12px;margin-bottom:10px}article div b{margin:10px 0 18px;font-weight:550}article small{font-size:12px}article svg{width:15px}
+dialog{width:min(496px,94vw);padding:0;border:1px solid #ddd;border-radius:19px;box-shadow:0 26px 72px #0002,0 5px 15px #0001;color:inherit}dialog::backdrop{background:#191b211e;backdrop-filter:blur(4px)}form{padding:23px 25px 0}h2{font-size:18px;gap:10px}h2>svg{width:21px;height:21px}h2 button{padding:6px;color:#555}p{margin:7px 0 18px}label{display:flex;align-items:center;gap:10px;padding:9px 0;font-weight:500}label>svg{color:#67676c}select,input{border:1px solid #d9d9dc;padding:0 12px;height:40px;background:#fff;font-weight:400}select{margin-left:auto;width:62%;appearance:none;background:var(--arrow) no-repeat right 12px center}select:hover{border-color:#96969b}input{width:100%;cursor:text;margin-bottom:8px}aside{margin:13px 0 22px;background:#f6f6f7;border-radius:10px;padding:12px 13px;color:#59595f;align-items:flex-start}aside svg{margin-top:1px;width:16px}aside.warn{color:#994411;background:#fff4e6}footer{border-top:1px solid #ececee;padding:15px 23px;margin:0 -25px}footer button:first-child{padding-left:4px}.outline{border:1px solid #ddd}.black{padding:9px 16px}output{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#171719;color:white;border-radius:10px;padding:10px 18px}output:empty,[hidden]{display:none}
+@media(max-width:850px){section{grid-template-columns:1fr 1fr}header>div:first-child{width:100%}header{justify-content:flex-end}.row b:nth-child(n+3),nav span,header>span{display:none!important}}@media(max-width:540px){section{grid-template-columns:1fr}article{min-height:auto}nav{gap:1px}nav button{padding:6px}form{padding:16px 16px 0}footer{margin:0 -16px;padding:12px}button{padding:7px}label{gap:5px}select{width:60%}#tip{max-width:90vw}}
+</style>
+<nav>插件预览<button>Orca</button><button>Agy</button><button>Codex</button><i></i><span>交互原型 · 仅在当前页面生效</span></nav>
+<main><header><div><h1>任务看板 <u data-icon="chevron-down"></u></h1><small>2 项待处理 · 1 项进行中</small></div><i></i><span id="refresh">刷新环境</span><span>批量选择</span><button class="prompt" disabled>提示词建单</button><span>归档</span><div class="split"><button id="create">新建任务</button><button id="settings" aria-label="新建任务默认设置"></button><div id="tip"></div></div></header>
+<div class="row"><b>看板</b><b>列表</b><b>时间线</b><i></i><b>搜索</b><b>筛选</b></div><section></section></main>
+<dialog aria-labelledby="title"><form><h2><span id="title"></span><i></i><button type="button" aria-label="关闭"></button></h2><p></p><input hidden aria-label="任务名称" placeholder="任务名称"><div id="fields"></div><aside></aside><footer><button type="button" id="reset"></button><i></i><button type="button" class="outline">取消</button><button class="black"></button></footer></form></dialog><output></output>
+<script>
+const icons={"activity": "<path d=\"M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2\"/>", "archive": "<rect width=\"20\" height=\"5\" x=\"2\" y=\"3\" rx=\"1\"/><path d=\"M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8\"/><path d=\"M10 12h4\"/>", "blocks": "<path d=\"M10 22V7a1 1 0 0 0-1-1H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5a1 1 0 0 0-1-1H2\"/><rect x=\"14\" y=\"2\" width=\"8\" height=\"8\" rx=\"1\"/>", "bot": "<path d=\"M12 8V4H8\"/><rect width=\"16\" height=\"12\" x=\"4\" y=\"8\" rx=\"2\"/><path d=\"M2 14h2\"/><path d=\"M20 14h2\"/><path d=\"M15 13v2\"/><path d=\"M9 13v2\"/>", "chevron-down": "<path d=\"m6 9 6 6 6-6\"/>", "columns-3": "<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/><path d=\"M9 3v18\"/><path d=\"M15 3v18\"/>", "ellipsis": "<circle cx=\"12\" cy=\"12\" r=\"1\"/><circle cx=\"19\" cy=\"12\" r=\"1\"/><circle cx=\"5\" cy=\"12\" r=\"1\"/>", "flag": "<path d=\"M4 22V4a1 1 0 0 1 .4-.8A6 6 0 0 1 8 2c3 0 5 2 7.333 2q2 0 3.067-.8A1 1 0 0 1 20 4v10a1 1 0 0 1-.4.8A6 6 0 0 1 16 16c-3 0-5-2-8-2a6 6 0 0 0-4 1.528\"/>", "folder": "<path d=\"M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z\"/>", "gantt-chart": "<path d=\"M6 5h12\"/><path d=\"M4 12h10\"/><path d=\"M12 19h8\"/>", "info": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 16v-4\"/><path d=\"M12 8h.01\"/>", "list": "<path d=\"M3 5h.01\"/><path d=\"M3 12h.01\"/><path d=\"M3 19h.01\"/><path d=\"M8 5h13\"/><path d=\"M8 12h13\"/><path d=\"M8 19h13\"/>", "list-checks": "<path d=\"M13 5h8\"/><path d=\"M13 12h8\"/><path d=\"M13 19h8\"/><path d=\"m3 17 2 2 4-4\"/><path d=\"m3 7 2 2 4-4\"/>", "list-filter": "<path d=\"M2 5h20\"/><path d=\"M6 12h12\"/><path d=\"M9 19h6\"/>", "plus": "<path d=\"M5 12h14\"/><path d=\"M12 5v14\"/>", "refresh-cw": "<path d=\"M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8\"/><path d=\"M21 3v5h-5\"/><path d=\"M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16\"/><path d=\"M8 16H3v5\"/>", "rotate-ccw": "<path d=\"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8\"/><path d=\"M3 3v5h5\"/>", "search": "<path d=\"m21 21-4.34-4.34\"/><circle cx=\"11\" cy=\"11\" r=\"8\"/>", "sliders-horizontal": "<path d=\"M10 5H3\"/><path d=\"M12 19H3\"/><path d=\"M14 3v4\"/><path d=\"M16 17v4\"/><path d=\"M21 12h-9\"/><path d=\"M21 19h-5\"/><path d=\"M21 5h-7\"/><path d=\"M8 10v4\"/><path d=\"M8 12H3\"/>", "sparkles": "<path d=\"M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z\"/><path d=\"M20 2v4\"/><path d=\"M22 4h-4\"/><circle cx=\"4\" cy=\"20\" r=\"2\"/>", "triangle-alert": "<path d=\"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3\"/><path d=\"M12 9v4\"/><path d=\"M12 17h.01\"/>", "x": "<path d=\"M18 6 6 18\"/><path d=\"m6 6 12 12\"/>", "hand": "<path d=\"M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2\"/><path d=\"M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2\"/><path d=\"M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8\"/><path d=\"M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15\"/>"}
+/** 按名称绘制看板图标 */
+function icon(name){return '<svg viewBox="0 0 24 24" aria-hidden="true">'+icons[name]+'</svg>'}
+/** 获取原型控件 */
+function el(s){return document.querySelector(s)}
+document.body.style.setProperty('--arrow','url("data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><path d="M4 6l4 4 4-4" fill="none" stroke="%23666" stroke-width="1.6"/></svg>'.replace('%23','#'))+'")')
+el('u').innerHTML=icon('chevron-down')
+let n=0
+for(const item of document.querySelectorAll('header>span,.prompt,.split button,.row b,h2 button')){
+ item.innerHTML=icon(['refresh-cw','list-checks','sparkles','archive','plus','sliders-horizontal','columns-3','list','gantt-chart','search','list-filter','x'][n++])+item.innerHTML
+ if(item.matches('header>span'))item.style.cssText='align-items:center;gap:7px;padding:8px 12px;font-weight:500;display:inline-flex'
+}
+const apps=['Orca','Agy','Codex'],codes=['ORC','AGY','CDX'],saved=[null,null,null],tasks=[[],[],[]],dlg=el('dialog'),nameBox=el('input')
+let app,editing,values,timer
+/** 提供示例模型和各插件的权限选项 */
+function schema(){
+ const orca=app===0,agy=app===1
+ const models=agy?['Gemini 4 Neon','Gemini 4 Carbon']:orca&&values[0]==='Claude Code'?['Claude Sonnet','Claude Opus']:['GPT-6-Luna','GPT-5.6-Luna']
+ const rows=[['模型','blocks',['默认模型',...models]],['推理强度','activity',['跟随模型默认','低','中','高',...(values.includes('Gemini 4 Carbon')?[]:['超高'])]]]
+ if(orca)rows.unshift(['Agent','bot',['Codex','Claude Code']])
+ else rows.push(['权限','hand',agy?['逐项确认','自动改文件','自动执行','完全放行']:['请求批准','替我审批','完全访问']])
+ rows.push(['优先级','flag',['普通','低','高','紧急']])
+ return rows
+}
+/** 生成各插件的初始设置 */
+function initial(){return app===0?['Codex','默认模型','跟随模型默认','普通']:['默认模型','跟随模型默认',app===1?'逐项确认':'请求批准','普通']}
+/** 切换插件并更新示例任务和悬停摘要 */
+function board(index){
+ app=index
+ console.info('预览插件',apps[app])
+ el('#refresh').hidden=app!==0
+ el('#refresh').style.display=app===0?'inline-flex':'none'
+ for(const b of document.querySelectorAll('nav button'))b.classList.toggle('active',b.textContent===apps[app])
+ el('#tip').innerHTML='<b>新建任务默认设置</b><small>'+(saved[app]||initial()).join(' · ')+'</small>'
+ const lists=[[...tasks[app],'梳理项目技术架构','补充接口文档'],['优化任务列表加载速度'],['核对批量删除逻辑','验收移动端布局'],['整理版本更新记录']]
+ el('section').replaceChildren()
+ let id=lists.flat().length
+ for(const [j,list] of lists.entries()){
+ const col=document.createElement('article')
+ col.innerHTML='<b><em style="--c:'+['#ababaf','#4089e9','#eca33b','#3ab888'][j]+'"></em>'+['未开始','进行中','待处理','已完成'][j]+'<small>'+list.length+'</small><i></i>'+icon('plus')+'</b>'
+ for(const t of list){
+ const card=document.createElement('div')
+ card.innerHTML='<small>'+codes[app]+'-'+String(id--).padStart(3,'0')+'<i></i>'+icon('ellipsis')+'</small><b></b><small>'+icon('folder')+'MBM 智能体管理平台</small>'
+ card.querySelector('b').textContent=t
+ col.append(card)
+ }
+ el('section').append(col)
+ }
+}
+/** 更新联动选项和权限提示 */
+function fields(){
+ const box=el('#fields')
+ box.replaceChildren()
+ for(const [j,[label,mark,options]] of schema().entries()){
+ const row=document.createElement('label')
+ row.innerHTML=icon(mark)+label
+ const s=document.createElement('select')
+ for(const o of options)s.add(new Option(o,o))
+ if(!options.includes(values[j]))values[j]=options[0]
+ s.value=values[j]
+ /** 切换 Agent 时重新匹配模型和推理强度 */
+ s.onchange=()=>{values[j]=s.value;if(!app&&!j){values[1]='默认模型';values[2]='跟随模型默认'}fields();box.querySelectorAll('select')[j].focus()}
+ row.append(s);box.append(row)
+ }
+ const notes={'请求批准':'超出项目目录或需要联网时，Codex 会先请求批准。','替我审批':'Codex 自动审核操作，无法判断时会向你确认。','完全访问':'Codex 可直接修改项目外的文件并访问网络，无需批准。','逐项确认':'运行命令前先询问你，文件修改遵循 Agy 的权限设置。','自动改文件':'可直接修改项目内的文件，运行命令前先询问你。','自动执行':'可撤销的操作直接执行，有风险时先询问你。','完全放行':'所有操作都将直接执行，无需确认。'}
+ const danger=['完全访问','完全放行'].includes(values[2])
+ el('aside').className=danger?'warn':''
+ el('aside').innerHTML=icon(danger?'triangle-alert':'info')+(app?notes[values[2]]:'权限由所选 Agent 管理。切换工作区后，可用模型可能不同。')
+}
+/** 打开设置或预填新任务，隔离未保存的修改 */
+function show(defaults){
+ editing=defaults
+ values=[...(saved[app]||initial())]
+ el('#title').textContent=defaults?'新建任务默认设置':'新建任务'
+ el('p').textContent=defaults?'适用于 '+apps[app]+' 看板以后新建的任务，已有任务保持不变。':'已填入 '+apps[app]+' 的默认设置，修改仅对本次任务生效。'
+ nameBox.hidden=defaults;nameBox.required=!defaults;nameBox.value=''
+ el('#reset').innerHTML=icon('rotate-ccw')+(defaults?'恢复初始值':'使用默认值')
+ el('.black').textContent=defaults?'保存设置':'创建任务'
+ fields();dlg.showModal();document.activeElement.blur()
+ if(!defaults)nameBox.focus()
+}
+/** 切换原型预览 */
+for(const b of document.querySelectorAll('nav button'))b.onclick=()=>board(apps.indexOf(b.textContent))
+/** 打开默认设置 */
+el('#settings').onclick=()=>show(true)
+/** 查看新建任务预填结果 */
+el('#create').onclick=()=>show(false)
+/** 取消草稿 */
+for(const b of document.querySelectorAll('h2 button,.outline'))b.onclick=()=>dlg.close()
+/** 关闭弹窗后清理非键盘触发残留的按钮焦点 */
+dlg.onclose=()=>{if(document.activeElement===el('#settings')||document.activeElement===el('#create'))document.activeElement.blur()}
+/** 重置当前表单，保存前保持已存值 */
+el('#reset').onclick=()=>{values=editing?initial():[...(saved[app]||initial())];fields()}
+/** 在当前页面保存设置或添加模拟卡片 */
+el('form').onsubmit=e=>{
+ e.preventDefault()
+ if(editing)saved[app]=[...values]
+ else tasks[app].unshift(nameBox.value)
+ dlg.close();board(app)
+ el('output').textContent=editing?'默认设置已保存':'已创建示例任务'
+ clearTimeout(timer)
+ /** 隐藏保存反馈 */
+ timer=setTimeout(()=>el('output').textContent='',1800)
+}
+board(0)
+</script><!--ISC License
+
+Copyright (c) 2026 Lucide Icons and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+---
+
+The following Lucide icons are derived from the Feather project:
+
+airplay, alert-circle, alert-octagon, alert-triangle, aperture, arrow-down-circle, arrow-down-left, arrow-down-right, arrow-down, arrow-left-circle, arrow-left, arrow-right-circle, arrow-right, arrow-up-circle, arrow-up-left, arrow-up-right, arrow-up, at-sign, calendar, cast, check, chevron-down, chevron-left, chevron-right, chevron-up, chevrons-down, chevrons-left, chevrons-right, chevrons-up, circle, clipboard, clock, code, columns, command, compass, corner-down-left, corner-down-right, corner-left-down, corner-left-up, corner-right-down, corner-right-up, corner-up-left, corner-up-right, crosshair, database, divide-circle, divide-square, dollar-sign, download, external-link, feather, frown, hash, headphones, help-circle, info, italic, key, layout, life-buoy, link-2, link, loader, lock, log-in, log-out, maximize, meh, minimize, minimize-2, minus-circle, minus-square, minus, monitor, moon, more-horizontal, more-vertical, move, music, navigation-2, navigation, octagon, pause-circle, percent, plus-circle, plus-square, plus, power, radio, rss, search, server, share, shopping-bag, sidebar, smartphone, smile, square, table-2, tablet, target, terminal, trash-2, trash, triangle, tv, type, upload, x-circle, x-octagon, x-square, x, zoom-in, zoom-out
+
+The MIT License (MIT) (for the icons listed above)
+
+Copyright (c) 2013-present Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+--></html>
+

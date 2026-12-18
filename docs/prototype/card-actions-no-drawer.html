@@ -1,0 +1,875 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>去详情抽屉 · 卡片核心按钮全状态效果图</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    font-family: "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei UI", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
+    font-size: 13px;
+    line-height: 1.55;
+    font-feature-settings: "tnum" 1;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    background: var(--background, #f6f6f7);
+    color: var(--foreground, #18181b);
+  }
+  button, input { font: inherit; color: inherit; letter-spacing: inherit; }
+  button { border: 0; background: none; padding: 0; cursor: pointer; text-align: inherit; }
+  button:disabled { cursor: default; }
+  h1, h2, h3, h4, p, ul, ol { margin: 0; padding: 0; list-style: none; font-weight: inherit; font-size: inherit; }
+
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: transparent; border-radius: 99px; }
+  *:hover::-webkit-scrollbar-thumb { background: rgba(125, 151, 178, 0.32); }
+  *:hover::-webkit-scrollbar-thumb:hover { background: rgba(125, 151, 178, 0.48); }
+
+  /* 顶部评审切换条 */
+  .p-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    padding: 10px 14px;
+    background: var(--card, #ffffff);
+    border-bottom: 1px solid var(--border, rgba(15, 23, 42, 0.08));
+  }
+  .p-left, .p-right {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .p-seg {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 9px;
+    background: var(--secondary, #f2f3f5);
+    border: 1px solid var(--border, rgba(15, 23, 42, 0.07));
+  }
+  .p-tab {
+    height: 26px;
+    padding: 0 10px;
+    border-radius: 6.5px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--muted-foreground, #646a73);
+    transition: background 0.15s, color 0.15s, box-shadow 0.15s;
+    white-space: nowrap;
+  }
+  .p-tab:hover { color: var(--foreground, #18181b); }
+  .p-tab.on {
+    background: var(--card, #ffffff);
+    color: var(--foreground, #18181b);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08), 0 0 0 1px var(--border, rgba(15, 23, 42, 0.06));
+  }
+  .p-ctrl {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 30px;
+    padding: 0 10px;
+    border-radius: 8px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--foreground, #18181b);
+    background: var(--card, #ffffff);
+    border: 1px solid var(--border, rgba(15, 23, 42, 0.11));
+    transition: background 0.15s, color 0.15s;
+  }
+  .p-ctrl:hover { background: var(--accent, #f2f3f5); color: var(--accent-foreground, #18181b); }
+  .p-ctrl svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+  .p-hint {
+    padding: 8px 14px;
+    font-size: 12px;
+    color: var(--muted-foreground, #5f6672);
+    background: var(--muted, #f8f9fb);
+    border-bottom: 1px solid var(--border, rgba(15, 23, 42, 0.07));
+  }
+  .p-hint strong { color: var(--foreground, #18181b); font-weight: 600; }
+
+  /* 看板作用域配色 */
+  .ot {
+    --ot-canvas: #ffffff;
+    --ot-col: #f6f7f9;
+    --ot-surface: #ffffff;
+    --ot-sunken: #f3f4f6;
+    --ot-hover: rgba(15, 23, 42, 0.045);
+    --ot-press: rgba(15, 23, 42, 0.085);
+    --ot-ink: #18181b;
+    --ot-ink-2: #52525b;
+    --ot-ink-3: #71717a;
+    --ot-ink-4: #a1a1aa;
+    --ot-line: rgba(15, 23, 42, 0.075);
+    --ot-line-2: rgba(15, 23, 42, 0.13);
+    --ot-primary: #18181b;
+    --ot-primary-hover: #27272a;
+    --ot-on-primary: #ffffff;
+    --ot-run: #3355d1;
+    --ot-run-soft: #eef2fd;
+    --ot-run-line: #cdd8f8;
+    --ot-wait: #9a5b06;
+    --ot-wait-dot: #e0921b;
+    --ot-wait-soft: #fdf5e7;
+    --ot-wait-line: #f3dfb8;
+    --ot-done: #1d7a50;
+    --ot-done-dot: #35a06f;
+    --ot-done-soft: #ebf6f0;
+    --ot-done-line: rgba(49, 158, 107, 0.24);
+    --ot-danger: #c0392f;
+    --ot-danger-soft: #fcefed;
+    --ot-danger-line: rgba(192, 57, 47, 0.24);
+    --ot-idle-soft: rgba(15, 23, 42, 0.055);
+    --ot-sh-card: 0 0 0 1px rgba(15, 23, 42, 0.07), 0 1px 2px rgba(15, 23, 42, 0.04), 0 6px 14px -10px rgba(15, 23, 42, 0.12);
+    --ot-sh-card-h: 0 0 0 1px rgba(15, 23, 42, 0.12), 0 4px 12px -4px rgba(15, 23, 42, 0.12);
+    --ot-sh-pop: 0 0 0 1px rgba(15, 23, 42, 0.09), 0 14px 36px -10px rgba(15, 23, 42, 0.22);
+
+    position: relative;
+    background: var(--ot-canvas);
+    color: var(--ot-ink);
+    padding: 16px;
+    transition: background 0.2s, color 0.2s;
+  }
+  .ot.dark {
+    --ot-canvas: #141416;
+    --ot-col: #1b1c1f;
+    --ot-surface: #212226;
+    --ot-sunken: #18191c;
+    --ot-hover: rgba(255, 255, 255, 0.06);
+    --ot-press: rgba(255, 255, 255, 0.11);
+    --ot-ink: #f4f4f5;
+    --ot-ink-2: #b4b4bc;
+    --ot-ink-3: #8e8e98;
+    --ot-ink-4: #5c5c66;
+    --ot-line: rgba(255, 255, 255, 0.085);
+    --ot-line-2: rgba(255, 255, 255, 0.15);
+    --ot-primary: #f4f4f5;
+    --ot-primary-hover: #ffffff;
+    --ot-on-primary: #18181b;
+    --ot-run: #93acff;
+    --ot-run-soft: rgba(110, 141, 255, 0.14);
+    --ot-run-line: rgba(110, 141, 255, 0.28);
+    --ot-wait: #f0b961;
+    --ot-wait-dot: #e6a236;
+    --ot-wait-soft: rgba(230, 162, 54, 0.12);
+    --ot-wait-line: rgba(230, 162, 54, 0.26);
+    --ot-done: #74c79c;
+    --ot-done-dot: #4fb383;
+    --ot-done-soft: rgba(79, 179, 131, 0.13);
+    --ot-done-line: rgba(79, 179, 131, 0.26);
+    --ot-danger: #f08a80;
+    --ot-danger-soft: rgba(240, 138, 128, 0.13);
+    --ot-danger-line: rgba(240, 138, 128, 0.28);
+    --ot-idle-soft: rgba(255, 255, 255, 0.065);
+    --ot-sh-card: 0 0 0 1px rgba(255, 255, 255, 0.085), 0 2px 6px rgba(0, 0, 0, 0.3);
+    --ot-sh-card-h: 0 0 0 1px rgba(255, 255, 255, 0.16), 0 8px 20px -6px rgba(0, 0, 0, 0.55);
+    --ot-sh-pop: 0 0 0 1px rgba(255, 255, 255, 0.14), 0 18px 44px -10px rgba(0, 0, 0, 0.72);
+  }
+
+  .ot svg.i {
+    width: 14px; height: 14px; flex: none; display: block;
+    fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round;
+  }
+  .ot svg.i.xs { width: 12px; height: 12px; }
+  .ot .trunc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .ot .grow { flex: 1; min-width: 0; }
+  .ot .num { font-variant-numeric: tabular-nums; }
+  .ot .dim { color: var(--ot-ink-3); }
+
+  /* 4 列看板 */
+  .board {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(236px, 1fr));
+    gap: 12px;
+    overflow-x: auto;
+    padding-bottom: 6px;
+  }
+  .col {
+    border-radius: 13px;
+    background: var(--ot-col);
+    border: 1px solid var(--ot-line);
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+  }
+  .col-h {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 2px 4px;
+    font-weight: 600;
+    font-size: 13px;
+  }
+  .col-h .cnt {
+    min-width: 20px; height: 20px; padding: 0 6px; border-radius: 99px;
+    background: var(--ot-idle-soft); color: var(--ot-ink-3);
+    font-size: 11.5px; line-height: 20px; text-align: center; font-weight: 500;
+  }
+  .dot {
+    width: 14px; height: 14px; border-radius: 50%; flex: none; display: inline-grid; place-items: center;
+  }
+  .dot.todo { border: 1.8px dashed var(--ot-ink-4); }
+  .dot.running { border: 2px solid var(--ot-run-line); border-top-color: var(--ot-run); }
+  .dot.pending { background: var(--ot-wait-soft); color: var(--ot-wait-dot); border: 1.5px solid var(--ot-wait-dot); }
+  .dot.done { background: var(--ot-done-dot); color: #fff; }
+
+  /* 卡片 */
+  .card {
+    position: relative;
+    border-radius: 12px;
+    background: var(--ot-surface);
+    box-shadow: var(--ot-sh-card);
+    padding: 12px 12px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    transition: box-shadow 0.16s, transform 0.16s;
+  }
+  .card:hover { box-shadow: var(--ot-sh-card-h); }
+  .card-t {
+    display: flex; align-items: center; gap: 6px;
+    font-size: 12px; color: var(--ot-ink-3);
+  }
+  .prio { display: inline-flex; align-items: flex-end; gap: 1.5px; height: 10px; }
+  .prio i { width: 2.2px; border-radius: 1px; background: var(--ot-ink-4); opacity: 0.35; }
+  .prio i.on { opacity: 1; background: var(--ot-ink-2); }
+  .prio.high i.on { background: var(--ot-wait-dot); }
+  .prio.urgent i.on { background: var(--ot-danger); }
+
+  .card h3 {
+    font-size: 13.5px; line-height: 1.45; font-weight: 600; color: var(--ot-ink);
+  }
+  .where {
+    display: flex; align-items: center; gap: 6px;
+    font-size: 12px; color: var(--ot-ink-2);
+  }
+  .branch-tag {
+    display: inline-flex; align-items: center; gap: 3px;
+    font-size: 11px; color: var(--ot-ink-3);
+    background: var(--ot-idle-soft); padding: 0 6px; height: 18px; border-radius: 5px;
+  }
+
+  .live-box {
+    display: flex; align-items: center; gap: 7px;
+    padding: 6px 9px; border-radius: 8px;
+    background: var(--ot-run-soft); color: var(--ot-run);
+    font-size: 12px;
+  }
+  .pulse {
+    width: 6.5px; height: 6.5px; border-radius: 50%; background: var(--ot-run); flex: none;
+    box-shadow: 0 0 0 3px var(--ot-run-line);
+  }
+
+  .ask-box {
+    padding: 8px 10px; border-radius: 9px;
+    background: var(--ot-wait-soft);
+    border: 1px solid var(--ot-wait-line);
+    display: flex; flex-direction: column; gap: 3px;
+  }
+  .ask-box b { font-size: 12px; font-weight: 600; color: var(--ot-wait); }
+  .ask-box span {
+    font-size: 12px; color: var(--ot-ink-2); line-height: 1.48;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .ask-box.bad {
+    background: var(--ot-danger-soft);
+    border-color: var(--ot-danger-line);
+  }
+  .ask-box.bad b { color: var(--ot-danger); }
+
+  .ok-strip {
+    display: flex; align-items: center; gap: 6px;
+    padding: 6px 9px; border-radius: 8px;
+    background: var(--ot-done-soft); color: var(--ot-done);
+    font-size: 12px;
+  }
+
+  /* 元信息底行 */
+  .card-meta {
+    display: flex; align-items: center; gap: 6px;
+    padding-top: 7px; margin-top: 2px;
+    border-top: 1px solid var(--ot-line);
+    font-size: 12px; color: var(--ot-ink-2);
+  }
+  .agent-badge {
+    width: 18px; height: 18px; border-radius: 5px;
+    background: var(--ot-idle-soft);
+    display: inline-grid; place-items: center;
+    font-size: 10.5px; font-weight: 700; color: var(--ot-run); flex: none;
+  }
+  .spark { display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; }
+  .spark i { width: 2.5px; border-radius: 1px; background: var(--ot-run); opacity: 0.65; }
+
+  /* 新增：前置到卡片底部的核心操作栏（图 1 箭头位置） */
+  .card-acts {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding-top: 2px;
+  }
+  .cbtn {
+    flex: 1;
+    min-width: 0;
+    height: 29px;
+    padding: 0 9px;
+    border-radius: 8px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+    color: var(--ot-ink);
+    background: var(--ot-surface);
+    box-shadow: inset 0 0 0 1px var(--ot-line-2);
+    transition: background 0.14s, color 0.14s, box-shadow 0.14s, transform 0.12s;
+  }
+  .cbtn:hover { background: var(--ot-hover); }
+  .cbtn:active { transform: scale(0.985); }
+  .cbtn.primary {
+    background: var(--ot-primary);
+    color: var(--ot-on-primary);
+    box-shadow: none;
+  }
+  .cbtn.primary:hover { background: var(--ot-primary-hover); }
+  .cbtn.danger {
+    color: var(--ot-danger);
+    background: var(--ot-danger-soft);
+    box-shadow: inset 0 0 0 1px var(--ot-danger-line);
+  }
+  .cbtn.danger:hover { filter: brightness(0.96); }
+  .cbtn.subtle {
+    background: var(--ot-sunken);
+    color: var(--ot-ink-2);
+    box-shadow: inset 0 0 0 1px var(--ot-line);
+  }
+  .cbtn.subtle:hover { color: var(--ot-ink); background: var(--ot-hover); }
+  .cbtn.solo { flex: 1; }
+
+  .ib {
+    display: inline-grid; place-items: center;
+    width: 24px; height: 24px; border-radius: 6px;
+    color: var(--ot-ink-3);
+    transition: background 0.14s, color 0.14s;
+  }
+  .ib:hover { background: var(--ot-hover); color: var(--ot-ink); }
+
+  /* 模拟更多操作菜单（收纳次要操作，砍抽屉后零功能丢失） */
+  .pop-menu {
+    position: absolute;
+    top: 36px; right: 10px;
+    width: 168px;
+    padding: 5px;
+    border-radius: 10px;
+    background: var(--ot-surface);
+    box-shadow: var(--ot-sh-pop);
+    z-index: 20;
+    display: flex; flex-direction: column; gap: 1px;
+  }
+  .pop-menu button {
+    height: 30px; padding: 0 9px; border-radius: 7px;
+    display: flex; align-items: center; gap: 8px;
+    font-size: 12.5px; color: var(--ot-ink);
+  }
+  .pop-menu button:hover { background: var(--ot-hover); }
+  .pop-menu button.bad { color: var(--ot-danger); }
+  .pop-menu .sep { height: 1px; background: var(--ot-line); margin: 4px 4px; }
+
+  /* 视图 2：待处理 6 种子状态大全 */
+  .sub-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(230px, 1fr));
+    gap: 14px;
+  }
+  @media (max-width: 820px) { .sub-grid { grid-template-columns: repeat(2, minmax(220px, 1fr)); } }
+  @media (max-width: 560px) { .sub-grid { grid-template-columns: 1fr; } }
+  .sub-wrap {
+    display: flex; flex-direction: column; gap: 7px;
+  }
+  .sub-tag {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 12px; font-weight: 600; color: var(--ot-ink-2);
+    padding: 0 2px;
+  }
+  .sub-tag span { font-weight: 400; color: var(--ot-ink-3); font-size: 11.5px; }
+
+  /* 视图 3：全状态决策对照表 */
+  .matrix-wrap {
+    border-radius: 12px;
+    border: 1px solid var(--ot-line-2);
+    overflow-x: auto;
+    background: var(--ot-surface);
+  }
+  table.matrix {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+  }
+  table.matrix th {
+    text-align: left;
+    padding: 10px 12px;
+    background: var(--ot-col);
+    border-bottom: 1px solid var(--ot-line-2);
+    font-weight: 600;
+    color: var(--ot-ink-2);
+    white-space: nowrap;
+  }
+  table.matrix td {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--ot-line);
+    vertical-align: top;
+    color: var(--ot-ink);
+  }
+  table.matrix tr:last-child td { border-bottom: 0; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 5px;
+    height: 22px; padding: 0 8px; border-radius: 99px;
+    font-size: 11.5px; font-weight: 600; white-space: nowrap;
+  }
+  .chip.todo { background: var(--ot-idle-soft); color: var(--ot-ink-2); }
+  .chip.running { background: var(--ot-run-soft); color: var(--ot-run); }
+  .chip.pending { background: var(--ot-wait-soft); color: var(--ot-wait); }
+  .chip.done { background: var(--ot-done-soft); color: var(--ot-done); }
+  .mini-pill {
+    display: inline-flex; align-items: center; gap: 4px;
+    height: 22px; padding: 0 8px; border-radius: 6px;
+    font-size: 11.5px; font-weight: 500; margin-right: 4px; margin-bottom: 3px;
+    background: var(--ot-sunken); border: 1px solid var(--ot-line-2);
+  }
+  .mini-pill.p { background: var(--ot-primary); color: var(--ot-on-primary); border-color: transparent; }
+  .mini-pill.d { background: var(--ot-danger-soft); color: var(--ot-danger); border-color: var(--ot-danger-line); }
+
+  /* 轻提示 */
+  .toast {
+    position: fixed;
+    left: 50%; bottom: 16px;
+    transform: translateX(-50%) translateY(10px);
+    padding: 7px 14px; border-radius: 99px;
+    background: var(--ot-primary); color: var(--ot-on-primary);
+    font-size: 12px; font-weight: 500;
+    opacity: 0; pointer-events: none;
+    transition: opacity 0.16s, transform 0.16s;
+    z-index: 40;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.24);
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+</style>
+</head>
+<body>
+  <div class="p-bar">
+    <div class="p-left">
+      <div class="p-seg" role="tablist" aria-label="效果图视角">
+        <button type="button" class="p-tab on" data-view="board">1. 四列看板实景（可点交互）</button>
+        <button type="button" class="p-tab" data-view="pending">2. 待处理 6 种场景大全</button>
+        <button type="button" class="p-tab" data-view="matrix">3. 全状态按钮决策对照表</button>
+      </div>
+    </div>
+    <div class="p-right">
+      <button type="button" class="p-ctrl" id="resetBtn">
+        <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+        <span>重置演示状态</span>
+      </button>
+      <button type="button" class="p-ctrl" id="themeBtn">
+        <svg viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+        <span>暗色预览</span>
+      </button>
+    </div>
+  </div>
+
+  <div class="p-hint" id="hintBar">
+    <strong>减层方案：</strong>砍掉右侧详情抽屉（图 2），每个任务卡片底部直接展示 <strong>1~2 个核心操作按钮</strong>（左次右主）；编辑任务、退回修改、复制、优先级、删除收纳进卡片右上角「<strong>···</strong>」菜单。所有按钮都可直接点击试体验！
+  </div>
+
+  <div class="ot" id="otRoot">
+    <!-- 视图 1：完整 4 列看板 -->
+    <div id="viewBoard"></div>
+
+    <!-- 视图 2：待处理 6 种子状态 -->
+    <div id="viewPending" style="display:none;"></div>
+
+    <!-- 视图 3：全状态按钮决策表 -->
+    <div id="viewMatrix" style="display:none;">
+      <div class="matrix-wrap">
+        <table class="matrix">
+          <thead>
+            <tr>
+              <th style="width:72px;text-align:center;">序号</th>
+              <th>任务状态 / 细分场景</th>
+              <th>卡片底部核心按钮（左次右主）</th>
+              <th>收纳到右上角「···」菜单</th>
+              <th>设计理由</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td style="text-align:center;" class="num">1</td>
+              <td><span class="chip todo">未开始</span></td>
+              <td><span class="mini-pill p">▶ 执行任务</span></td>
+              <td>编辑任务（看描述/验收标准）、复制任务、设置优先级、删除</td>
+              <td>待启动阶段唯一核心诉求就是一键启动执行，保持最简洁。</td>
+            </tr>
+            <tr>
+              <td style="text-align:center;" class="num">2</td>
+              <td><span class="chip running">进行中</span></td>
+              <td><span class="mini-pill d">■ 停止</span><span class="mini-pill p">打开会话 ↗</span></td>
+              <td>编辑任务、复制任务、设置优先级、删除</td>
+              <td>实时查看独立会话窗口为主操作，发现跑偏可直接在卡片一键停止。</td>
+            </tr>
+            <tr>
+              <td style="text-align:center;" class="num">3</td>
+              <td><span class="chip pending">待处理 · 等你确认</span></td>
+              <td><span class="mini-pill">打开会话 ↗</span><span class="mini-pill p">✓ 确认方案</span></td>
+              <td>退回修改、编辑任务、标记完成、复制、删除</td>
+              <td>按您的明确要求，保留「打开会话」与「确认方案」两个核心按钮，一步确认放行。</td>
+            </tr>
+            <tr>
+              <td style="text-align:center;" class="num">4</td>
+              <td><span class="chip pending">待处理 · 等待验收</span></td>
+              <td><span class="mini-pill">打开会话 ↗</span><span class="mini-pill p">✓ 验收通过</span></td>
+              <td>退回修改、编辑任务、复制、删除</td>
+              <td>Agent 报告完成后，用户要么直接点「验收通过」闭环，要么「打开会话」复核细节。</td>
+            </tr>
+            <tr>
+              <td style="text-align:center;" class="num">5</td>
+              <td><span class="chip pending">待处理 · 已暂停</span></td>
+              <td><span class="mini-pill">打开会话 ↗</span><span class="mini-pill p">▶ 继续执行</span></td>
+              <td>标记完成、重新执行、编辑任务、删除</td>
+              <td>中途暂停时最常见动作是继续跑或进会话看上下文。</td>
+            </tr>
+            <tr>
+              <td style="text-align:center;" class="num">6</td>
+              <td><span class="chip pending">待处理 · 等待授权</span></td>
+              <td><span class="mini-pill d">■ 停止</span><span class="mini-pill p">去处理授权 ↗</span></td>
+              <td>编辑任务、复制、删除</td>
+              <td>必须到原生会话授权审批，否则可一键停止。</td>
+            </tr>
+            <tr>
+              <td style="text-align:center;" class="num">7</td>
+              <td><span class="chip pending">待处理 · 已停止 / 失败</span></td>
+              <td>有会话：<span class="mini-pill">打开会话 ↗</span><span class="mini-pill p">▶ 继续会话</span><br/>无会话：<span class="mini-pill">✓ 标记完成</span><span class="mini-pill p">↻ 重新执行</span></td>
+              <td>重新执行、标记完成、编辑任务、删除</td>
+              <td>有原会话优先支持接着聊，会话丢失则直接重跑或手动标记完成。</td>
+            </tr>
+            <tr>
+              <td style="text-align:center;" class="num">8</td>
+              <td><span class="chip done">已完成</span></td>
+              <td><span class="mini-pill">打开会话 ↗</span><span class="mini-pill p">移入归档</span></td>
+              <td>重新打开、编辑任务、复制、删除</td>
+              <td>方便随时回看会话或一键归档清空看板。</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  const I = {
+    play: '<polygon points="6 3 20 12 6 21 6 3"/>',
+    square: '<rect width="14" height="14" x="5" y="5" rx="2"/>',
+    chat: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+    out: '<path d="M7 17 17 7"/><path d="M7 7h10v10"/>',
+    check: '<path d="M20 6 9 17l-5-5"/>',
+    archive: '<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>',
+    rotate: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
+    more: '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
+    pencil: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+    reply: '<polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/>',
+    copy: '<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+    trash: '<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+    branch: '<line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>'
+  };
+  const ic = (k, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24">${I[k]}</svg>`;
+
+  const INITIAL = () => ([
+    { id: 't1', code: 'ORC-006', title: '补充告警通知钉钉回调重试机制', project: 'MBM 监控智能体', branch: 'main', agent: 'Codex', mark: 'C', prio: 'high', status: 'todo', time: '10 分钟前' },
+    { id: 't2', code: 'ORC-005', title: '优化排程看板甘特图拖拽性能', project: '徐工计划智能体', branch: 'orc-005', agent: 'Antigravity', mark: 'A', prio: 'normal', status: 'running', now: '正在运行前端构建与回归测试', elapsed: '12:34', spark: [3, 6, 4, 8, 5, 9], time: '进行中' },
+    { id: 't3', code: 'ORC-003', title: '监控智能体功能实现', project: 'MBM 监控智能体', branch: 'orc-003', agent: 'Antigravity', mark: 'A', prio: 'normal', status: 'pending', reason: 'question', hasSession: true, askTitle: '等你确认', ask: '收到，请问您发 1232 是指需要排查某个端口/问题，还是有其他要处理的操作？', time: '59 分钟前' },
+    { id: 't4', code: 'ORC-004', title: '统一双皮肤禁用态样式与表格序号列', project: '运维智能体', branch: 'orc-004', agent: 'Claude', mark: 'Cl', prio: 'high', status: 'pending', reason: 'review', hasSession: true, askTitle: '等待验收', ask: '已完成全部 4 个页面双皮肤改造与浏览器实测截图验证，可验收通过。', time: '18 分钟前' },
+    { id: 't5', code: 'ORC-002', title: '修复远程节点补丁包上传校验失败', project: 'MBM 监控智能体', branch: 'orc-002', agent: 'Antigravity', mark: 'A', prio: 'normal', status: 'done', hasSession: true, doneText: '已验证补丁升级与回滚流程正常', time: '2 小时前' }
+  ]);
+
+  const PENDING_SAMPLES = [
+    { label: '1. 等你确认（question）', note: '您指定的双核心按钮', task: { id: 'p1', code: 'ORC-003', title: '监控智能体功能实现', project: 'MBM 监控智能体', branch: 'orc-003', agent: 'Antigravity', mark: 'A', prio: 'normal', status: 'pending', reason: 'question', hasSession: true, askTitle: '等你确认', ask: '两种表结构迁移方案都可以，是否保留历史旧字段做双写兼容？', time: '59 分钟前' } },
+    { label: '2. 等待验收（review）', note: '一步完成任务闭环', task: { id: 'p2', code: 'ORC-004', title: '统一双皮肤禁用态样式', project: '运维智能体', branch: 'orc-004', agent: 'Claude', mark: 'Cl', prio: 'high', status: 'pending', reason: 'review', hasSession: true, askTitle: '等待验收', ask: '已修改全部弹窗按钮与表格序号列，自动化测试 42/42 通过。', time: '18 分钟前' } },
+    { label: '3. 已暂停（paused）', note: '继续跑或看上下文', task: { id: 'p3', code: 'ORC-007', title: '拆分设备告警聚合服务', project: 'MBM 监控智能体', branch: 'orc-007', agent: 'Codex', mark: 'C', prio: 'normal', status: 'pending', reason: 'paused', hasSession: true, askTitle: '已暂停', ask: '已完成接口定义与数据迁移脚本，等待指示继续实现前端页面。', time: '32 分钟前' } },
+    { label: '4. 等待授权（permission）', note: '必须去原生会话审批', task: { id: 'p4', code: 'ORC-008', title: '发布补丁包到 153 测试机', project: '徐工计划智能体', branch: 'dev', agent: 'Claude', mark: 'Cl', prio: 'urgent', status: 'pending', reason: 'permission', hasSession: true, askTitle: '需要授权', ask: 'Agent 请求执行远程 SSH 升级命令，请在原生会话窗口确认。', time: '3 分钟前' } },
+    { label: '5. 已停止 / 失败（有会话）', note: '可直接接着原会话修', task: { id: 'p5', code: 'ORC-009', title: '修复 Redis 断线重连死锁', project: '基础平台', branch: 'fix-redis', agent: 'Antigravity', mark: 'A', prio: 'high', status: 'pending', reason: 'failed', hasSession: true, askTitle: '执行失败', ask: '集成测试超时退出，会话现场仍保留，可查看日志后继续会话。', time: '12 分钟前' } },
+    { label: '6. 已停止 / 失败（无会话）', note: '无历史会话时重跑', task: { id: 'p6', code: 'ORC-010', title: '导出月度巡检报表 PDF', project: '运维智能体', branch: 'main', agent: 'Codex', mark: 'C', prio: 'normal', status: 'pending', reason: 'stopped', hasSession: false, askTitle: '执行已中断', ask: '原终端会话已关闭，请重新执行或手动标记完成。', time: '1 天前' } }
+  ];
+
+  let tasks = INITIAL();
+  let openMenuId = null;
+  let toastTimer = 0;
+
+  const toastEl = document.getElementById('toast');
+  function showToast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2500);
+  }
+
+  function prioBars(p) {
+    const n = p === 'urgent' ? 3 : p === 'high' ? 3 : p === 'normal' ? 2 : 1;
+    return `<span class="prio ${p}"><i style="height:4px" class="${n >= 1 ? 'on' : ''}"></i><i style="height:7px" class="${n >= 2 ? 'on' : ''}"></i><i style="height:10px" class="${n >= 3 ? 'on' : ''}"></i></span>`;
+  }
+
+  function renderActions(t) {
+    if (t.status === 'todo') {
+      return `<button type="button" class="cbtn primary solo" data-act="run" data-id="${t.id}">${ic('play', 'xs')}执行任务</button>`;
+    }
+    if (t.status === 'running') {
+      return `
+        <button type="button" class="cbtn danger" data-act="stop" data-id="${t.id}">${ic('square', 'xs')}停止</button>
+        <button type="button" class="cbtn primary" data-act="session" data-id="${t.id}">${ic('chat', 'xs')}打开会话${ic('out', 'xs')}</button>
+      `;
+    }
+    if (t.status === 'done') {
+      return `
+        ${t.hasSession ? `<button type="button" class="cbtn" data-act="session" data-id="${t.id}">${ic('chat', 'xs')}打开会话${ic('out', 'xs')}</button>` : ''}
+        <button type="button" class="cbtn primary" data-act="archive" data-id="${t.id}">${ic('archive', 'xs')}移入归档</button>
+      `;
+    }
+    // pending 各子场景
+    if (t.reason === 'question') {
+      return `
+        <button type="button" class="cbtn" data-act="session" data-id="${t.id}">${ic('chat', 'xs')}打开会话${ic('out', 'xs')}</button>
+        <button type="button" class="cbtn primary" data-act="confirm" data-id="${t.id}">${ic('check', 'xs')}确认方案</button>
+      `;
+    }
+    if (t.reason === 'review') {
+      return `
+        <button type="button" class="cbtn" data-act="session" data-id="${t.id}">${ic('chat', 'xs')}打开会话${ic('out', 'xs')}</button>
+        <button type="button" class="cbtn primary" data-act="accept" data-id="${t.id}">${ic('check', 'xs')}验收通过</button>
+      `;
+    }
+    if (t.reason === 'paused') {
+      return `
+        <button type="button" class="cbtn" data-act="session" data-id="${t.id}">${ic('chat', 'xs')}打开会话${ic('out', 'xs')}</button>
+        <button type="button" class="cbtn primary" data-act="resume" data-id="${t.id}">${ic('play', 'xs')}继续执行</button>
+      `;
+    }
+    if (t.reason === 'permission') {
+      return `
+        <button type="button" class="cbtn danger" data-act="stop" data-id="${t.id}">${ic('square', 'xs')}停止</button>
+        <button type="button" class="cbtn primary" data-act="session" data-id="${t.id}">去处理授权${ic('out', 'xs')}</button>
+      `;
+    }
+    if (t.hasSession) {
+      return `
+        <button type="button" class="cbtn" data-act="session" data-id="${t.id}">${ic('chat', 'xs')}打开会话${ic('out', 'xs')}</button>
+        <button type="button" class="cbtn primary" data-act="resume" data-id="${t.id}">${ic('play', 'xs')}继续会话</button>
+      `;
+    }
+    return `
+      <button type="button" class="cbtn" data-act="accept" data-id="${t.id}">${ic('check', 'xs')}标记完成</button>
+      <button type="button" class="cbtn primary" data-act="run" data-id="${t.id}">${ic('rotate', 'xs')}重新执行</button>
+    `;
+  }
+
+  function renderCard(t, interactive = true) {
+    const showMenu = interactive && openMenuId === t.id;
+    const isPendingRejectable = t.status === 'pending' && (t.reason === 'question' || t.reason === 'review');
+    return `
+      <article class="card">
+        <div class="card-t">
+          ${prioBars(t.prio)}
+          <span class="num">${t.code}</span>
+          <span class="grow"></span>
+          <button type="button" class="ib" title="更多操作（编辑 / 退回修改 / 删除）" data-menu="${t.id}">${ic('more')}</button>
+        </div>
+        <h3>${t.title}</h3>
+        <div class="where">
+          <span class="trunc">${t.project}</span>
+          <span class="branch-tag">${ic('branch', 'xs')}${t.branch}</span>
+        </div>
+        ${t.status === 'running' ? `<div class="live-box"><span class="pulse"></span><span class="trunc">${t.now}</span></div>` : ''}
+        ${t.status === 'pending' ? `<div class="ask-box ${t.reason === 'failed' ? 'bad' : ''}"><b>${t.askTitle}</b><span>${t.ask}</span></div>` : ''}
+        ${t.status === 'done' ? `<div class="ok-strip">${ic('check', 'xs')}<span class="trunc">${t.doneText}</span></div>` : ''}
+        <div class="card-meta">
+          <span class="agent-badge">${t.mark}</span>
+          <span class="trunc">${t.agent}</span>
+          <span class="grow"></span>
+          ${t.status === 'running' && t.spark ? `<span class="spark">${t.spark.map((v) => `<i style="height:${v + 3}px"></i>`).join('')}</span><span class="num" style="color:var(--ot-run);font-weight:500;">${t.elapsed}</span>` : `<span class="dim num">${t.time}</span>`}
+        </div>
+        <div class="card-acts">${renderActions(t)}</div>
+        ${showMenu ? `
+          <div class="pop-menu" role="menu">
+            <button type="button" data-mact="edit" data-id="${t.id}">${ic('pencil', 'xs')}编辑任务与说明</button>
+            ${isPendingRejectable ? `<button type="button" data-mact="reject" data-id="${t.id}">${ic('reply', 'xs')}退回修改</button>` : ''}
+            ${t.status === 'pending' && t.reason !== 'review' ? `<button type="button" data-mact="accept" data-id="${t.id}">${ic('check', 'xs')}标记完成</button>` : ''}
+            ${t.status === 'done' ? `<button type="button" data-mact="reopen" data-id="${t.id}">${ic('rotate', 'xs')}重新打开</button>` : ''}
+            <button type="button" data-mact="copy" data-id="${t.id}">${ic('copy', 'xs')}复制任务</button>
+            <div class="sep"></div>
+            <button type="button" class="bad" data-mact="delete" data-id="${t.id}">${ic('trash', 'xs')}删除任务</button>
+          </div>
+        ` : ''}
+      </article>
+    `;
+  }
+
+  function renderBoard() {
+    const cols = [
+      ['todo', '未开始'],
+      ['running', '进行中'],
+      ['pending', '待处理'],
+      ['done', '已完成']
+    ];
+    document.getElementById('viewBoard').innerHTML = `
+      <div class="board">
+        ${cols.map(([st, name]) => {
+          const list = tasks.filter((t) => t.status === st);
+          return `
+            <section class="col">
+              <header class="col-h">
+                <span class="dot ${st}">${st === 'done' ? ic('check', 'xs') : ''}</span>
+                <h2>${name}</h2>
+                <span class="cnt num">${list.length}</span>
+              </header>
+              ${list.map((t) => renderCard(t, true)).join('')}
+              ${!list.length ? '<div style="padding:18px 8px;text-align:center;color:var(--ot-ink-3);font-size:12px;border:1px dashed var(--ot-line-2);border-radius:10px;">暂无任务</div>' : ''}
+            </section>
+          `;
+        }).join('')}
+      </div>
+    `;
+  }
+
+  function renderPending() {
+    document.getElementById('viewPending').innerHTML = `
+      <div class="sub-grid">
+        ${PENDING_SAMPLES.map((s) => `
+          <div class="sub-wrap">
+            <div class="sub-tag">${s.label}<span>${s.note}</span></div>
+            ${renderCard(s.task, false)}
+          </div>
+        `).join('')}
+      </div>
+    `;
+  }
+
+  function handleAction(act, id) {
+    openMenuId = null;
+    const t = tasks.find((o) => o.id === id) || PENDING_SAMPLES.find((s) => s.task.id === id)?.task;
+    if (!t) return;
+    if (act === 'session') {
+      showToast(`已直接打开 ${t.code} 的独立会话窗口（跳过详情抽屉）`);
+      renderBoard();
+      return;
+    }
+    if (!tasks.includes(t)) {
+      showToast(`触发「${act}」操作：${t.code}（可在“四列看板实景”体验完整流转）`);
+      return;
+    }
+    if (act === 'run' || act === 'confirm' || act === 'resume') {
+      t.status = 'running';
+      t.now = act === 'confirm' ? '已确认方案，正在继续执行' : '正在启动并处理任务';
+      t.elapsed = '00:01';
+      t.spark = [2, 4, 3, 6, 5, 7];
+      t.hasSession = true;
+      showToast(`${t.code} 已直接进入「进行中」`);
+    } else if (act === 'stop') {
+      t.status = 'pending';
+      t.reason = 'stopped';
+      t.askTitle = '执行已停止';
+      t.ask = '已停止当前执行，原会话保留，可随时打开会话或继续会话。';
+      t.time = '刚刚';
+      showToast(`${t.code} 已停止并移至「待处理」`);
+    } else if (act === 'accept') {
+      t.status = 'done';
+      t.doneText = '验收通过，已完成';
+      t.time = '刚刚';
+      showToast(`${t.code} 已验收通过并移入「已完成」`);
+    } else if (act === 'archive') {
+      tasks = tasks.filter((o) => o.id !== id);
+      showToast(`${t.code} 已一键移入归档`);
+    } else if (act === 'reopen') {
+      t.status = 'todo';
+      t.time = '刚刚';
+      showToast(`${t.code} 已移回「未开始」`);
+    } else if (act === 'edit') {
+      showToast(`已从「···」菜单打开 ${t.code} 编辑弹窗`);
+    } else if (act === 'reject') {
+      showToast(`已从「···」菜单打开 ${t.code}「退回修改」弹窗`);
+    } else if (act === 'copy') {
+      showToast(`已复制 ${t.code} 到新建任务表单`);
+    } else if (act === 'delete') {
+      tasks = tasks.filter((o) => o.id !== id);
+      showToast(`已删除 ${t.code}`);
+    }
+    renderBoard();
+  }
+
+  document.getElementById('otRoot').addEventListener('click', (e) => {
+    const mBtn = e.target.closest('[data-menu]');
+    if (mBtn) {
+      const id = mBtn.getAttribute('data-menu');
+      openMenuId = openMenuId === id ? null : id;
+      renderBoard();
+      return;
+    }
+    const actBtn = e.target.closest('[data-act], [data-mact]');
+    if (actBtn) {
+      const act = actBtn.getAttribute('data-act') || actBtn.getAttribute('data-mact');
+      handleAction(act, actBtn.getAttribute('data-id'));
+      return;
+    }
+    if (openMenuId && !e.target.closest('.pop-menu')) {
+      openMenuId = null;
+      renderBoard();
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && openMenuId) {
+      openMenuId = null;
+      renderBoard();
+    }
+  });
+
+  document.querySelectorAll('[data-view]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const v = btn.getAttribute('data-view');
+      document.querySelectorAll('[data-view]').forEach((b) => b.classList.toggle('on', b === btn));
+      document.getElementById('viewBoard').style.display = v === 'board' ? '' : 'none';
+      document.getElementById('viewPending').style.display = v === 'pending' ? '' : 'none';
+      document.getElementById('viewMatrix').style.display = v === 'matrix' ? '' : 'none';
+      document.getElementById('resetBtn').style.display = v === 'board' ? '' : 'none';
+    });
+  });
+
+  document.getElementById('resetBtn').addEventListener('click', () => {
+    tasks = INITIAL();
+    openMenuId = null;
+    renderBoard();
+    showToast('已重置演示看板数据');
+  });
+
+  const themeBtn = document.getElementById('themeBtn');
+  themeBtn.addEventListener('click', () => {
+    const dark = document.getElementById('otRoot').classList.toggle('dark');
+    themeBtn.querySelector('span').textContent = dark ? '亮色预览' : '暗色预览';
+  });
+
+  renderBoard();
+  renderPending();
+})();
+</script>
+</body>
+</html>

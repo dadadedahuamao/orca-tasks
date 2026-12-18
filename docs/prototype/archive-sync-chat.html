@@ -1,0 +1,1188 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>任务归档 · 同步归档会话原型效果图</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    font-family: "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
+    font-size: 13px;
+    line-height: 1.55;
+    font-feature-settings: "tnum" 1;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    background: var(--background, #f6f7f9);
+    color: var(--foreground, #18181b);
+  }
+  button, input {
+    font-family: inherit;
+    font-size: inherit;
+    color: inherit;
+    letter-spacing: inherit;
+  }
+  button {
+    border: 0;
+    background: none;
+    padding: 0;
+    cursor: pointer;
+    text-align: inherit;
+  }
+  button:disabled {
+    cursor: default;
+  }
+
+  /* 静默细滚动条 */
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: transparent; border-radius: 99px; }
+  *:hover::-webkit-scrollbar-thumb { background: rgba(125, 151, 178, 0.32); }
+  *:hover::-webkit-scrollbar-thumb:hover { background: rgba(125, 151, 178, 0.48); }
+
+  /* 顶部交互预览控制条 */
+  .proto-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    padding: 10px 14px;
+    background: var(--card, #ffffff);
+    border-bottom: 1px solid var(--border, rgba(15, 23, 42, 0.08));
+  }
+  .proto-tabs {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .proto-tab {
+    height: 28px;
+    padding: 0 11px;
+    border-radius: 7px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--muted-foreground, #52525b);
+    transition: background 0.15s, color 0.15s;
+  }
+  .proto-tab:hover {
+    background: var(--accent, rgba(15, 23, 42, 0.05));
+    color: var(--accent-foreground, #18181b);
+  }
+  .proto-tab.active {
+    background: #18181b;
+    color: #ffffff;
+  }
+  .proto-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .proto-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 26px;
+    padding: 0 10px;
+    border-radius: 99px;
+    font-size: 12px;
+    background: var(--secondary, #f4f4f5);
+    color: var(--muted-foreground, #52525b);
+    border: 1px solid var(--border, rgba(15, 23, 42, 0.08));
+  }
+  .proto-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #16a34a;
+  }
+  .proto-dot.off {
+    background: #a1a1aa;
+  }
+  .proto-theme-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 7px;
+    font-size: 12px;
+    font-weight: 500;
+    background: var(--secondary, #f4f4f5);
+    color: var(--foreground, #18181b);
+    border: 1px solid var(--border, rgba(15, 23, 42, 0.1));
+    transition: background 0.15s;
+  }
+  .proto-theme-btn:hover {
+    background: var(--accent, #e4e4e7);
+    color: var(--accent-foreground, #18181b);
+  }
+
+  /* 模拟 Orca Tasks 界面作用域（完整复刻 tasks.css 视觉系统） */
+  .ot-stage {
+    --ot-canvas: #ffffff;
+    --ot-col-bg: #f8f9fb;
+    --ot-surface: #ffffff;
+    --ot-raised: #ffffff;
+    --ot-sunken: #f3f4f6;
+    --ot-hover: rgba(15, 23, 42, 0.045);
+    --ot-press: rgba(15, 23, 42, 0.08);
+    --ot-ink: #18181b;
+    --ot-ink-2: #52525b;
+    --ot-ink-3: #71717a;
+    --ot-ink-4: #a1a1aa;
+    --ot-line: rgba(15, 23, 42, 0.075);
+    --ot-line-2: rgba(15, 23, 42, 0.13);
+    --ot-primary: #18181b;
+    --ot-primary-hover: #27272a;
+    --ot-on-primary: #ffffff;
+    --ot-wait: #9a5b06;
+    --ot-wait-dot: #e0921b;
+    --ot-wait-soft: #fdf5e7;
+    --ot-wait-line: #f3dfb8;
+    --ot-run: #3355d1;
+    --ot-idle-soft: rgba(15, 23, 42, 0.05);
+    --ot-scrim: rgba(244, 245, 247, 0.72);
+    --ot-sh-1: 0 0 0 1px rgba(15, 23, 42, 0.065), 0 1px 2px rgba(15, 23, 42, 0.045), 0 6px 16px -10px rgba(15, 23, 42, 0.1);
+    --ot-sh-modal: 0 0 0 1px var(--ot-line), 0 12px 28px rgba(15, 23, 42, 0.08), 0 36px 80px -24px rgba(15, 23, 42, 0.28);
+    --ot-sw-off: #d4d4d8;
+    --ot-sw-on: #18181b;
+    --ot-sw-knob: #ffffff;
+
+    position: relative;
+    height: 556px;
+    background: var(--ot-canvas);
+    color: var(--ot-ink);
+    overflow: hidden;
+    user-select: none;
+  }
+  .ot-stage.dark {
+    --ot-canvas: #141415;
+    --ot-col-bg: rgba(255, 255, 255, 0.025);
+    --ot-surface: #1e1e20;
+    --ot-raised: #232326;
+    --ot-sunken: rgba(255, 255, 255, 0.055);
+    --ot-hover: rgba(255, 255, 255, 0.06);
+    --ot-press: rgba(255, 255, 255, 0.1);
+    --ot-ink: #f4f4f5;
+    --ot-ink-2: #b4b4bc;
+    --ot-ink-3: #8e8e98;
+    --ot-ink-4: #5c5c66;
+    --ot-line: rgba(255, 255, 255, 0.085);
+    --ot-line-2: rgba(255, 255, 255, 0.15);
+    --ot-primary: #f4f4f5;
+    --ot-primary-hover: #ffffff;
+    --ot-on-primary: #18181b;
+    --ot-wait: #f0b961;
+    --ot-wait-dot: #e6a236;
+    --ot-wait-soft: rgba(230, 162, 54, 0.11);
+    --ot-wait-line: rgba(230, 162, 54, 0.24);
+    --ot-run: #93acff;
+    --ot-idle-soft: rgba(255, 255, 255, 0.065);
+    --ot-scrim: rgba(10, 10, 12, 0.62);
+    --ot-sh-1: 0 0 0 1px var(--ot-line), 0 1px 2px rgba(0, 0, 0, 0.25);
+    --ot-sh-modal: 0 0 0 1px var(--ot-line-2), 0 36px 80px -20px rgba(0, 0, 0, 0.78);
+    --ot-sw-off: #3f3f46;
+    --ot-sw-on: #f4f4f5;
+    --ot-sw-knob: #18181b;
+  }
+
+  .ot-stage svg.i {
+    width: 15px;
+    height: 15px;
+    flex: none;
+    display: block;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.75;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  /* 看板背景（还原上传截图的上下文） */
+  .bg-board {
+    position: absolute;
+    inset: 0;
+    padding: 18px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .bg-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .bg-title {
+    font-size: 18px;
+    font-weight: 600;
+    color: var(--ot-ink);
+  }
+  .bg-filter-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding-top: 10px;
+  }
+  .bg-filter-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    color: var(--ot-ink-2);
+    padding: 5px 8px;
+    border-radius: 8px;
+  }
+  .bg-cols {
+    display: flex;
+    gap: 12px;
+    flex: 1;
+    min-height: 0;
+  }
+  .bg-col {
+    width: 248px;
+    flex: none;
+    background: var(--ot-col-bg);
+    border: 1px solid var(--ot-line);
+    border-radius: 14px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .bg-col-h {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 2px 4px;
+    font-size: 13.5px;
+    font-weight: 600;
+  }
+  .bg-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 6px;
+    border-radius: 99px;
+    font-size: 11.5px;
+    font-weight: 500;
+    background: var(--ot-idle-soft);
+    color: var(--ot-ink-3);
+  }
+  .bg-card {
+    background: var(--ot-surface);
+    border-radius: 12px;
+    padding: 13px 14px;
+    box-shadow: var(--ot-sh-1);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .bg-card-code {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--ot-ink-3);
+  }
+  .prio-bars {
+    display: inline-flex;
+    align-items: flex-end;
+    gap: 2px;
+    height: 11px;
+  }
+  .prio-bars i {
+    display: block;
+    width: 2.5px;
+    border-radius: 1px;
+    background: var(--ot-ink-3);
+  }
+  .prio-bars i:nth-child(1) { height: 5px; }
+  .prio-bars i:nth-child(2) { height: 8px; }
+  .prio-bars i:nth-child(3) { height: 11px; opacity: 0.35; }
+  .bg-card h4 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--ot-ink);
+  }
+  .bg-card-sub {
+    font-size: 12px;
+    color: var(--ot-ink-2);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .bg-ask {
+    margin-top: 4px;
+    padding: 9px 11px;
+    border-radius: 9px;
+    background: var(--ot-wait-soft);
+    border: 1px solid var(--ot-wait-line);
+    font-size: 12px;
+    line-height: 1.55;
+    color: var(--ot-ink-2);
+  }
+  .bg-ask b {
+    display: block;
+    color: var(--ot-wait);
+    font-weight: 600;
+    margin-bottom: 2px;
+  }
+  .bg-card-foot {
+    margin-top: 6px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12px;
+    color: var(--ot-ink-2);
+  }
+  .ag-mark {
+    width: 18px;
+    height: 18px;
+    border-radius: 5px;
+    display: inline-grid;
+    place-items: center;
+    background: rgba(51, 85, 209, 0.1);
+    color: var(--ot-run);
+    font-size: 11px;
+    font-weight: 700;
+  }
+
+  /* 通用按钮（对齐 tasks.css） */
+  .ot-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    height: 32px;
+    padding: 0 12px;
+    border-radius: 9px;
+    white-space: nowrap;
+    font-weight: 500;
+    color: var(--ot-ink);
+    background: var(--ot-surface);
+    box-shadow: 0 0 0 1px var(--ot-line-2), 0 1px 1px rgba(15, 23, 42, 0.03);
+    transition: background 0.15s, box-shadow 0.15s;
+  }
+  .ot-btn:hover {
+    background: linear-gradient(var(--ot-hover), var(--ot-hover)), var(--ot-surface);
+  }
+  .ot-btn.sm {
+    height: 26px;
+    padding: 0 10px;
+    font-size: 12px;
+    border-radius: 7px;
+  }
+  .ot-btn.primary {
+    background: var(--ot-primary);
+    color: var(--ot-on-primary);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.16);
+  }
+  .ot-btn.primary:hover {
+    background: var(--ot-primary-hover);
+  }
+  .ot-ib {
+    display: inline-grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    color: var(--ot-ink-2);
+    transition: background 0.15s, color 0.15s;
+  }
+  .ot-ib:hover {
+    background: var(--ot-hover);
+    color: var(--ot-ink);
+  }
+
+  /* 右侧任务归档抽屉 */
+  .drawer {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    bottom: 10px;
+    width: min(460px, calc(100% - 20px));
+    display: flex;
+    flex-direction: column;
+    background: var(--ot-raised);
+    border-radius: 16px;
+    box-shadow: var(--ot-sh-modal);
+    overflow: hidden;
+    z-index: 10;
+  }
+  .d-h {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 14px 14px 0 22px;
+  }
+  .d-h h2 {
+    margin: 0;
+    flex: 1;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--ot-ink);
+  }
+  .d-b {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 14px 22px 22px;
+  }
+
+  /* 搜索框 */
+  .search-box {
+    position: relative;
+    width: 100%;
+  }
+  .search-box svg.i {
+    position: absolute;
+    left: 11px;
+    top: 9px;
+    color: var(--ot-ink-3);
+    pointer-events: none;
+  }
+  .search-box input {
+    width: 100%;
+    height: 33px;
+    padding: 0 12px 0 34px;
+    border: 0;
+    border-radius: 9px;
+    background: var(--ot-idle-soft);
+    outline: none;
+    color: var(--ot-ink);
+    transition: background 0.15s, box-shadow 0.15s;
+  }
+  .search-box input::placeholder {
+    color: var(--ot-ink-3);
+  }
+  .search-box input:focus {
+    background: var(--ot-surface);
+    box-shadow: 0 0 0 1px var(--ot-line-2), 0 0 0 3px var(--ot-hover);
+  }
+
+  /* 新增升级：任务归档设置组合卡片 */
+  .note-card {
+    margin-top: 14px;
+    border-radius: 12px;
+    background: var(--ot-sunken);
+    overflow: hidden;
+  }
+  .note-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 11px 13px 11px 15px;
+  }
+  .note-row + .note-row {
+    border-top: 1px solid var(--ot-line);
+  }
+  .note-text {
+    flex: 1;
+    min-width: 0;
+  }
+  .note-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--ot-ink);
+    line-height: 1.4;
+  }
+  .note-sub {
+    display: block;
+    margin-top: 1px;
+    font-size: 12px;
+    color: var(--ot-ink-3);
+    line-height: 1.45;
+  }
+
+  /* 轻量新增角标（仅用于原型标注，方便评审一眼定位新增项） */
+  .new-tag {
+    display: inline-flex;
+    align-items: center;
+    height: 17px;
+    padding: 0 5px;
+    border-radius: 4px;
+    font-size: 10.5px;
+    font-weight: 600;
+    background: rgba(51, 85, 209, 0.11);
+    color: var(--ot-run);
+  }
+
+  /* 精致 Switch 开关 */
+  .sw {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    width: 36px;
+    height: 20px;
+    padding: 2px;
+    border-radius: 99px;
+    background: var(--ot-sw-off);
+    flex: none;
+    transition: background 0.18s cubic-bezier(0.22, 0.8, 0.28, 1);
+  }
+  .sw[aria-checked="true"] {
+    background: var(--ot-sw-on);
+  }
+  .sw:focus-visible {
+    outline: 2px solid var(--ot-run);
+    outline-offset: 2px;
+  }
+  .sw-knob {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--ot-sw-knob);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+    transform: translateX(0);
+    transition: transform 0.18s cubic-bezier(0.22, 0.8, 0.28, 1);
+  }
+  .sw[aria-checked="true"] .sw-knob {
+    transform: translateX(16px);
+  }
+
+  /* 空状态 */
+  .empty-box {
+    margin-top: 16px;
+    border-radius: 12px;
+    border: 1px dashed var(--ot-line-2);
+    padding: 24px 16px;
+    color: var(--ot-ink-3);
+    text-align: center;
+  }
+
+  /* 归档任务列表 */
+  .sec {
+    margin-top: 18px;
+  }
+  .sec-h {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--ot-ink-3);
+    margin-bottom: 4px;
+  }
+  .arow {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 11px 0;
+    border-bottom: 1px solid var(--ot-line);
+  }
+  .arow:last-child {
+    border-bottom: 0;
+  }
+  .arow-main {
+    flex: 1;
+    min-width: 0;
+  }
+  .arow-main b {
+    display: block;
+    font-weight: 500;
+    color: var(--ot-ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .arow-meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 2px;
+    font-size: 12px;
+    color: var(--ot-ink-3);
+  }
+  .chat-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 0 6px;
+    height: 18px;
+    border-radius: 5px;
+    font-size: 11px;
+    background: var(--ot-idle-soft);
+    color: var(--ot-ink-2);
+  }
+
+  /* 弹窗层（遵循弹窗规范：失焦不关闭，ESC 关闭最上层） */
+  .modal-layer {
+    position: absolute;
+    inset: 0;
+    z-index: 30;
+    display: none;
+    place-items: center;
+    padding: 20px;
+    background: var(--ot-scrim);
+  }
+  .modal-layer.open {
+    display: grid;
+  }
+  .modal {
+    width: 100%;
+    max-width: 420px;
+    background: var(--ot-raised);
+    border-radius: 16px;
+    box-shadow: var(--ot-sh-modal);
+    overflow: hidden;
+  }
+  .m-h {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 16px 16px 0 24px;
+  }
+  .m-h h3 {
+    margin: 0;
+    flex: 1;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--ot-ink);
+  }
+  .m-b {
+    padding: 16px 24px 20px;
+  }
+  .m-f {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 14px 24px 18px;
+    border-top: 1px solid var(--ot-line);
+  }
+  .fld {
+    display: block;
+  }
+  .fld-lb {
+    display: block;
+    font-size: 12px;
+    color: var(--ot-ink-3);
+    margin-bottom: 6px;
+  }
+
+  /* 自定义下拉（避免浏览器贴边默认箭头） */
+  .picker-wrap {
+    position: relative;
+  }
+  .picker-btn {
+    width: 100%;
+    height: 36px;
+    padding: 0 12px;
+    border-radius: 9px;
+    background: var(--ot-surface);
+    box-shadow: 0 0 0 1px var(--ot-line-2);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    color: var(--ot-ink);
+    transition: box-shadow 0.15s;
+  }
+  .picker-btn:hover {
+    box-shadow: 0 0 0 1px var(--ot-ink-3);
+  }
+  .picker-menu {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: calc(100% + 6px);
+    background: var(--ot-raised);
+    border-radius: 10px;
+    box-shadow: var(--ot-sh-modal);
+    padding: 4px;
+    display: none;
+    z-index: 40;
+  }
+  .picker-menu.open {
+    display: block;
+  }
+  .picker-item {
+    width: 100%;
+    height: 32px;
+    padding: 0 10px;
+    border-radius: 7px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    color: var(--ot-ink);
+    font-size: 13px;
+  }
+  .picker-item:hover {
+    background: var(--ot-hover);
+  }
+  .picker-item.selected {
+    font-weight: 500;
+  }
+
+  /* 弹窗内开关行 */
+  .modal-switch-box {
+    margin-top: 14px;
+    padding: 12px 13px;
+    border-radius: 10px;
+    background: var(--ot-sunken);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .modal-desc {
+    margin: 12px 0 0;
+    font-size: 12.5px;
+    line-height: 1.65;
+    color: var(--ot-ink-2);
+  }
+  .confirm-task-title {
+    margin: 0 0 6px;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--ot-ink);
+  }
+  .confirm-hint-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 12px;
+    padding: 7px 10px;
+    border-radius: 8px;
+    background: var(--ot-sunken);
+    font-size: 12px;
+    color: var(--ot-ink-2);
+  }
+
+  /* 底部 Toast 反馈 */
+  .toast {
+    position: absolute;
+    left: 50%;
+    bottom: 18px;
+    transform: translate(-50%, 10px);
+    padding: 8px 14px;
+    border-radius: 99px;
+    background: var(--ot-primary);
+    color: var(--ot-on-primary);
+    font-size: 12.5px;
+    font-weight: 500;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.18s, transform 0.18s;
+    z-index: 50;
+  }
+  .toast.show {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+</style>
+</head>
+<body>
+  <div class="proto-bar">
+    <div class="proto-tabs" role="tablist" aria-label="原型视图切换">
+      <button type="button" class="proto-tab active" data-view="empty">归档抽屉（还原截图）</button>
+      <button type="button" class="proto-tab" data-view="filled">归档抽屉（含任务）</button>
+      <button type="button" class="proto-tab" data-view="policy">归档设置弹窗</button>
+      <button type="button" class="proto-tab" data-view="confirm">移入归档确认弹窗</button>
+    </div>
+    <div class="proto-right">
+      <span class="proto-pill" id="state-pill">
+        <span class="proto-dot" id="state-dot"></span>
+        <span id="state-text">同步归档会话：开启（默认）</span>
+      </span>
+      <button type="button" class="proto-theme-btn" id="theme-btn">深色预览</button>
+    </div>
+  </div>
+
+  <div class="ot-stage" id="stage">
+    <!-- 背景看板：复刻截图上下文 -->
+    <div class="bg-board" aria-hidden="true">
+      <div class="bg-filter-row">
+        <span class="bg-filter-chip">
+          <svg class="i" viewBox="0 0 24 24"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg>
+          全部项目
+          <svg class="i" style="width:13px;height:13px" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+        </span>
+      </div>
+      <div class="bg-cols">
+        <div class="bg-col">
+          <div class="bg-col-h">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" style="color:var(--ot-wait-dot)">
+              <circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.6"/>
+              <path d="M8 4.6a3.4 3.4 0 0 1 0 6.8z" fill="currentColor"/>
+            </svg>
+            <span>待处理</span>
+            <span class="bg-badge">1</span>
+          </div>
+          <div class="bg-card">
+            <div class="bg-card-code">
+              <span class="prio-bars"><i></i><i></i><i></i></span>
+              <span>ORC-003</span>
+            </div>
+            <h4>监控智能体功能联调</h4>
+            <div class="bg-card-sub">MBM 监控智能体工作台</div>
+            <div class="bg-ask">
+              <b>等你确认</b>
+              收到，请问您发一下测试环境端口与问题复现步骤
+            </div>
+            <div class="bg-card-foot">
+              <span class="ag-mark">A</span>
+              <span>Antigravity</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 右侧任务归档抽屉 -->
+    <aside class="drawer" aria-label="任务归档">
+      <div class="d-h">
+        <h2>任务归档</h2>
+        <button type="button" class="ot-ib" aria-label="关闭" onclick="showToast('点击关闭任务归档抽屉')">
+          <svg class="i" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="d-b">
+        <div class="search-box">
+          <svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="search-input" type="text" placeholder="搜索归档任务" aria-label="搜索归档任务" />
+        </div>
+
+        <!-- 升级后的归档策略卡片：上行保留自动归档周期，下行新增「同步归档会话」开关 -->
+        <div class="note-card">
+          <div class="note-row">
+            <div class="note-text">
+              <div class="note-title">自动归档</div>
+              <span class="note-sub" id="days-summary">完成 7 天后移入归档</span>
+            </div>
+            <button type="button" class="ot-btn sm" id="open-policy-btn">设置</button>
+          </div>
+          <div class="note-row">
+            <div class="note-text">
+              <div class="note-title">
+                <span>同步归档会话</span>
+                <span class="new-tag">新增</span>
+              </div>
+              <span class="note-sub" id="sync-summary">归档任务时自动归档对应会话</span>
+            </div>
+            <button type="button" class="sw" id="drawer-switch" role="switch" aria-checked="true" aria-label="同步归档会话">
+              <span class="sw-knob"></span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 空列表状态 -->
+        <div class="empty-box" id="empty-panel">还没有归档任务</div>
+
+        <!-- 有归档任务时的列表状态 -->
+        <div id="list-panel" style="display:none">
+          <div class="sec">
+            <div class="sec-h">12 月 16 日完成</div>
+            <div class="arow" data-search="补齐归档策略配置与测试 orc-012 orca-tasks">
+              <div class="arow-main">
+                <b>补齐归档策略配置与单元测试</b>
+                <div class="arow-meta">
+                  <span>ORC-012，orca-tasks</span>
+                  <span class="chat-pill">关联会话已归档</span>
+                </div>
+              </div>
+              <button type="button" class="ot-btn sm" onclick="showToast('已恢复 ORC-012 到「已完成」列')">
+                <svg class="i" style="width:13px;height:13px" viewBox="0 0 24 24"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h2"/><path d="M20 8v11a2 2 0 0 1-2 2h-2"/><path d="m9 15 3-3 3 3"/><path d="M12 12v9"/></svg>
+                恢复
+              </button>
+            </div>
+            <div class="arow" data-search="重构弹窗快捷键焦点归还 orc-009 orca-tasks">
+              <div class="arow-main">
+                <b>重构弹窗快捷键与焦点归还机制</b>
+                <div class="arow-meta">
+                  <span>ORC-009，orca-tasks</span>
+                  <span class="chat-pill">关联会话已归档</span>
+                </div>
+              </div>
+              <button type="button" class="ot-btn sm" onclick="showToast('已恢复 ORC-009 到「已完成」列')">
+                <svg class="i" style="width:13px;height:13px" viewBox="0 0 24 24"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h2"/><path d="M20 8v11a2 2 0 0 1-2 2h-2"/><path d="m9 15 3-3 3 3"/><path d="M12 12v9"/></svg>
+                恢复
+              </button>
+            </div>
+          </div>
+          <div class="sec">
+            <div class="sec-h">12 月 14 日完成</div>
+            <div class="arow" data-search="适配移动端任务卡片布局 orc-005 orca-tasks">
+              <div class="arow-main">
+                <b>适配移动端任务卡片布局</b>
+                <div class="arow-meta">
+                  <span>ORC-005，orca-tasks</span>
+                </div>
+              </div>
+              <button type="button" class="ot-btn sm" onclick="showToast('已恢复 ORC-005 到「已完成」列')">
+                <svg class="i" style="width:13px;height:13px" viewBox="0 0 24 24"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h2"/><path d="M20 8v11a2 2 0 0 1-2 2h-2"/><path d="m9 15 3-3 3 3"/><path d="M12 12v9"/></svg>
+                恢复
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 弹窗 1：归档设置弹窗 -->
+    <div class="modal-layer" id="policy-modal" role="dialog" aria-modal="true" aria-label="归档设置">
+      <div class="modal">
+        <div class="m-h">
+          <h3>归档设置</h3>
+          <button type="button" class="ot-ib" aria-label="关闭" id="close-policy-x">
+            <svg class="i" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+        <div class="m-b">
+          <div class="fld">
+            <span class="fld-lb">自动归档已完成的任务</span>
+            <div class="picker-wrap">
+              <button type="button" class="picker-btn" id="picker-trigger" aria-expanded="false">
+                <span id="picker-label">完成 7 天后</span>
+                <svg class="i" style="width:14px;height:14px;color:var(--ot-ink-3)" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+              <div class="picker-menu" id="picker-menu" role="listbox">
+                <button type="button" class="picker-item" data-days="3"><span>完成 3 天后</span></button>
+                <button type="button" class="picker-item selected" data-days="7"><span>完成 7 天后</span></button>
+                <button type="button" class="picker-item" data-days="30"><span>完成 30 天后</span></button>
+                <button type="button" class="picker-item" data-days="0"><span>从不自动归档</span></button>
+              </div>
+            </div>
+          </div>
+
+          <div class="modal-switch-box">
+            <div class="note-text">
+              <div class="note-title">同步归档会话</div>
+              <span class="note-sub">开启后，手动或自动归档任务时会自动归档对应会话</span>
+            </div>
+            <button type="button" class="sw" id="modal-switch" role="switch" aria-checked="true" aria-label="同步归档会话">
+              <span class="sw-knob"></span>
+            </button>
+          </div>
+
+          <p class="modal-desc" id="policy-desc">归档后从看板隐藏，任务详情与会话关联都会保留，随时可以恢复。</p>
+        </div>
+        <div class="m-f">
+          <button type="button" class="ot-btn" id="cancel-policy-btn">取消</button>
+          <button type="button" class="ot-btn primary" id="save-policy-btn">保存设置</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 弹窗 2：移入归档确认弹窗（展示联动提示文案） -->
+    <div class="modal-layer" id="confirm-modal" role="dialog" aria-modal="true" aria-label="移入归档">
+      <div class="modal">
+        <div class="m-h">
+          <h3>移入归档</h3>
+          <button type="button" class="ot-ib" aria-label="关闭" id="close-confirm-x">
+            <svg class="i" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+        <div class="m-b">
+          <p class="confirm-task-title">监控智能体功能联调</p>
+          <p class="modal-desc" id="confirm-desc" style="margin-top:0">任务会从看板隐藏，并自动归档对应会话。执行记录和会话关联都会保留，随时可以恢复。</p>
+          <div class="confirm-hint-chip" id="confirm-chip">当前配置：已开启「同步归档会话」</div>
+        </div>
+        <div class="m-f">
+          <button type="button" class="ot-btn" id="cancel-confirm-btn">取消</button>
+          <button type="button" class="ot-btn primary" id="ok-confirm-btn">移入归档</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </div>
+
+<script>
+  // 全局模拟配置：默认 7 天自动归档，默认开启「同步归档会话」
+  const state = {
+    view: 'empty',
+    dark: false,
+    autoArchiveDays: 7,
+    archiveChatWithTask: true,
+    draftDays: 7,
+    draftSync: true
+  };
+
+  const DAY_LABELS = {
+    3: '完成 3 天后',
+    7: '完成 7 天后',
+    30: '完成 30 天后',
+    0: '从不自动归档'
+  };
+
+  const stage = document.getElementById('stage');
+  const drawerSwitch = document.getElementById('drawer-switch');
+  const modalSwitch = document.getElementById('modal-switch');
+  const daysSummary = document.getElementById('days-summary');
+  const syncSummary = document.getElementById('sync-summary');
+  const stateDot = document.getElementById('state-dot');
+  const stateText = document.getElementById('state-text');
+  const emptyPanel = document.getElementById('empty-panel');
+  const listPanel = document.getElementById('list-panel');
+  const policyModal = document.getElementById('policy-modal');
+  const confirmModal = document.getElementById('confirm-modal');
+  const pickerTrigger = document.getElementById('picker-trigger');
+  const pickerMenu = document.getElementById('picker-menu');
+  const pickerLabel = document.getElementById('picker-label');
+  const confirmDesc = document.getElementById('confirm-desc');
+  const confirmChip = document.getElementById('confirm-chip');
+  const searchInput = document.getElementById('search-input');
+  const toastEl = document.getElementById('toast');
+
+  let toastTimer = null;
+  function showToast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2200);
+  }
+
+  function render() {
+    stage.classList.toggle('dark', state.dark);
+    document.getElementById('theme-btn').textContent = state.dark ? '浅色预览' : '深色预览';
+
+    // 抽屉文案与开关状态
+    daysSummary.textContent = state.autoArchiveDays ? `完成 ${state.autoArchiveDays} 天后移入归档` : '已关闭';
+    syncSummary.textContent = state.archiveChatWithTask ? '归档任务时自动归档对应会话' : '仅归档任务，对应会话保持原状';
+    drawerSwitch.setAttribute('aria-checked', String(state.archiveChatWithTask));
+
+    // 顶部状态胶囊
+    stateDot.classList.toggle('off', !state.archiveChatWithTask);
+    stateText.textContent = state.archiveChatWithTask ? '同步归档会话：开启（默认）' : '同步归档会话：关闭';
+
+    // 归档列表显隐
+    const showList = state.view === 'filled';
+    emptyPanel.style.display = showList ? 'none' : 'block';
+    listPanel.style.display = showList ? 'block' : 'none';
+
+    // 弹窗显隐
+    policyModal.classList.toggle('open', state.view === 'policy');
+    confirmModal.classList.toggle('open', state.view === 'confirm');
+
+    // 归档设置弹窗草稿同步
+    pickerLabel.textContent = DAY_LABELS[state.draftDays];
+    modalSwitch.setAttribute('aria-checked', String(state.draftSync));
+    pickerMenu.querySelectorAll('.picker-item').forEach((item) => {
+      const selected = Number(item.dataset.days) === state.draftDays;
+      item.classList.toggle('selected', selected);
+      item.innerHTML = selected
+        ? `<span>${DAY_LABELS[item.dataset.days]}</span><svg class="i" style="width:14px;height:14px" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>`
+        : `<span>${DAY_LABELS[item.dataset.days]}</span>`;
+    });
+
+    // 移入归档确认弹窗文案联动
+    if (state.archiveChatWithTask) {
+      confirmDesc.textContent = '任务会从看板隐藏，并自动归档对应会话。执行记录和会话关联都会保留，随时可以恢复。';
+      confirmChip.textContent = '当前配置：已开启「同步归档会话」';
+    } else {
+      confirmDesc.textContent = '任务会从看板隐藏，对应会话保持原状。执行记录和会话关联都会保留，随时可以恢复。';
+      confirmChip.textContent = '当前配置：已关闭「同步归档会话」';
+    }
+
+    // 顶栏 Tab 高亮
+    document.querySelectorAll('.proto-tab').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.view === state.view);
+    });
+  }
+
+  function setView(view) {
+    if (view === 'policy') {
+      state.draftDays = state.autoArchiveDays;
+      state.draftSync = state.archiveChatWithTask;
+    }
+    pickerMenu.classList.remove('open');
+    pickerTrigger.setAttribute('aria-expanded', 'false');
+    state.view = view;
+    render();
+  }
+
+  document.querySelectorAll('.proto-tab').forEach((btn) => {
+    btn.addEventListener('click', () => setView(btn.dataset.view));
+  });
+
+  document.getElementById('theme-btn').addEventListener('click', () => {
+    state.dark = !state.dark;
+    render();
+  });
+
+  // 抽屉内开关：点击即时切换并保存
+  drawerSwitch.addEventListener('click', () => {
+    state.archiveChatWithTask = !state.archiveChatWithTask;
+    render();
+    showToast(state.archiveChatWithTask ? '已开启「同步归档会话」' : '已关闭「同步归档会话」');
+  });
+
+  // 打开归档设置弹窗
+  document.getElementById('open-policy-btn').addEventListener('click', () => setView('policy'));
+
+  // 关闭归档设置弹窗
+  const closePolicy = () => setView('empty');
+  document.getElementById('close-policy-x').addEventListener('click', closePolicy);
+  document.getElementById('cancel-policy-btn').addEventListener('click', closePolicy);
+
+  // 归档设置弹窗内开关
+  modalSwitch.addEventListener('click', () => {
+    state.draftSync = !state.draftSync;
+    render();
+  });
+
+  // 自定义下拉选择
+  pickerTrigger.addEventListener('click', () => {
+    const open = !pickerMenu.classList.contains('open');
+    pickerMenu.classList.toggle('open', open);
+    pickerTrigger.setAttribute('aria-expanded', String(open));
+  });
+  pickerMenu.querySelectorAll('.picker-item').forEach((item) => {
+    item.addEventListener('click', () => {
+      state.draftDays = Number(item.dataset.days);
+      pickerMenu.classList.remove('open');
+      pickerTrigger.setAttribute('aria-expanded', 'false');
+      render();
+    });
+  });
+
+  // 保存设置
+  document.getElementById('save-policy-btn').addEventListener('click', () => {
+    state.autoArchiveDays = state.draftDays;
+    state.archiveChatWithTask = state.draftSync;
+    setView('empty');
+    showToast('归档设置已保存');
+  });
+
+  // 移入归档确认弹窗操作
+  const closeConfirm = () => setView('filled');
+  document.getElementById('close-confirm-x').addEventListener('click', closeConfirm);
+  document.getElementById('cancel-confirm-btn').addEventListener('click', closeConfirm);
+  document.getElementById('ok-confirm-btn').addEventListener('click', () => {
+    setView('filled');
+    showToast(state.archiveChatWithTask ? '任务已归档，对应会话已同步归档' : '任务已归档，对应会话保留原状');
+  });
+
+  // 归档搜索过滤
+  searchInput.addEventListener('input', () => {
+    const q = searchInput.value.trim().toLowerCase();
+    listPanel.querySelectorAll('.arow').forEach((row) => {
+      const hit = !q || row.dataset.search.includes(q);
+      row.style.display = hit ? 'flex' : 'none';
+    });
+  });
+
+  // 遵循弹窗规范：ESC 仅关闭当前最上层弹窗/下拉，失焦不自动关闭
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (pickerMenu.classList.contains('open')) {
+      pickerMenu.classList.remove('open');
+      pickerTrigger.setAttribute('aria-expanded', 'false');
+      return;
+    }
+    if (state.view === 'policy' || state.view === 'confirm') {
+      setView('empty');
+    }
+  });
+
+  render();
+</script>
+</body>
+</html>

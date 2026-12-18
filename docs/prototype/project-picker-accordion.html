@@ -1,0 +1,569 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>项目选择器 · 分区手风琴折叠效果图</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    font-family: "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei UI", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
+    font-size: 13px;
+    line-height: 1.55;
+    font-feature-settings: "tnum" 1;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    background: var(--background, #f4f3ef);
+    color: var(--foreground, #1c1b19);
+  }
+  button, input, textarea { font: inherit; color: inherit; letter-spacing: inherit; }
+  button { border: 0; background: none; padding: 0; cursor: pointer; text-align: inherit; }
+  button:disabled { cursor: default; }
+
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: transparent; border-radius: 99px; }
+  *:hover::-webkit-scrollbar-thumb { background: rgba(125, 151, 178, 0.32); }
+  *:hover::-webkit-scrollbar-thumb:hover { background: rgba(125, 151, 178, 0.48); }
+
+  /* 顶部评审切换条 */
+  .p-bar {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 8px 12px; padding: 9px 14px;
+    background: var(--card, #ffffff); border-bottom: 1px solid var(--border, rgba(46, 42, 34, 0.08));
+  }
+  .p-seg {
+    display: inline-flex; align-items: center; gap: 2px; padding: 3px; border-radius: 9px;
+    background: var(--secondary, #f2f1ed); border: 1px solid var(--border, rgba(46, 42, 34, 0.07));
+  }
+  .p-tab {
+    height: 26px; padding: 0 10px; border-radius: 6.5px; font-size: 12px; font-weight: 500;
+    color: var(--muted-foreground, #67655f); transition: all 0.15s; white-space: nowrap;
+  }
+  .p-tab:hover { color: var(--foreground, #1c1b19); }
+  .p-tab.on {
+    background: var(--card, #ffffff); color: var(--foreground, #1c1b19);
+    box-shadow: 0 1px 2px rgba(28, 27, 25, 0.08), 0 0 0 1px var(--border, rgba(46, 42, 34, 0.06));
+  }
+  .p-ctrl {
+    display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px;
+    border-radius: 8px; font-size: 12px; font-weight: 500;
+    color: var(--foreground, #1c1b19); background: var(--card, #ffffff);
+    border: 1px solid var(--border, rgba(46, 42, 34, 0.11));
+    transition: background 0.15s;
+  }
+  .p-ctrl:hover { background: var(--accent, #f2f1ed); color: var(--accent-foreground, #1c1b19); }
+  .p-ctrl.on { border-color: rgba(51, 85, 209, 0.34); background: rgba(51, 85, 209, 0.08); color: #3355d1; }
+  .p-ctrl svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+  .p-hint {
+    padding: 7px 14px; font-size: 12px; color: var(--muted-foreground, #67655f);
+    background: var(--muted, #f8f7f4); border-bottom: 1px solid var(--border, rgba(46, 42, 34, 0.07));
+  }
+  .p-hint strong { color: var(--foreground, #1c1b19); font-weight: 600; }
+
+  /* 任务看板模拟画布 */
+  .ot {
+    --canvas: #f6f5f2; --surface: #ffffff; --raised: #ffffff; --sunken: #f7f6f3;
+    --hover: rgba(28, 27, 25, 0.045); --press: rgba(28, 27, 25, 0.085);
+    --ink: #1a1917; --ink-2: #57554f; --ink-3: #7d7b74; --ink-4: #b5b2aa;
+    --line: rgba(46, 42, 34, 0.08); --line-2: rgba(46, 42, 34, 0.14); --line-3: rgba(46, 42, 34, 0.22);
+    --primary: #1c1b19; --on-primary: #ffffff;
+    --run: #2f54cf; --run-soft: #eef2fe; --run-line: rgba(47, 84, 207, 0.2);
+    --idle-soft: rgba(46, 42, 34, 0.055);
+    --env-bg: #f1f4fa; --env-ink: #38507d; --env-line: rgba(56, 80, 125, 0.16);
+    --scrim: rgba(235, 233, 227, 0.65);
+    --sh-pop: 0 0 0 1px rgba(46, 42, 34, 0.08), 0 8px 20px -4px rgba(28, 27, 25, 0.09), 0 24px 52px -14px rgba(28, 27, 25, 0.22);
+    --sh-modal: 0 0 0 1px rgba(46, 42, 34, 0.09), 0 16px 36px -6px rgba(28, 27, 25, 0.1), 0 48px 100px -28px rgba(28, 27, 25, 0.34);
+    --r-m: 9px; --r-l: 12px; --r-xl: 16px;
+    --ease: cubic-bezier(0.22, 0.8, 0.28, 1);
+
+    position: relative;
+    height: 676px;
+    overflow: hidden;
+    background: var(--canvas);
+    color: var(--ink);
+    transition: background 0.2s, color 0.2s;
+  }
+  .ot.dark {
+    --canvas: #131312; --surface: #1c1c1a; --raised: #222220; --sunken: #171716;
+    --hover: rgba(255, 253, 247, 0.06); --press: rgba(255, 253, 247, 0.11);
+    --ink: #f2f1ed; --ink-2: #b6b4ad; --ink-3: #8c8a83; --ink-4: #5a5853;
+    --line: rgba(255, 253, 247, 0.08); --line-2: rgba(255, 253, 247, 0.15); --line-3: rgba(255, 253, 247, 0.24);
+    --primary: #f2f1ed; --on-primary: #1a1917;
+    --run: #91abff; --run-soft: rgba(110, 141, 255, 0.13); --run-line: rgba(145, 171, 255, 0.25);
+    --idle-soft: rgba(255, 253, 247, 0.065);
+    --env-bg: rgba(145, 171, 255, 0.11); --env-ink: #b8c9f8; --env-line: rgba(145, 171, 255, 0.22);
+    --scrim: rgba(10, 10, 9, 0.64);
+    --sh-pop: 0 0 0 1px var(--line-2), 0 20px 48px -10px rgba(0, 0, 0, 0.72);
+    --sh-modal: 0 0 0 1px var(--line-2), 0 42px 96px -20px rgba(0, 0, 0, 0.82);
+  }
+
+  .ot svg.i { width: 15px; height: 15px; flex: none; display: block; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .ot svg.i.s { width: 13.5px; height: 13.5px; }
+  .ot svg.i.xs { width: 11.5px; height: 11.5px; }
+  .ot .trunc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .ot .grow { flex: 1; min-width: 0; }
+  .ot .num { font-variant-numeric: tabular-nums; }
+  .ot mark { background: none; color: var(--run); font-weight: 600; }
+
+  .ot .env-tag {
+    display: inline-flex; align-items: center; gap: 4px; flex: none; max-width: 130px;
+    height: 19px; padding: 0 6.5px; border-radius: 5.5px;
+    background: var(--env-bg); color: var(--env-ink); box-shadow: inset 0 0 0 1px var(--env-line);
+    font-size: 11px; line-height: 19px; font-weight: 500;
+  }
+  .ot .env-tag svg.i { width: 10.5px; height: 10.5px; }
+
+  /* 模拟背景模态框 */
+  .ot .stage-modal {
+    position: absolute; inset: 0; display: grid; place-items: start center; padding: 26px 20px;
+  }
+  .ot .modal {
+    width: 100%; max-width: 600px; background: var(--raised); border-radius: var(--r-xl);
+    box-shadow: var(--sh-modal); overflow: hidden;
+  }
+  .ot .m-h { display: flex; align-items: center; gap: 8px; padding: 15px 16px 0 22px; }
+  .ot .m-h h2 { flex: 1; margin: 0; font-size: 15px; font-weight: 600; }
+  .ot .m-b { padding: 14px 22px 20px; }
+  .ot .m-f {
+    display: flex; align-items: center; gap: 8px; padding: 12px 22px 15px;
+    border-top: 1px solid var(--line); background: var(--sunken);
+  }
+  .ot .fld { display: block; min-width: 0; }
+  .ot .fld + .fld, .ot .g2 { margin-top: 13px; }
+  .ot .fld > .lb { display: flex; align-items: center; justify-content: space-between; color: var(--ink-2); font-size: 12px; font-weight: 500; margin-bottom: 5px; }
+  .ot .g2 { display: grid; grid-template-columns: 1fr 1fr; gap: 13px 12px; }
+  .ot .inp {
+    width: 100%; border: 0; outline: 0; border-radius: 10px;
+    background: var(--surface); box-shadow: 0 0 0 1px var(--line-2); padding: 8px 11px;
+    color: var(--ink-3);
+  }
+  .ot button.pick {
+    display: flex; align-items: center; gap: 7px; width: 100%; height: 37px; padding: 0 10px;
+    border-radius: 10px; background: var(--surface); box-shadow: 0 0 0 1px var(--line-2);
+    transition: box-shadow 0.15s;
+  }
+  .ot button.pick.active { box-shadow: 0 0 0 1.5px var(--run), 0 0 0 4px var(--run-soft); }
+  .ot button.pick .chev { margin-left: auto; color: var(--ink-3); }
+  .ot .btn {
+    display: inline-flex; align-items: center; gap: 6px; height: 31px; padding: 0 12px;
+    border-radius: 9px; font-weight: 500; background: var(--surface);
+    box-shadow: 0 0 0 1px var(--line-2); color: var(--ink);
+  }
+  .ot .btn.primary { background: var(--primary); color: var(--on-primary); box-shadow: none; }
+  .ot .btn.ghost { background: none; box-shadow: none; color: var(--ink-2); }
+  .ot .btn.ghost:hover { background: var(--hover); color: var(--ink); }
+  .ot .ib { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 7px; color: var(--ink-2); }
+  .ot .ib:hover { background: var(--hover); color: var(--ink); }
+  .ot .ib.sm { width: 22px; height: 22px; border-radius: 6px; }
+  .ot .ck { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-2); font-size: 12.5px; }
+  .ot .cb { width: 15px; height: 15px; border-radius: 4.5px; box-shadow: inset 0 0 0 1.5px var(--ink-4); background: var(--surface); }
+
+  /* 顶部筛选栏演示舞台 */
+  .ot .stage-bar {
+    padding: 20px 26px;
+  }
+  .ot .mock-bar {
+    display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 12px;
+    background: var(--surface); box-shadow: 0 0 0 1px var(--line-2);
+  }
+  .ot .bar-btn {
+    display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px;
+    border-radius: 8px; color: var(--ink); font-weight: 500; background: var(--run-soft);
+    color: var(--run); box-shadow: 0 0 0 1px var(--run-line);
+  }
+
+  /* ======================================================================
+     手风琴分组项目选择器（核心效果）
+     ====================================================================== */
+  .ot .pop.proj {
+    position: absolute;
+    display: flex; flex-direction: column;
+    background: var(--raised); border-radius: 13px; box-shadow: var(--sh-pop);
+    overflow: hidden;
+    animation: ot-pop 0.16s var(--ease);
+  }
+  @keyframes ot-pop { from { opacity: 0; transform: translateY(-4px) scale(0.985); } }
+
+  .ot .psearch {
+    flex: none; display: flex; align-items: center; gap: 9px; height: 42px;
+    padding: 0 10px 0 14px; border-bottom: 1px solid var(--line);
+    background: var(--sunken); color: var(--ink-3);
+  }
+  .ot .psearch input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; color: var(--ink); font-size: 13px; }
+  .ot .psearch .num { font-size: 11.5px; }
+
+  .ot .plist {
+    flex: 1; min-height: 0; overflow-y: auto; padding: 6px;
+  }
+
+  /* 最近使用轻量区 */
+  .ot .recent-hd {
+    display: flex; align-items: center; gap: 6px; padding: 4px 10px 4px;
+    font-size: 11.5px; font-weight: 600; color: var(--ink-3);
+  }
+  .ot .recent-hd svg.i { width: 12px; height: 12px; }
+  .ot .recent-sep { height: 1px; background: var(--line); margin: 5px 6px 6px; }
+
+  /* 手风琴分区区块 */
+  .ot .acc-sec {
+    border-radius: 9px;
+    transition: background 0.16s;
+  }
+  .ot .acc-sec + .acc-sec {
+    margin-top: 3px;
+  }
+  .ot .acc-sec.open {
+    background: var(--sunken);
+    box-shadow: inset 0 0 0 1px var(--line);
+    padding-bottom: 4px;
+  }
+
+  /* 分区折叠头按钮 */
+  .ot .acc-hd {
+    display: flex; align-items: center; gap: 7px; width: 100%;
+    height: 34px; padding: 0 9px; border-radius: 8.5px;
+    color: var(--ink-2); font-size: 12.5px; font-weight: 600;
+    transition: background 0.14s, color 0.14s;
+  }
+  .ot .acc-hd:hover { background: var(--hover); color: var(--ink); }
+  .ot .acc-sec.open > .acc-hd { color: var(--ink); }
+  .ot .acc-hd.remote { color: var(--env-ink); }
+  .ot .acc-hd.remote:hover { background: var(--env-bg); }
+  .ot .acc-hd .arr {
+    width: 14px; height: 14px; color: var(--ink-3); flex: none;
+    transition: transform 0.18s var(--ease);
+  }
+  .ot .acc-sec.open > .acc-hd .arr { transform: rotate(90deg); color: var(--ink-2); }
+  .ot .acc-hd .env-ic { width: 13px; height: 13px; opacity: 0.85; }
+  .ot .acc-hd .has-sel {
+    font-size: 10.5px; font-weight: 500; height: 17px; line-height: 17px;
+    padding: 0 6px; border-radius: 99px;
+    background: var(--run-soft); color: var(--run);
+  }
+  .ot .acc-hd .cnt {
+    margin-left: auto; min-width: 20px; height: 18px; padding: 0 6px; border-radius: 99px;
+    background: var(--idle-soft); color: var(--ink-3);
+    font-size: 11px; line-height: 18px; text-align: center; font-weight: 500;
+  }
+  .ot .acc-sec.open > .acc-hd .cnt {
+    background: var(--surface);
+    box-shadow: 0 0 0 1px var(--line);
+  }
+
+  /* 展开分区的项目列表：限制舒适内部可视高，确保下方折叠分区永远一目了然可见 */
+  .ot .acc-body {
+    padding: 2px 4px 2px;
+    max-height: 196px;
+    overflow-y: auto;
+  }
+
+  /* 项目条目（纯文字、极简利落） */
+  .ot .mi {
+    display: flex; align-items: center; gap: 10px; width: 100%;
+    min-height: 33px; padding: 5px 10px; border-radius: 7.5px; color: var(--ink);
+    transition: background 0.12s, color 0.12s;
+  }
+  .ot .mi:hover { background: var(--hover); }
+  .ot .acc-sec.open .mi:hover { background: var(--surface); }
+  .ot .mi.sel { background: var(--run-soft) !important; color: var(--run); }
+  .ot .mi .nm { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ot .mi .dir { flex: none; max-width: 132px; color: var(--ink-3); font-size: 11.5px; text-align: right; }
+  .ot .mi.sel .dir, .ot .mi.sel .tick { color: var(--run); }
+  .ot .mi .tick { flex: none; width: 14px; display: grid; }
+
+  .ot .pfoot {
+    flex: none; display: flex; align-items: center; justify-content: space-between;
+    height: 32px; padding: 0 12px; border-top: 1px solid var(--line);
+    background: var(--sunken); color: var(--ink-3); font-size: 11.5px;
+  }
+  .ot .pfoot .keys { display: inline-flex; align-items: center; gap: 8px; }
+  .ot .pfoot kbd {
+    display: inline-flex; align-items: center; height: 18px; padding: 0 5px;
+    border-radius: 4px; background: var(--surface); box-shadow: 0 0 0 1px var(--line-2);
+    font-family: inherit; font-size: 10.5px; color: var(--ink-2); margin-right: 3px;
+  }
+  .ot .pnone { padding: 28px 16px; text-align: center; color: var(--ink-2); }
+  .ot .pnone span { display: block; margin-top: 4px; color: var(--ink-3); font-size: 12px; }
+</style>
+</head>
+<body>
+
+<div class="p-bar">
+  <div class="p-seg" role="tablist">
+    <button type="button" class="p-tab on" data-mode="form">1. 新建任务 · 项目选择器</button>
+    <button type="button" class="p-tab" data-mode="filter">2. 顶部栏 · 项目筛选菜单</button>
+  </div>
+  <button type="button" class="p-ctrl" id="btn-theme">
+    <svg viewBox="0 0 24 24"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg>
+    <span>深色主题</span>
+  </button>
+</div>
+
+<div class="p-hint">
+  <strong>手风琴单展折叠：</strong>默认仅展开第一个「本机」分区（展开区内部滚动，确保下方远程分区头始终首屏可见）；点击任意远程分区（如 <strong>CC3 加州洛杉矶</strong> / <strong>CC1 台湾</strong>）即刻展开并自动折叠其他分区；输入关键词搜索时自动跨全部分区匹配。
+</div>
+
+<div class="ot" id="ot"></div>
+
+<script>
+(() => {
+  const I = {
+    'search': '<path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/>',
+    'x': '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+    'check': '<path d="M20 6 9 17l-5-5"/>',
+    'chevron-right': '<path d="m9 18 6-6-6-6"/>',
+    'chevron-down': '<path d="m6 9 6 6 6-6"/>',
+    'monitor': '<rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/>',
+    'server': '<rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/>',
+    'clock': '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+    'git-branch': '<path d="M15 6a9 9 0 0 0-9 9V3"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/>',
+    'layers': '<path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/>',
+    'folder': '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>'
+  };
+  const ic = (n, cls = '') => `<svg class="i${cls ? ' ' + cls : ''}" viewBox="0 0 24 24" aria-hidden="true">${I[n] || ''}</svg>`;
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const hit = (text, q) => {
+    const s = String(text ?? '');
+    if (!q) return esc(s);
+    const i = s.toLowerCase().indexOf(q.toLowerCase());
+    return i < 0 ? esc(s) : `${esc(s.slice(0, i))}<mark>${esc(s.slice(i, i + q.length))}</mark>${esc(s.slice(i + q.length))}`;
+  };
+
+  /* 还原真实多项目多分区体量（本机 14 + CC3 8 + CC1 8） */
+  const GROUPS = [
+    {
+      key: 'local', title: '本机', remote: false,
+      items: [
+        { id: 'l-1', name: 'Orca 任务插件', dir: 'orca-tasks' },
+        { id: 'l-2', name: 'Codex 任务插件', dir: 'codex-tasks' },
+        { id: 'l-3', name: '续知', dir: 'subpulse' },
+        { id: 'l-4', name: '公共', dir: 'common' },
+        { id: 'l-5', name: '徐工前后端', dir: 'mom-backend' },
+        { id: 'l-6', name: '徐工计划智能体', dir: 'aps-agent' },
+        { id: 'l-7', name: 'MBM 智能体管理平台', dir: 'mbm-agent-platform' },
+        { id: 'l-8', name: 'MBM 流水线智能体', dir: 'mbm-cicd-agent' },
+        { id: 'l-9', name: 'MBM 运维智能体', dir: 'mbm-ops-agent' },
+        { id: 'l-10', name: 'MBM 知识库智能体', dir: 'mbm-kb-agent' },
+        { id: 'l-11', name: 'Bot 指挥台', dir: 'orca-bot-center' },
+        { id: 'l-12', name: 'OpenAPI 网关配置', dir: 'iidp-gateway' },
+        { id: 'l-13', name: '桌面客户端脚手架', dir: 'win-client-kit' },
+        { id: 'l-14', name: '自动化回归工具', dir: 'qa-runner' }
+      ]
+    },
+    {
+      key: 'cc3', title: 'CC3 加州洛杉矶', remote: true,
+      items: [
+        { id: 'c3-1', name: '徐工前后端', dir: 'mom-backend', envName: 'CC3 加州洛杉矶' },
+        { id: 'c3-2', name: 'MBM 智能体管理平台', dir: 'mbm-agent-platform', envName: 'CC3 加州洛杉矶' },
+        { id: 'c3-3', name: 'MBM 流水线智能体', dir: 'mbm-cicd-agent', envName: 'CC3 加州洛杉矶' },
+        { id: 'c3-4', name: 'MBM 运维智能体', dir: 'mbm-ops-agent', envName: 'CC3 加州洛杉矶' },
+        { id: 'c3-5', name: 'aps-agent 排产引擎', dir: 'aps-agent', envName: 'CC3 加州洛杉矶' },
+        { id: 'c3-6', name: 'iidp-openapi-gateway', dir: 'iidp-gateway', envName: 'CC3 加州洛杉矶' },
+        { id: 'c3-7', name: 'mes-data-sync', dir: 'mes-data-sync', envName: 'CC3 加州洛杉矶' },
+        { id: 'c3-8', name: 'edge-telemetry', dir: 'edge-telemetry', envName: 'CC3 加州洛杉矶' }
+      ]
+    },
+    {
+      key: 'cc1', title: 'CC1 台湾', remote: true,
+      items: [
+        { id: 'c1-1', name: '徐工前后端', dir: 'mom-backend', envName: 'CC1 台湾' },
+        { id: 'c1-2', name: 'MBM 智能体管理平台', dir: 'mbm-agent-platform', envName: 'CC1 台湾' },
+        { id: 'c1-3', name: 'MBM 流水线智能体', dir: 'mbm-cicd-agent', envName: 'CC1 台湾' },
+        { id: 'c1-4', name: 'MBM 运维智能体', dir: 'mbm-ops-agent', envName: 'CC1 台湾' },
+        { id: 'c1-5', name: 'edge-collector', dir: 'collector', envName: 'CC1 台湾' },
+        { id: 'c1-6', name: 'partner-portal', dir: 'partner-portal', envName: 'CC1 台湾' },
+        { id: 'c1-7', name: 'report-worker', dir: 'report-worker', envName: 'CC1 台湾' },
+        { id: 'c1-8', name: 'auth-proxy', dir: 'auth-proxy', envName: 'CC1 台湾' }
+      ]
+    }
+  ];
+
+  const ALL_ITEMS = GROUPS.flatMap(g => g.items.map(it => ({ ...it, groupKey: g.key, groupTitle: g.title })));
+  const RECENT_IDS = ['l-2', 'c3-1'];
+
+  const state = {
+    mode: 'form',       // form | filter
+    dark: false,
+    selected: 'l-1',    // 当前选中的项目 ID；filter 模式下 '' 表示全部项目
+    openKey: 'local',   // 手风琴当前唯一展开的分区 key（默认第一个：local）
+    q: ''
+  };
+
+  const ot = document.getElementById('ot');
+  const findItem = (id) => ALL_ITEMS.find(x => x.id === id);
+
+  function renderPickerBox(isFilter) {
+    const q = state.q.trim().toLowerCase();
+    const sel = state.selected;
+
+    let bodyHtml = '';
+    if (q) {
+      const matched = ALL_ITEMS.filter(p => (p.name + ' ' + p.dir + ' ' + p.groupTitle).toLowerCase().includes(q));
+      bodyHtml = matched.length
+        ? matched.map(p => `<button type="button" class="mi${p.id === sel ? ' sel' : ''}" data-pick="${p.id}">
+            <span class="nm">${hit(p.name, state.q.trim())}</span>
+            <span class="dir trunc">${hit(p.groupTitle, state.q.trim())}</span>
+            <span class="tick">${p.id === sel ? ic('check', 's') : ''}</span>
+          </button>`).join('')
+        : `<div class="pnone">没有找到「${esc(state.q.trim())}」<span>可按项目名、目录名或分区名搜索</span></div>`;
+    } else {
+      if (isFilter) {
+        bodyHtml += `<button type="button" class="mi${!sel ? ' sel' : ''}" data-pick="">
+          ${ic('layers', 's')}<span class="nm">全部项目</span>
+          <span class="tick">${!sel ? ic('check', 's') : ''}</span>
+        </button><div class="recent-sep"></div>`;
+      } else {
+        const recents = RECENT_IDS.map(findItem).filter(Boolean);
+        if (recents.length) {
+          bodyHtml += `<div class="recent-hd">${ic('clock', 'xs')}最近使用</div>` +
+            recents.map(p => `<button type="button" class="mi${p.id === sel ? ' sel' : ''}" data-pick="${p.id}">
+              <span class="nm">${esc(p.name)}</span>
+              <span class="dir trunc">${esc(p.groupTitle)}</span>
+              <span class="tick">${p.id === sel ? ic('check', 's') : ''}</span>
+            </button>`).join('') +
+            `<div class="recent-sep"></div>`;
+        }
+      }
+
+      bodyHtml += GROUPS.map(g => {
+        const open = state.openKey === g.key;
+        const containsSel = !open && g.items.some(it => it.id === sel);
+        return `<div class="acc-sec${open ? ' open' : ''}">
+          <button type="button" class="acc-hd${g.remote ? ' remote' : ''}" data-toggle="${g.key}" aria-expanded="${open}">
+            ${ic('chevron-right', 'arr')}
+            ${ic(g.remote ? 'server' : 'monitor', 'env-ic')}
+            <span class="trunc">${esc(g.title)}</span>
+            ${containsSel ? '<span class="has-sel">当前已选</span>' : ''}
+            <span class="cnt num">${g.items.length}</span>
+          </button>
+          ${open ? `<div class="acc-body">
+            ${g.items.map(p => `<button type="button" class="mi${p.id === sel ? ' sel' : ''}" data-pick="${p.id}">
+              <span class="nm">${esc(p.name)}</span>
+              <span class="dir trunc">${esc(p.dir)}</span>
+              <span class="tick">${p.id === sel ? ic('check', 's') : ''}</span>
+            </button>`).join('')}
+          </div>` : ''}
+        </div>`;
+      }).join('');
+    }
+
+    const total = ALL_ITEMS.length;
+    const stylePos = isFilter
+      ? 'left: 40px; top: 76px; width: 320px; max-height: 550px;'
+      : 'left: calc(50% - 278px); top: 244px; width: 392px; max-height: 416px;';
+
+    return `<div class="pop proj" style="${stylePos}">
+      <div class="psearch">
+        ${ic('search')}
+        <input id="q-inp" placeholder="搜索项目、目录或在线环境名" value="${esc(state.q)}" />
+        ${state.q ? `<button type="button" class="ib sm" id="q-clr">${ic('x', 's')}</button>` : ''}
+      </div>
+      <div class="plist">${bodyHtml}</div>
+      <div class="pfoot">
+        <span class="keys"><span><kbd>↑↓</kbd>切换</span><span><kbd>Enter</kbd>选择</span></span>
+        <span>${GROUPS.length} 个分区 · 共 ${total} 个项目</span>
+      </div>
+    </div>`;
+  }
+
+  function render() {
+    ot.className = 'ot' + (state.dark ? ' dark' : '');
+    const cur = findItem(state.selected);
+    const isFilter = state.mode === 'filter';
+
+    if (isFilter) {
+      const label = cur ? (cur.envName ? `${cur.name} · ${cur.envName}` : cur.name) : '全部项目';
+      ot.innerHTML = `<div class="stage-bar">
+        <div class="mock-bar">
+          <button type="button" class="bar-btn">
+            ${ic('folder', 's')}<span>${esc(label)}</span>${ic('chevron-down', 's')}
+          </button>
+          <span style="color:var(--ink-3);font-size:12px;margin-left:8px">点击下方不同分区标题，体验自动折叠其他分区</span>
+        </div>
+      </div>${renderPickerBox(true)}`;
+    } else {
+      ot.innerHTML = `<div class="stage-modal">
+        <div class="modal">
+          <div class="m-h"><h2>新建任务</h2><button type="button" class="ib">${ic('x')}</button></div>
+          <div class="m-b">
+            <div class="fld"><span class="lb">任务名称</span><div class="inp">用一句话写清要完成什么</div></div>
+            <div class="fld"><span class="lb">任务描述</span><div class="inp" style="min-height:54px">补充背景、范围和限制，这些内容会一起发给 Agent</div></div>
+            <div class="g2">
+              <div class="fld">
+                <span class="lb">项目</span>
+                <button type="button" class="pick active">
+                  <span class="trunc">${cur ? esc(cur.name) : '请选择'}</span>
+                  ${cur?.envName ? `<span class="env-tag">${ic('server', 'xs')}<span class="trunc">${esc(cur.envName)}</span></span>` : ''}
+                  <span class="chev">${ic('chevron-down', 's')}</span>
+                </button>
+              </div>
+              <div class="fld">
+                <span class="lb">工作区</span>
+                <button type="button" class="pick">${ic('git-branch', 's')}<span class="trunc">main</span><span class="chev">${ic('chevron-down', 's')}</span></button>
+              </div>
+            </div>
+          </div>
+          <div class="m-f">
+            <span class="ck"><span class="cb"></span>在独立工作树中执行</span>
+            <span class="grow"></span>
+            <button type="button" class="btn">仅创建</button>
+            <button type="button" class="btn primary">创建并执行</button>
+          </div>
+        </div>
+      </div>${renderPickerBox(false)}`;
+    }
+
+    // 事件绑定
+    ot.querySelectorAll('[data-toggle]').forEach(btn => {
+      btn.onclick = () => {
+        const key = btn.dataset.toggle;
+        // 手风琴互斥：展开点击项并自动折叠其他分区；再点当前已展开项可折叠
+        state.openKey = state.openKey === key ? '' : key;
+        render();
+      };
+    });
+    ot.querySelectorAll('[data-pick]').forEach(btn => {
+      btn.onclick = () => {
+        state.selected = btn.dataset.pick;
+        render();
+      };
+    });
+    const inp = ot.querySelector('#q-inp');
+    if (inp) {
+      inp.oninput = (e) => {
+        const pos = e.target.selectionStart;
+        state.q = e.target.value;
+        render();
+        const next = ot.querySelector('#q-inp');
+        if (next) { next.focus(); next.setSelectionRange(pos, pos); }
+      };
+    }
+    const clr = ot.querySelector('#q-clr');
+    if (clr) clr.onclick = () => { state.q = ''; render(); };
+  }
+
+  document.querySelectorAll('.p-tab').forEach(b => b.onclick = () => {
+    state.mode = b.dataset.mode;
+    state.q = '';
+    state.openKey = 'local';
+    if (state.mode === 'form' && !state.selected) state.selected = 'l-1';
+    document.querySelectorAll('.p-tab').forEach(x => x.classList.toggle('on', x === b));
+    render();
+  });
+  const btnTheme = document.getElementById('btn-theme');
+  btnTheme.onclick = () => {
+    state.dark = !state.dark;
+    btnTheme.classList.toggle('on', state.dark);
+    btnTheme.querySelector('span').textContent = state.dark ? '浅色主题' : '深色主题';
+    render();
+  };
+
+  render();
+})();
+</script>
+</body>
+</html>
