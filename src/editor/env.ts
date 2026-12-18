@@ -59,8 +59,6 @@ export const wsIn = (projectId: string) => {
   return (list.find((w) => w.id === db.prefer.workspaceId) ?? list[0])?.id ?? ''
 }
 export const defaultProject = () => db.workspaces.find((w) => w.id === db.prefer.workspaceId)?.projectId ?? db.projects[0]?.id ?? ''
-/** 优先级中文标签映射，供默认设置摘要使用 */
-const PRIORITY_LABEL: Record<Priority, string> = { urgent: '紧急', high: '高', normal: '普通', low: '低' }
 /** 获取插件初始默认 Agent：优先已安装的 codex，否则选首个已安装 Agent */
 export const initialAgent = (envId?: string) => {
   const list = agentsOf(envId)
@@ -114,22 +112,6 @@ export const defaultEffort = (agent: string, model?: string, envId?: string) => 
 }
 /** 解析当前生效的默认优先级 */
 export const defaultPriority = (): Priority => db.settings.taskDefaults?.priority ?? 'normal'
-/** 生成顶栏默认设置按钮悬停展示的当前配置摘要 */
-export const defaultsSummary = (): string => {
-  const agent = defaultAgent()
-  const a = agentOf(agent)
-  const model = defaultModel(agent)
-  const m = modelOf(agent, model)
-  const effort = defaultEffort(agent, model)
-  const effObj = effort ? m?.efforts?.find((e) => e.value === effort) : undefined
-  const parts = [
-    a.name,
-    m?.name ?? (model || '默认模型'),
-    effort ? effortLabel(effort, effObj?.label) : '跟随模型默认',
-    PRIORITY_LABEL[defaultPriority()]
-  ]
-  return parts.join(' · ')
-}
 /** 跨环境切换项目时，自动对齐目标环境可用的 Agent、模型与推理等级 */
 export const alignAgent = (curAgent: string, curModel: string | undefined, envId?: string, curEffort?: string) => {
   const list = agentsOf(envId)
