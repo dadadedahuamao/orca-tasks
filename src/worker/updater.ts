@@ -160,6 +160,27 @@ function extractApprovalCommand(err: unknown, installTarget: string, pluginKey: 
   return `orca plugin update ${pluginKey || 'local.task-center'} --approve ${token}`
 }
 
+/** 判断插件安装来源是否属于支持原生 update 的远程来源（Git / 插件目录 / 插件市场） */
+function isRemotePluginSource(kind?: string): boolean {
+  const normalized = String(kind ?? '').trim().toLowerCase()
+  return normalized === 'git' || normalized === 'catalog' || normalized === 'marketplace'
+}
+
+/** 判断插件安装来源是否属于可原地同步的本地目录来源 */
+function isLocalDirectorySource(kind?: string): boolean {
+  const normalized = String(kind ?? '').trim().toLowerCase()
+  return normalized === 'local-path' || normalized === 'local' || normalized === 'folder'
+}
+
+/** 将 Orca 插件来源标识转为可读中文标签 */
+function formatSourceKindLabel(kind?: string): string {
+  const normalized = String(kind ?? '').trim().toLowerCase()
+  if (normalized === 'marketplace') return '插件市场'
+  if (normalized === 'catalog') return '插件目录'
+  if (normalized === 'git') return 'Git 仓库'
+  return kind || '未知来源'
+}
+
 /** 判断目标路径是否位于指定父目录之内 */
 function isSubPath(parentDir: string, targetPath: string): boolean {
   const parent = path.resolve(parentDir)
@@ -487,8 +508,8 @@ export class Updater {
       `准备更新插件至 v${release.version}（当前插件：${pluginInfo?.pluginKey ?? '未识别'}，来源：${sourceKind ?? '未知'}，开发模式：${pluginInfo?.isDev ? '是' : '否'}，强制独立安装：${forceStandalone ? '是' : '否'}）`
     )
 
-    // 路径一：Git 或插件市场目录安装时直接走 orca plugin update，权限未扩张即可免审批原地升级
-    if (!forceStandalone && pluginInfo && !pluginInfo.isDev && pluginInfo.pluginKey && (sourceKind === 'git' || sourceKind === 'catalog')) {
+    // 路径一：Git、插件目录或插件市场安装时直接走 orca plugin update，权限未扩张即可免审批原地升级
+    if (!forceStandalone && pluginInfo && !pluginInfo.isDev && pluginInfo.pluginKey && isRemotePluginSource(sourceKind)) {
       return this.updateFromRemoteSource(pluginInfo, release)
     }
 
@@ -525,7 +546,7 @@ export class Updater {
       !!pluginInfo &&
       !pluginInfo.isDev &&
       !!pluginInfo.pluginKey &&
-      sourceKind === 'local-path' &&
+      isLocalDirectorySource(sourceKind) &&
       !!sourceRef &&
       !isSourceWorkspace &&
       (isSubPath(this.updatesDir, sourceRef) || (await exists(sourceRef)))
@@ -613,7 +634,7 @@ export class Updater {
     }
   }
 
-  /** 通过 Orca 原生 plugin update 命令对 Git 或插件市场来源执行同源免审批升级 */
+  /** 通过 Orca 原生 plugin update 命令对 Git、插件目录或插件市场来源执行同源免审批升级 */
   private async updateFromRemoteSource(pluginInfo: OrcaPluginEntry, release: UpdateRelease): Promise<UpdateState> {
     const pluginKey = pluginInfo.pluginKey!
     const sourceKind = pluginInfo.source?.kind ?? 'git'
@@ -646,7 +667,8 @@ export class Updater {
         }
       }
 
-      throw new Error(`当前插件来源（${sourceKind}）尚未同步 v${release.version}（当前 ${reportedVer ? `v${reportedVer}` : '版本未变更'}），请稍后重试。`)
+      const sourceLabel = formatSourceKindLabel(sourceKind)
+      throw new Error(`当前插件来源（${sourceLabel}）尚未同步 v${release.version}（当前 ${reportedVer ? `v${reportedVer}` : '版本未变更'}），请稍后重试。`)
     } catch (err) {
       if (isApprovalError(err)) {
         return this.markApproval(err, release, '', pluginKey, 'update')

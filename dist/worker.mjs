@@ -3653,6 +3653,21 @@ function extractApprovalCommand(err, installTarget, pluginKey) {
   }
   return `orca plugin update ${pluginKey || "local.task-center"} --approve ${token}`;
 }
+function isRemotePluginSource(kind) {
+  const normalized = String(kind ?? "").trim().toLowerCase();
+  return normalized === "git" || normalized === "catalog" || normalized === "marketplace";
+}
+function isLocalDirectorySource(kind) {
+  const normalized = String(kind ?? "").trim().toLowerCase();
+  return normalized === "local-path" || normalized === "local" || normalized === "folder";
+}
+function formatSourceKindLabel(kind) {
+  const normalized = String(kind ?? "").trim().toLowerCase();
+  if (normalized === "marketplace") return "插件市场";
+  if (normalized === "catalog") return "插件目录";
+  if (normalized === "git") return "Git 仓库";
+  return kind || "未知来源";
+}
 function isSubPath(parentDir, targetPath) {
   const parent = path10.resolve(parentDir);
   const target = path10.resolve(targetPath);
@@ -3948,7 +3963,7 @@ var Updater = class {
     this.deps.log(
       `准备更新插件至 v${release.version}（当前插件：${pluginInfo?.pluginKey ?? "未识别"}，来源：${sourceKind ?? "未知"}，开发模式：${pluginInfo?.isDev ? "是" : "否"}，强制独立安装：${forceStandalone ? "是" : "否"}）`
     );
-    if (!forceStandalone && pluginInfo && !pluginInfo.isDev && pluginInfo.pluginKey && (sourceKind === "git" || sourceKind === "catalog")) {
+    if (!forceStandalone && pluginInfo && !pluginInfo.isDev && pluginInfo.pluginKey && isRemotePluginSource(sourceKind)) {
       return this.updateFromRemoteSource(pluginInfo, release);
     }
     if (!isValidSha256(release.sha256)) {
@@ -3977,7 +3992,7 @@ var Updater = class {
     }
     const workDir = path10.join(this.updatesDir, `tmp-${release.version}-${this.now()}`);
     const currentDir = path10.join(this.updatesDir, "current");
-    const canInPlaceLocalUpdate = !forceStandalone && !!pluginInfo && !pluginInfo.isDev && !!pluginInfo.pluginKey && sourceKind === "local-path" && !!sourceRef && !isSourceWorkspace && (isSubPath(this.updatesDir, sourceRef) || await exists(sourceRef));
+    const canInPlaceLocalUpdate = !forceStandalone && !!pluginInfo && !pluginInfo.isDev && !!pluginInfo.pluginKey && isLocalDirectorySource(sourceKind) && !!sourceRef && !isSourceWorkspace && (isSubPath(this.updatesDir, sourceRef) || await exists(sourceRef));
     let backupDir;
     this.deps.log(`开始下载并安装插件更新：v${release.version}`);
     this.reportProgress("downloading", 5, release);
@@ -4056,7 +4071,7 @@ var Updater = class {
       return this.status();
     }
   }
-  /** 通过 Orca 原生 plugin update 命令对 Git 或插件市场来源执行同源免审批升级 */
+  /** 通过 Orca 原生 plugin update 命令对 Git、插件目录或插件市场来源执行同源免审批升级 */
   async updateFromRemoteSource(pluginInfo, release) {
     const pluginKey = pluginInfo.pluginKey;
     const sourceKind = pluginInfo.source?.kind ?? "git";
@@ -4085,7 +4100,8 @@ var Updater = class {
           throw err;
         }
       }
-      throw new Error(`当前插件来源（${sourceKind}）尚未同步 v${release.version}（当前 ${reportedVer ? `v${reportedVer}` : "版本未变更"}），请稍后重试。`);
+      const sourceLabel = formatSourceKindLabel(sourceKind);
+      throw new Error(`当前插件来源（${sourceLabel}）尚未同步 v${release.version}（当前 ${reportedVer ? `v${reportedVer}` : "版本未变更"}），请稍后重试。`);
     } catch (err) {
       if (isApprovalError(err)) {
         return this.markApproval(err, release, "", pluginKey, "update");

@@ -425,6 +425,106 @@ test('Git 安装来源直接调用 orca plugin update 免审批原地升级，�
   assert.deepEqual(cliCalls.at(-1), ['plugin', 'install', 'dadadedahuamao/orca-tasks@v1.6.2'])
 })
 
+test('插件市场 marketplace 安装来源直接调用 orca plugin update 免审批原地升级，未同步时不误走本地安装', async () => {
+  const { sha256, zip } = buildOrcaReleaseZip('1.6.5')
+  let zipDownloaded = false
+  let updateMode: 'ok' | 'up-to-date-old' | 'approval' = 'ok'
+  const cliCalls: string[][] = []
+
+  const fetchImpl: typeof fetch = async (url) => {
+    if (String(url).endsWith('update.json')) {
+      return new Response(
+        JSON.stringify({
+          version: '1.6.5',
+          assetName: 'orca-tasks-v1.6.5.zip',
+          downloadUrl: 'https://github.com/dadadedahuamao/orca-tasks/releases/download/v1.6.5/orca-tasks-v1.6.5.zip',
+          sha256,
+          size: zip.length,
+          releaseUrl: 'https://github.com/dadadedahuamao/orca-tasks/releases/tag/v1.6.5',
+          notes: '支持插件市场免审批升级'
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      )
+    }
+    zipDownloaded = true
+    return new Response(new Uint8Array(zip), { status: 200 })
+  }
+
+  const createUpdater = () =>
+    new Updater({
+      currentVersion: '1.6.4',
+      repo: 'dadadedahuamao/orca-tasks',
+      kv: makeMemoryKV(),
+      runningCount: () => 0,
+      post: () => {},
+      log: () => {},
+      fetchImpl,
+      cli: async (args) => {
+        cliCalls.push(args)
+        if (args[0] === 'plugin' && args[1] === 'list') {
+          return {
+            plugins: [
+              {
+                pluginKey: 'dadadedahuamao.task-center',
+                version: '1.6.4',
+                status: 'running',
+                isDev: false,
+                source: {
+                  kind: 'marketplace',
+                  reference: 'https://github.com/dadadedahuamao/orca-tasks.git',
+                  url: 'https://github.com/dadadedahuamao/orca-tasks.git'
+                }
+              }
+            ]
+          } as never
+        }
+        if (args[0] === 'plugin' && args[1] === 'update') {
+          if (updateMode === 'approval') {
+            throw Object.assign(new Error('permission changed'), {
+              code: 'approval_required',
+              data: {
+                action: 'update',
+                command: 'orca plugin update dadadedahuamao.task-center --approve ap1-mkt123'
+              }
+            })
+          }
+          if (updateMode === 'up-to-date-old') {
+            return { status: 'up-to-date', pluginKey: 'dadadedahuamao.task-center', version: '1.6.4' } as never
+          }
+          return { status: 'updated', pluginKey: 'dadadedahuamao.task-center', version: '1.6.5', approval: 'kept' } as never
+        }
+        throw new Error(`unexpected cli: ${args.join(' ')}`)
+      }
+    })
+
+  // 1. 正常市场来源免审批升级，不下载 ZIP，不触发 install
+  const u1 = createUpdater()
+  await u1.check({ force: true, silent: false })
+  const res1 = await u1.install()
+  assert.equal(res1.phase, 'done')
+  assert.equal(res1.installedVersion, '1.6.5')
+  assert.equal(zipDownloaded, false)
+  assert.deepEqual(cliCalls.at(-1), ['plugin', 'update', 'dadadedahuamao.task-center'])
+
+  // 2. 市场尚未同步新版本时明确提示等待同步，绝不退回 local install
+  updateMode = 'up-to-date-old'
+  const u2 = createUpdater()
+  await u2.check({ force: true, silent: false })
+  const res2 = await u2.install()
+  assert.equal(res2.phase, 'error')
+  assert.match(res2.errorMessage ?? '', /插件市场/)
+  assert.equal(cliCalls.some((c) => c[1] === 'install'), false)
+
+  // 3. 权限确有变更时返回 permissions 原因与 update 审批命令
+  updateMode = 'approval'
+  const u3 = createUpdater()
+  await u3.check({ force: true, silent: false })
+  const res3 = await u3.install()
+  assert.equal(res3.phase, 'approval')
+  assert.equal(res3.approvalReason, 'permissions')
+  assert.equal(res3.approvalCommand, 'orca plugin update dadadedahuamao.task-center --approve ap1-mkt123')
+})
+
 test('本地独立发行包安装原地同步源目录并调用 orca plugin update 免审批升级，异常时回滚源目录', async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'orca-local-update-test-'))
   try {
